@@ -1,0 +1,202 @@
+package com.deptos.android.feature.properties
+
+import androidx.lifecycle.SavedStateHandle
+import app.cash.turbine.test
+import com.deptos.android.core.network.ApiFailure
+import com.deptos.android.core.session.SessionState
+import com.deptos.android.domain.model.PropertyKind
+import com.deptos.android.domain.model.SyncStatus
+import com.deptos.android.testing.FakeAuthGateway
+import com.deptos.android.testing.FakePropertyRepository
+import com.deptos.android.testing.collaboratorUser
+import com.deptos.android.testing.ownerUser
+import com.deptos.android.testing.sampleProperty
+import com.deptos.android.testing.testJson
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class PropertiesViewModelTest {
+    private val dispatcher = UnconfinedTestDispatcher()
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(dispatcher)
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    private fun viewModel(
+        repository: FakePropertyRepository = FakePropertyRepository(),
+        state: SessionState = SessionState.LoggedIn(ownerUser()),
+        handle: SavedStateHandle = SavedStateHandle(),
+    ) = PropertiesViewModel(repository, FakeAuthGateway(initialState = state), handle, testJson)
+
+    @Test
+    fun `observa propiedades y filtra por busqueda y tipo con Turbine`() = runTest {
+        val repository = FakePropertyRepository(
+            listOf(
+                sampleProperty(localId = "p1", name = "Depto Centro", type = PropertyKind.APARTMENT),
+                sampleProperty(localId = "p2", name = "Oficina Norte", type = PropertyKind.OFFICE),
+            ),
+        )
+        val viewModel = viewModel(repository)
+
+        viewModel.uiState.test {
+            val state = awaitItem()
+            assertFalse(state.loading)
+            assertEquals(2, state.properties.size)
+            assertTrue(state.canWrite)
+        }
+
+        viewModel.onQueryChange("oficina")
+        viewModel.uiState.test {
+            val state = awaitItem()
+            assertEquals("oficina", state.query)
+            assertEquals(listOf("p2"), state.properties.map { it.localId })
+        }
+
+        viewModel.onQueryChange("")
+        viewModel.onKindFilterChange(PropertyKind.APARTMENT)
+        viewModel.uiState.test {
+            val state = awaitItem()
+            assertEquals(PropertyKind.APARTMENT, state.kindFilter)
+            assertEquals(listOf("p1"), state.properties.map { it.localId })
+        }
+    }
+
+    @Test
+    fun `validar formulario no llama al repositorio y guardar crea borrador`() = runTest {
+        val repository = FakePropertyRepository()
+        val viewModel = viewModel(repository)
+
+        viewModel.openCreateForm()
+        viewModel.onFormChange(
+            PropertyForm(name = " ", surface = "12.345", price = "abc"),
+        )
+        viewModel.submit()
+
+        assertTrue(repository.created.isEmpty())
+        assertTrue(viewModel.uiState.value.nameError)
+        assertTrue(viewModel.uiState.value.surfaceError)
+        assertTrue(viewModel.uiState.value.priceError)
+
+        viewModel.onFormChange(
+            PropertyForm(
+                name = "Depto Centro",
+                kind = PropertyKind.OFFICE.wire,
+                surface = "55.50",
+                price = "1500000.00",
+                city = "Asunción",
+            ),
+        )
+        viewModel.submit()
+
+        val draft = repository.created.single()
+        assertEquals("Depto Centro", draft.name)
+        assertEquals(PropertyKind.OFFICE, draft.type)
+        assertEquals("55.50", draft.surface)
+        assertEquals("1500000.00", draft.price)
+        assertFalse(viewModel.uiState.value.formVisible)
+        assertNull(viewModel.uiState.value.editingLocalId)
+    }
+
+    @Test
+    fun `el formulario sobrevive a process death con SavedStateHandle`() = runTest {
+        val repository = FakePropertyRepository()
+        val handle = SavedStateHandle()
+        val first = viewModel(repository, handle = handle)
+        first.openCreateForm()
+        first.onFormChange(PropertyForm(name = "Borrador", kind = PropertyKind.GARAGE.wire, price = "100.00"))
+
+        val recreated = viewModel(repository, handle = handle)
+
+        assertTrue(recreated.uiState.value.formVisible)
+        assertEquals("Borrador", recreated.uiState.value.form.name)
+        assertEquals(PropertyKind.GARAGE.wire, recreated.uiState.value.form.kind)
+        assertEquals("100.00", recreated.uiState.value.form.price)
+    }
+
+    @Test
+    fun `el colaborador sin property_write no puede crear ni guardar`() = runTest {
+        val repository = FakePropertyRepository(listOf(sampleProperty(localId = "p1")))
+        val viewModel = viewModel(repository, state = SessionState.LoggedIn(collaboratorUser()))
+
+        viewModel.openCreateForm()
+        viewModel.onFormChange(PropertyForm(name = "No permitida"))
+        viewModel.submit()
+
+        assertFalse(viewModel.uiState.value.canWrite)
+        assertFalse(viewModel.uiState.value.formVisible)
+        assertTrue(repository.created.isEmpty())
+    }
+
+    @Test
+    fun `detalle permite editar y eliminar propiedad`() = runTest {
+        val property = sampleProperty(localId = "p1", serverId = 5, name = "Original", syncStatus = SyncStatus.SYNCED)
+        val repository = FakePropertyRepository(listOf(property))
+        val viewModel = viewModel(repository)
+
+        viewModel.openDetail("p1")
+        assertEquals("Original", viewModel.uiState.value.detail?.name)
+
+        viewModel.openEditForm(property)
+        assertEquals("Original", viewModel.uiState.value.form.name)
+        viewModel.onFormChange(viewModel.uiState.value.form.copy(name = "Renombrada"))
+        viewModel.submit()
+
+        assertEquals("p1", repository.updated.single().first)
+        assertEquals("Renombrada", repository.updated.single().second.name)
+
+        viewModel.openDetail("p1")
+        viewModel.deleteProperty("p1")
+
+        assertEquals(listOf("p1"), repository.deleted)
+        assertNull(viewModel.uiState.value.detailLocalId)
+    }
+
+    @Test
+    fun `conflicto de sync se muestra y reintentar lo notifica al repositorio`() = runTest {
+        val conflicted = sampleProperty(localId = "p1", syncStatus = SyncStatus.FAILED_CONFLICT)
+        val repository = FakePropertyRepository(listOf(conflicted))
+        val viewModel = viewModel(repository)
+
+        viewModel.openDetail("p1")
+        assertEquals(SyncStatus.FAILED_CONFLICT, viewModel.uiState.value.detail?.syncStatus)
+
+        viewModel.retryConflict("p1")
+
+        assertEquals(listOf("p1"), repository.retried)
+        assertEquals(SyncStatus.PENDING_CREATE, viewModel.uiState.value.detail?.syncStatus)
+    }
+
+    @Test
+    fun `error del repositorio queda en el estado`() = runTest {
+        val repository = FakePropertyRepository()
+        repository.createResult = Result.failure(ApiFailure.Conflict("Nombre duplicado", "CONFLICT"))
+        val viewModel = viewModel(repository)
+
+        viewModel.openCreateForm()
+        viewModel.onFormChange(PropertyForm(name = "Duplicada"))
+        viewModel.submit()
+
+        val error = viewModel.uiState.value.error
+        assertTrue(error is ApiFailure.Conflict)
+        assertTrue(viewModel.uiState.value.formVisible)
+        assertFalse(viewModel.uiState.value.saving)
+    }
+}

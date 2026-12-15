@@ -1,10 +1,15 @@
 package com.deptos.android.data.remote
 
 import com.deptos.android.data.remote.dto.ChangePasswordRequestDto
+import com.deptos.android.data.remote.dto.LeaseDto
+import com.deptos.android.data.remote.dto.LeaseWriteDto
 import com.deptos.android.data.remote.dto.LoginRequestDto
 import com.deptos.android.data.remote.dto.MeDto
 import com.deptos.android.data.remote.dto.MemberCreateDto
 import com.deptos.android.data.remote.dto.MemberDto
+import com.deptos.android.data.remote.dto.PageDto
+import com.deptos.android.data.remote.dto.PropertyDto
+import com.deptos.android.data.remote.dto.PropertyWriteDto
 import com.deptos.android.data.remote.dto.RealmDto
 import com.deptos.android.data.remote.dto.RealmUpdateDto
 import com.deptos.android.data.remote.dto.RefreshRequestDto
@@ -14,9 +19,11 @@ import com.deptos.android.data.remote.dto.TokenResponseDto
 import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.GET
+import retrofit2.http.Header
 import retrofit2.http.PATCH
 import retrofit2.http.POST
 import retrofit2.http.Path
+import retrofit2.http.Query
 
 interface DeptosApi {
     @GET("api/v1/auth/signup/status")
@@ -54,4 +61,52 @@ interface DeptosApi {
 
     @DELETE("api/v1/realm/members/{id}")
     suspend fun removeMember(@Path("id") id: Int)
+
+    @GET("api/v1/properties")
+    suspend fun properties(
+        @Query("limit") limit: Int = 200,
+        @Query("offset") offset: Int = 0,
+        @Query("q") q: String? = null,
+        @Query("kind") kind: String? = null,
+        @Query("status") status: String? = null,
+        @Query("updated_since") updatedSince: String? = null,
+    ): PageDto<PropertyDto>
+
+    @POST("api/v1/properties")
+    suspend fun createProperty(
+        @Header("Idempotency-Key") idempotencyKey: String,
+        @Body body: PropertyWriteDto,
+    ): PropertyDto
+
+    @PATCH("api/v1/properties/{id}")
+    suspend fun updateProperty(
+        @Path("id") id: Int,
+        @Body body: PropertyWriteDto,
+    ): PropertyDto
+
+    @DELETE("api/v1/properties/{id}")
+    suspend fun deleteProperty(@Path("id") id: Int)
+
+    @GET("api/v1/leases")
+    suspend fun leases(
+        @Query("limit") limit: Int = 200,
+        @Query("offset") offset: Int = 0,
+        @Query("active") active: Boolean? = null,
+        @Query("updated_since") updatedSince: String? = null,
+    ): PageDto<LeaseDto>
+
+    @POST("api/v1/leases")
+    suspend fun createLease(
+        @Header("Idempotency-Key") idempotencyKey: String,
+        @Body body: LeaseWriteDto,
+    ): LeaseDto
+
+    @PATCH("api/v1/leases/{id}")
+    suspend fun updateLease(
+        @Path("id") id: Int,
+        @Body body: LeaseWriteDto,
+    ): LeaseDto
+
+    @DELETE("api/v1/leases/{id}")
+    suspend fun deleteLease(@Path("id") id: Int)
 }

@@ -4,6 +4,8 @@ import com.deptos.android.core.datastore.OnboardingStorage
 import com.deptos.android.core.datastore.OnboardingStore
 import com.deptos.android.core.datastore.ServerUrlStorage
 import com.deptos.android.core.datastore.ServerUrlStore
+import com.deptos.android.core.datastore.SyncStateStorage
+import com.deptos.android.core.datastore.SyncStateStore
 import com.deptos.android.core.session.AuthGateway
 import com.deptos.android.core.session.SessionCleaner
 import com.deptos.android.core.session.SessionLocalStore
@@ -39,6 +41,10 @@ abstract class SessionModule {
     @Binds
     @Singleton
     abstract fun bindOnboardingStorage(impl: OnboardingStore): OnboardingStorage
+
+    @Binds
+    @Singleton
+    abstract fun bindSyncStateStorage(impl: SyncStateStore): SyncStateStorage
 
     @Binds
     @Singleton

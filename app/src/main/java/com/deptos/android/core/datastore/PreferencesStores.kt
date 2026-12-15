@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.deptos.android.domain.model.SyncEntityType
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -27,6 +28,14 @@ interface OnboardingStorage {
     val completedRealmId: Flow<Int?>
 
     suspend fun markCompleted(realmId: Int)
+
+    suspend fun clear()
+}
+
+interface SyncStateStorage {
+    suspend fun lastSyncAt(entityType: SyncEntityType): String?
+
+    suspend fun setLastSyncAt(entityType: SyncEntityType, value: String)
 
     suspend fun clear()
 }
@@ -67,5 +76,34 @@ class OnboardingStore @Inject constructor(
 
     override suspend fun clear() {
         context.settingsDataStore.edit { it.remove(ONBOARDED_REALM_KEY) }
+    }
+}
+
+@Singleton
+class SyncStateStore @Inject constructor(
+    @param:ApplicationContext private val context: Context,
+) : SyncStateStorage {
+    private companion object {
+        val PROPERTIES_LAST_SYNC_KEY = stringPreferencesKey("last_sync_at_properties")
+        val LEASES_LAST_SYNC_KEY = stringPreferencesKey("last_sync_at_leases")
+
+        fun keyFor(entityType: SyncEntityType) = when (entityType) {
+            SyncEntityType.PROPERTY -> PROPERTIES_LAST_SYNC_KEY
+            SyncEntityType.LEASE -> LEASES_LAST_SYNC_KEY
+        }
+    }
+
+    override suspend fun lastSyncAt(entityType: SyncEntityType): String? =
+        context.settingsDataStore.data.first()[keyFor(entityType)]
+
+    override suspend fun setLastSyncAt(entityType: SyncEntityType, value: String) {
+        context.settingsDataStore.edit { it[keyFor(entityType)] = value }
+    }
+
+    override suspend fun clear() {
+        context.settingsDataStore.edit { preferences ->
+            preferences.remove(PROPERTIES_LAST_SYNC_KEY)
+            preferences.remove(LEASES_LAST_SYNC_KEY)
+        }
     }
 }

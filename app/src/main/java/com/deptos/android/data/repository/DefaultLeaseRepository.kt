@@ -1,0 +1,187 @@
+package com.deptos.android.data.repository
+
+import com.deptos.android.core.datastore.SyncStateStorage
+import com.deptos.android.core.network.ApiFailure
+import com.deptos.android.core.network.toApiFailure
+import com.deptos.android.core.sync.SyncTrigger
+import com.deptos.android.data.local.LeaseDao
+import com.deptos.android.data.local.PendingSyncOpDao
+import com.deptos.android.data.local.PendingSyncOpEntity
+import com.deptos.android.data.remote.DeptosApi
+import com.deptos.android.data.remote.dto.LeaseDto
+import com.deptos.android.domain.model.Lease
+import com.deptos.android.domain.model.LeaseDraft
+import com.deptos.android.domain.model.SyncEntityType
+import com.deptos.android.domain.model.SyncOperation
+import com.deptos.android.domain.model.SyncStatus
+import com.deptos.android.domain.repository.LeaseRepository
+import java.util.UUID
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.json.Json
+
+@Singleton
+class DefaultLeaseRepository @Inject constructor(
+    private val api: DeptosApi,
+    private val dao: LeaseDao,
+    private val opDao: PendingSyncOpDao,
+    private val syncState: SyncStateStorage,
+    private val syncTrigger: SyncTrigger,
+    private val json: Json,
+) : LeaseRepository {
+    override fun observeLeases(activeOnly: Boolean?): Flow<List<Lease>> =
+        dao.observeFiltered(activeOnly).map { rows -> rows.map { it.toDomain() } }
+
+    override fun observeLease(localId: String): Flow<Lease?> =
+        dao.observeByLocalId(localId).map { it?.toDomain() }
+
+    override suspend fun create(draft: LeaseDraft): Result<Lease> = localCall {
+        val entity = draft.toEntity(
+            localId = UUID.randomUUID().toString(),
+            now = nowIso(),
+            syncStatus = SyncStatus.PENDING_CREATE,
+        )
+        dao.upsert(entity)
+        enqueue(
+            localId = entity.localId,
+            operation = SyncOperation.CREATE,
+            payloadJson = json.encodeToString(draft.toWriteDto()),
+            idempotencyKey = UUID.randomUUID().toString(),
+        )
+        syncTrigger.requestSync()
+        entity.toDomain()
+    }
+
+    override suspend fun update(localId: String, draft: LeaseDraft): Result<Lease> = localCall {
+        val existing = dao.byLocalId(localId) ?: return@localCall failNotFound()
+        val currentStatus = SyncStatus.fromWire(existing.syncStatus)
+        val targetStatus = when (currentStatus) {
+            SyncStatus.PENDING_CREATE -> SyncStatus.PENDING_CREATE
+            SyncStatus.FAILED_CONFLICT -> SyncStatus.FAILED_CONFLICT
+            else -> SyncStatus.PENDING_UPDATE
+        }
+        val updated = draft.applyTo(existing).copy(
+            syncStatus = targetStatus.wire,
+            updatedAt = nowIso(),
+        )
+        dao.upsert(updated)
+        val payload = json.encodeToString(draft.toWriteDto())
+        val pending = opDao.latestForLocal(localId)
+        if (pending != null && pending.operation != SyncOperation.DELETE.wire) {
+            opDao.update(pending.copy(payloadJson = payload))
+        } else {
+            if (pending != null) opDao.deleteForLocal(localId)
+            val operation = if (existing.serverId == null) SyncOperation.CREATE else SyncOperation.UPDATE
+            enqueue(localId, operation, payload, UUID.randomUUID().toString())
+        }
+        syncTrigger.requestSync()
+        updated.toDomain()
+    }
+
+    override suspend fun delete(localId: String): Result<Unit> = localCall {
+        val existing = dao.byLocalId(localId) ?: return@localCall failNotFound()
+        opDao.deleteForLocal(localId)
+        if (existing.serverId == null) {
+            dao.deleteByLocalId(localId)
+        } else {
+            enqueue(
+                localId = localId,
+                operation = SyncOperation.DELETE,
+                payloadJson = json.encodeToString(existing.toServerDto()),
+                idempotencyKey = UUID.randomUUID().toString(),
+            )
+            dao.deleteByLocalId(localId)
+        }
+        syncTrigger.requestSync()
+    }
+
+    override suspend fun retryConflict(localId: String): Result<Unit> = localCall {
+        val existing = dao.byLocalId(localId) ?: return@localCall failNotFound()
+        val pending = opDao.latestForLocal(localId)
+        if (pending == null) {
+            val operation = if (existing.serverId == null) SyncOperation.CREATE else SyncOperation.UPDATE
+            val status = if (existing.serverId == null) SyncStatus.PENDING_CREATE else SyncStatus.PENDING_UPDATE
+            dao.upsert(existing.copy(syncStatus = status.wire))
+            enqueue(
+                localId = localId,
+                operation = operation,
+                payloadJson = json.encodeToString(existing.toWriteDto()),
+                idempotencyKey = UUID.randomUUID().toString(),
+            )
+        } else if (pending.operation == SyncOperation.DELETE.wire) {
+            opDao.update(pending.copy(retryCount = 0, lastError = null))
+            dao.deleteByLocalId(localId)
+        } else {
+            val status = if (existing.serverId == null) SyncStatus.PENDING_CREATE else SyncStatus.PENDING_UPDATE
+            dao.upsert(existing.copy(syncStatus = status.wire))
+            opDao.update(pending.copy(retryCount = 0, lastError = null))
+        }
+        syncTrigger.requestSync()
+    }
+
+    override suspend fun pullDelta(): Result<Unit> = localCall {
+        val since = syncState.lastSyncAt(SyncEntityType.LEASE)
+        var offset = 0
+        var maxUpdated: String? = null
+        while (true) {
+            val page = api.leases(limit = PAGE_LIMIT, offset = offset, active = null, updatedSince = since)
+            page.items.forEach { dto ->
+                maxUpdated = maxIso(maxUpdated, dto.updatedAt)
+                upsertFromServer(dto)
+            }
+            offset += page.items.size
+            if (page.items.isEmpty() || offset >= page.total) break
+        }
+        maxUpdated?.let { syncState.setLastSyncAt(SyncEntityType.LEASE, it) }
+    }
+
+    private suspend fun upsertFromServer(dto: LeaseDto) {
+        val existing = dao.byServerId(dto.id)
+        when {
+            existing == null -> dao.upsert(
+                dto.toEntity(localId = UUID.randomUUID().toString(), syncStatus = SyncStatus.SYNCED),
+            )
+            SyncStatus.fromWire(existing.syncStatus) == SyncStatus.SYNCED -> dao.upsert(
+                dto.toEntity(localId = existing.localId, syncStatus = SyncStatus.SYNCED),
+            )
+            else -> Unit
+        }
+    }
+
+    private suspend fun enqueue(
+        localId: String,
+        operation: SyncOperation,
+        payloadJson: String,
+        idempotencyKey: String,
+    ) {
+        opDao.insert(
+            PendingSyncOpEntity(
+                localId = localId,
+                entityType = SyncEntityType.LEASE.wire,
+                operation = operation.wire,
+                payloadJson = payloadJson,
+                idempotencyKey = idempotencyKey,
+                retryCount = 0,
+                lastError = null,
+                createdAt = System.currentTimeMillis(),
+            ),
+        )
+    }
+
+    private fun failNotFound(): Nothing = throw ApiFailure.NotFound("Plantilla de contrato no encontrada")
+
+    private suspend fun <T> localCall(block: suspend () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Throwable) {
+        Result.failure(error.toApiFailure())
+    }
+
+    private companion object {
+        const val PAGE_LIMIT = 200
+    }
+}

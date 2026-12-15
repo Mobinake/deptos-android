@@ -34,7 +34,9 @@ import com.deptos.android.domain.model.UserAccount
 import com.deptos.android.domain.navigation.NavSection
 import com.deptos.android.domain.navigation.visibleSections
 import com.deptos.android.feature.access.AccessScreen
+import com.deptos.android.feature.leases.LeasesScreen
 import com.deptos.android.feature.organization.OrganizationScreen
+import com.deptos.android.feature.properties.PropertiesScreen
 import com.deptos.android.feature.settings.SettingsScreen
 import com.deptos.android.ui.ForbiddenScreen
 import kotlinx.coroutines.launch
@@ -98,14 +100,14 @@ fun MainShell(user: UserAccount) {
             ) {
                 composable<PropertiesRoute> {
                     if (user.hasPermission(Permissions.PROPERTY_VIEW)) {
-                        PropertiesPlaceholderScreen()
+                        PropertiesScreen()
                     } else {
                         ForbiddenScreen()
                     }
                 }
                 composable<LeasesRoute> {
                     if (user.hasPermission(Permissions.LEASE_VIEW)) {
-                        LeasesPlaceholderScreen()
+                        LeasesScreen()
                     } else {
                         ForbiddenScreen()
                     }

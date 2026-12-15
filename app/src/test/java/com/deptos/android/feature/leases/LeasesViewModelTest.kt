@@ -1,0 +1,181 @@
+package com.deptos.android.feature.leases
+
+import androidx.lifecycle.SavedStateHandle
+import app.cash.turbine.test
+import com.deptos.android.core.session.SessionState
+import com.deptos.android.domain.model.LeaseTimeRange
+import com.deptos.android.domain.model.SyncStatus
+import com.deptos.android.testing.FakeAuthGateway
+import com.deptos.android.testing.FakeLeaseRepository
+import com.deptos.android.testing.collaboratorUser
+import com.deptos.android.testing.ownerUser
+import com.deptos.android.testing.sampleLease
+import com.deptos.android.testing.testJson
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class LeasesViewModelTest {
+    private val dispatcher = UnconfinedTestDispatcher()
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(dispatcher)
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    private fun viewModel(
+        repository: FakeLeaseRepository = FakeLeaseRepository(),
+        state: SessionState = SessionState.LoggedIn(ownerUser()),
+        handle: SavedStateHandle = SavedStateHandle(),
+    ) = LeasesViewModel(repository, FakeAuthGateway(initialState = state), handle, testJson)
+
+    @Test
+    fun `lista plantillas y filtra solo activas con Turbine`() = runTest {
+        val repository = FakeLeaseRepository(
+            listOf(
+                sampleLease(localId = "l1", name = "Mensual", active = true),
+                sampleLease(localId = "l2", name = "Anual", active = false),
+            ),
+        )
+        val viewModel = viewModel(repository)
+
+        viewModel.uiState.test {
+            val state = awaitItem()
+            assertFalse(state.loading)
+            assertEquals(2, state.leases.size)
+            assertFalse(state.activeOnly)
+        }
+
+        viewModel.onActiveOnlyChange(true)
+        viewModel.uiState.test {
+            val state = awaitItem()
+            assertTrue(state.activeOnly)
+            assertEquals(listOf("l1"), state.leases.map { it.localId })
+        }
+    }
+
+    @Test
+    fun `validar nombre y cantidad de periodos y crear plantilla`() = runTest {
+        val repository = FakeLeaseRepository()
+        val viewModel = viewModel(repository)
+
+        viewModel.openCreateForm()
+        viewModel.onFormChange(LeaseForm(name = "", numberOfTerms = "0"))
+        viewModel.submit()
+
+        assertTrue(repository.created.isEmpty())
+        assertTrue(viewModel.uiState.value.nameError)
+        assertTrue(viewModel.uiState.value.termsError)
+
+        viewModel.onFormChange(
+            LeaseForm(
+                name = "Mensual 12",
+                description = "Contrato estándar",
+                numberOfTerms = "12",
+                timeRange = LeaseTimeRange.MONTHS.wire,
+                active = true,
+                autoRenew = true,
+            ),
+        )
+        viewModel.submit()
+
+        val draft = repository.created.single()
+        assertEquals("Mensual 12", draft.name)
+        assertEquals(12, draft.numberOfTerms)
+        assertEquals(LeaseTimeRange.MONTHS, draft.timeRange)
+        assertTrue(draft.autoRenew)
+        assertFalse(viewModel.uiState.value.formVisible)
+    }
+
+    @Test
+    fun `el formulario sobrevive a process death`() = runTest {
+        val repository = FakeLeaseRepository()
+        val handle = SavedStateHandle()
+        val first = viewModel(repository, handle = handle)
+        first.openCreateForm()
+        first.onFormChange(LeaseForm(name = "Borrador", numberOfTerms = "6", timeRange = LeaseTimeRange.WEEKS.wire))
+
+        val recreated = viewModel(repository, handle = handle)
+
+        assertTrue(recreated.uiState.value.formVisible)
+        assertEquals("Borrador", recreated.uiState.value.form.name)
+        assertEquals("6", recreated.uiState.value.form.numberOfTerms)
+        assertEquals(LeaseTimeRange.WEEKS.wire, recreated.uiState.value.form.timeRange)
+    }
+
+    @Test
+    fun `el colaborador sin lease_write no puede crear ni eliminar`() = runTest {
+        val lease = sampleLease(localId = "l1", name = "Mensual", serverId = 3)
+        val repository = FakeLeaseRepository(listOf(lease))
+        val viewModel = viewModel(repository, state = SessionState.LoggedIn(collaboratorUser()))
+
+        viewModel.openCreateForm()
+        viewModel.onFormChange(LeaseForm(name = "No permitida"))
+        viewModel.submit()
+        viewModel.deleteLease("l1")
+
+        assertFalse(viewModel.uiState.value.canWrite)
+        assertTrue(repository.created.isEmpty())
+        assertTrue(repository.deleted.isEmpty())
+    }
+
+    @Test
+    fun `editar y eliminar plantilla existente`() = runTest {
+        val lease = sampleLease(
+            localId = "l1",
+            serverId = 3,
+            name = "Mensual",
+            numberOfTerms = 12,
+            syncStatus = SyncStatus.SYNCED,
+        )
+        val repository = FakeLeaseRepository(listOf(lease))
+        val viewModel = viewModel(repository)
+
+        viewModel.openEditForm(lease)
+        assertEquals("l1", viewModel.uiState.value.editingLocalId)
+        viewModel.onFormChange(
+            viewModel.uiState.value.form.copy(name = "Anual", numberOfTerms = "1", timeRange = LeaseTimeRange.YEARS.wire),
+        )
+        viewModel.submit()
+
+        assertEquals("l1", repository.updated.single().first)
+        assertEquals(1, repository.updated.single().second.numberOfTerms)
+        assertEquals(LeaseTimeRange.YEARS, repository.updated.single().second.timeRange)
+
+        viewModel.openEditForm(lease)
+        viewModel.deleteLease("l1")
+        assertEquals(listOf("l1"), repository.deleted)
+        assertFalse(viewModel.uiState.value.formVisible)
+    }
+
+    @Test
+    fun `conflicto de plantilla se reintenta desde la UI`() = runTest {
+        val lease = sampleLease(localId = "l1", syncStatus = SyncStatus.FAILED_CONFLICT)
+        val repository = FakeLeaseRepository(listOf(lease))
+        val viewModel = viewModel(repository)
+
+        viewModel.retryConflict("l1")
+
+        assertEquals(listOf("l1"), repository.retried)
+        viewModel.uiState.test {
+            assertEquals(SyncStatus.PENDING_CREATE, awaitItem().leases.single().syncStatus)
+        }
+        assertNull(viewModel.uiState.value.error)
+    }
+}

@@ -23,10 +23,10 @@ import javax.inject.Singleton
 class SyncWorker @AssistedInject constructor(
     @Assisted appContext: Context,
     @Assisted params: WorkerParameters,
+    private val syncEngine: SyncEngine,
 ) : CoroutineWorker(appContext, params) {
-    // why: la cola PendingSyncOpEntity y el motor de sync llegan en #8; el worker queda cableado
-    // con Hilt para que ese bloque sólo aporte la lógica — #6
-    override suspend fun doWork(): Result = Result.success()
+    override suspend fun doWork(): Result =
+        if (syncEngine.sync()) Result.retry() else Result.success()
 
     companion object {
         const val NAME = "deptos-sync"
@@ -37,12 +37,12 @@ class SyncWorker @AssistedInject constructor(
 @Singleton
 class SyncScheduler @Inject constructor(
     @param:ApplicationContext private val context: Context,
-) {
+) : SyncTrigger {
     private val constraints = Constraints.Builder()
         .setRequiredNetworkType(NetworkType.CONNECTED)
         .build()
 
-    fun requestSync() {
+    override fun requestSync() {
         val request = OneTimeWorkRequestBuilder<SyncWorker>()
             .setConstraints(constraints)
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)

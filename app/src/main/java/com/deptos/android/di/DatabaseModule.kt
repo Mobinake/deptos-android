@@ -2,7 +2,11 @@ package com.deptos.android.di
 
 import android.content.Context
 import androidx.room.Room
+import com.deptos.android.data.local.DatabaseMigrations
 import com.deptos.android.data.local.DeptosDatabase
+import com.deptos.android.data.local.LeaseDao
+import com.deptos.android.data.local.PendingSyncOpDao
+import com.deptos.android.data.local.PropertyDao
 import com.deptos.android.data.local.RealmDao
 import com.deptos.android.data.local.UserSessionDao
 import dagger.Module
@@ -18,11 +22,22 @@ object DatabaseModule {
     @Provides
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): DeptosDatabase =
-        Room.databaseBuilder(context, DeptosDatabase::class.java, "deptos.db").build()
+        Room.databaseBuilder(context, DeptosDatabase::class.java, "deptos.db")
+            .addMigrations(DatabaseMigrations.MIGRATION_1_2)
+            .build()
 
     @Provides
     fun provideRealmDao(db: DeptosDatabase): RealmDao = db.realmDao()
 
     @Provides
     fun provideUserSessionDao(db: DeptosDatabase): UserSessionDao = db.userSessionDao()
+
+    @Provides
+    fun providePropertyDao(db: DeptosDatabase): PropertyDao = db.propertyDao()
+
+    @Provides
+    fun provideLeaseDao(db: DeptosDatabase): LeaseDao = db.leaseDao()
+
+    @Provides
+    fun providePendingSyncOpDao(db: DeptosDatabase): PendingSyncOpDao = db.pendingSyncOpDao()
 }

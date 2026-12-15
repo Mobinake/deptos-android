@@ -2,6 +2,7 @@ package com.deptos.android.testing
 
 import com.deptos.android.core.datastore.OnboardingStorage
 import com.deptos.android.core.datastore.ServerUrlStorage
+import com.deptos.android.core.datastore.SyncStateStorage
 import com.deptos.android.core.security.CryptoManager
 import com.deptos.android.core.session.AuthGateway
 import com.deptos.android.core.session.SessionCleaner
@@ -10,23 +11,35 @@ import com.deptos.android.core.session.SessionState
 import com.deptos.android.core.session.SessionStorage
 import com.deptos.android.core.session.SignupRequest
 import com.deptos.android.core.session.StoredSession
+import com.deptos.android.core.sync.SyncTrigger
 import com.deptos.android.domain.model.Address
 import com.deptos.android.domain.model.BankInfo
 import com.deptos.android.domain.model.CompanyInfo
+import com.deptos.android.domain.model.Lease
+import com.deptos.android.domain.model.LeaseDraft
+import com.deptos.android.domain.model.LeaseTimeRange
 import com.deptos.android.domain.model.NewMember
 import com.deptos.android.domain.model.Organization
 import com.deptos.android.domain.model.OrganizationContact
 import com.deptos.android.domain.model.OrganizationMember
 import com.deptos.android.domain.model.OrganizationPatch
 import com.deptos.android.domain.model.Permissions
+import com.deptos.android.domain.model.Property
+import com.deptos.android.domain.model.PropertyDraft
+import com.deptos.android.domain.model.PropertyKind
 import com.deptos.android.domain.model.RealmRole
+import com.deptos.android.domain.model.SyncEntityType
+import com.deptos.android.domain.model.SyncStatus
 import com.deptos.android.domain.model.UserAccount
+import com.deptos.android.domain.repository.LeaseRepository
+import com.deptos.android.domain.repository.PropertyRepository
 import com.deptos.android.domain.repository.RealmRepository
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import okhttp3.Headers
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Protocol
@@ -278,4 +291,238 @@ class FakeRealmRepository(
         removedIds += userId
         return removeMemberResult
     }
+}
+
+class RecordingSyncTrigger : SyncTrigger {
+    var calls = 0
+
+    override fun requestSync() {
+        calls += 1
+    }
+}
+
+class MemorySyncStateStorage : SyncStateStorage {
+    private val values = mutableMapOf<SyncEntityType, String>()
+
+    override suspend fun lastSyncAt(entityType: SyncEntityType): String? = values[entityType]
+
+    override suspend fun setLastSyncAt(entityType: SyncEntityType, value: String) {
+        values[entityType] = value
+    }
+
+    override suspend fun clear() {
+        values.clear()
+    }
+}
+
+fun sampleProperty(
+    localId: String = "prop-" + UUID.randomUUID().toString().take(8),
+    serverId: Int? = null,
+    name: String = "Depto " + UUID.randomUUID().toString().take(4),
+    type: PropertyKind = PropertyKind.APARTMENT,
+    city: String = "Asunción",
+    price: String? = "1500000.00",
+    surface: String? = "55.50",
+    status: String = Property.STATUS_VACANT,
+    syncStatus: SyncStatus = SyncStatus.SYNCED,
+): Property = Property(
+    localId = localId,
+    serverId = serverId,
+    name = name,
+    type = type,
+    city = city,
+    price = price,
+    surface = surface,
+    status = status,
+    syncStatus = syncStatus,
+)
+
+fun sampleLease(
+    localId: String = "lease-" + UUID.randomUUID().toString().take(8),
+    serverId: Int? = null,
+    name: String = "Plantilla " + UUID.randomUUID().toString().take(4),
+    numberOfTerms: Int = 12,
+    timeRange: LeaseTimeRange = LeaseTimeRange.MONTHS,
+    active: Boolean = true,
+    autoRenew: Boolean = false,
+    syncStatus: SyncStatus = SyncStatus.SYNCED,
+): Lease = Lease(
+    localId = localId,
+    serverId = serverId,
+    name = name,
+    numberOfTerms = numberOfTerms,
+    timeRange = timeRange,
+    active = active,
+    autoRenew = autoRenew,
+    syncStatus = syncStatus,
+)
+
+class FakePropertyRepository(initial: List<Property> = emptyList()) : PropertyRepository {
+    private val items = MutableStateFlow(initial)
+    val created = mutableListOf<PropertyDraft>()
+    val updated = mutableListOf<Pair<String, PropertyDraft>>()
+    val deleted = mutableListOf<String>()
+    val retried = mutableListOf<String>()
+    var createResult: Result<Property>? = null
+    var updateResult: Result<Property>? = null
+    var deleteResult: Result<Unit>? = null
+    var retryResult: Result<Unit>? = null
+
+    override fun observeProperties(query: String, kind: PropertyKind?): Flow<List<Property>> =
+        items.map { list ->
+            list.filter { property ->
+                val matchesQuery = query.isBlank() ||
+                    property.name.contains(query, ignoreCase = true) ||
+                    property.description.orEmpty().contains(query, ignoreCase = true) ||
+                    property.city.orEmpty().contains(query, ignoreCase = true) ||
+                    property.street1.orEmpty().contains(query, ignoreCase = true)
+                val matchesKind = kind == null || property.type == kind
+                matchesQuery && matchesKind
+            }
+        }
+
+    override fun observeProperty(localId: String): Flow<Property?> =
+        items.map { list -> list.firstOrNull { it.localId == localId } }
+
+    override suspend fun create(draft: PropertyDraft): Result<Property> {
+        created += draft
+        createResult?.let { return it }
+        val entity = Property(
+            localId = "prop-" + UUID.randomUUID().toString().take(8),
+            name = draft.name,
+            type = draft.type,
+            description = draft.description,
+            surface = draft.surface,
+            price = draft.price,
+            syncStatus = SyncStatus.PENDING_CREATE,
+        )
+        items.value = items.value + entity
+        return Result.success(entity)
+    }
+
+    override suspend fun update(localId: String, draft: PropertyDraft): Result<Property> {
+        updated += localId to draft
+        updateResult?.let { return it }
+        val existing = items.value.firstOrNull { it.localId == localId }
+            ?: return Result.failure(com.deptos.android.core.network.ApiFailure.NotFound())
+        val updatedEntity = existing.copy(
+            name = draft.name,
+            type = draft.type,
+            description = draft.description,
+            surface = draft.surface,
+            price = draft.price,
+            syncStatus = if (existing.syncStatus == SyncStatus.FAILED_CONFLICT) {
+                SyncStatus.FAILED_CONFLICT
+            } else {
+                SyncStatus.PENDING_UPDATE
+            },
+        )
+        items.value = items.value.map { if (it.localId == localId) updatedEntity else it }
+        return Result.success(updatedEntity)
+    }
+
+    override suspend fun delete(localId: String): Result<Unit> {
+        deleted += localId
+        deleteResult?.let { return it }
+        items.value = items.value.filterNot { it.localId == localId }
+        return Result.success(Unit)
+    }
+
+    override suspend fun retryConflict(localId: String): Result<Unit> {
+        retried += localId
+        retryResult?.let { return it }
+        items.value = items.value.map {
+            if (it.localId == localId) {
+                it.copy(
+                    syncStatus = if (it.serverId == null) SyncStatus.PENDING_CREATE else SyncStatus.PENDING_UPDATE,
+                )
+            } else {
+                it
+            }
+        }
+        return Result.success(Unit)
+    }
+
+    override suspend fun pullDelta(): Result<Unit> = Result.success(Unit)
+}
+
+class FakeLeaseRepository(initial: List<Lease> = emptyList()) : LeaseRepository {
+    private val items = MutableStateFlow(initial)
+    val created = mutableListOf<LeaseDraft>()
+    val updated = mutableListOf<Pair<String, LeaseDraft>>()
+    val deleted = mutableListOf<String>()
+    val retried = mutableListOf<String>()
+    var createResult: Result<Lease>? = null
+    var updateResult: Result<Lease>? = null
+    var deleteResult: Result<Unit>? = null
+    var retryResult: Result<Unit>? = null
+
+    override fun observeLeases(activeOnly: Boolean?): Flow<List<Lease>> =
+        items.map { list -> list.filter { activeOnly == null || it.active == activeOnly } }
+
+    override fun observeLease(localId: String): Flow<Lease?> =
+        items.map { list -> list.firstOrNull { it.localId == localId } }
+
+    override suspend fun create(draft: LeaseDraft): Result<Lease> {
+        created += draft
+        createResult?.let { return it }
+        val entity = Lease(
+            localId = "lease-" + UUID.randomUUID().toString().take(8),
+            name = draft.name,
+            description = draft.description,
+            numberOfTerms = draft.numberOfTerms,
+            timeRange = draft.timeRange,
+            active = draft.active,
+            autoRenew = draft.autoRenew,
+            syncStatus = SyncStatus.PENDING_CREATE,
+        )
+        items.value = items.value + entity
+        return Result.success(entity)
+    }
+
+    override suspend fun update(localId: String, draft: LeaseDraft): Result<Lease> {
+        updated += localId to draft
+        updateResult?.let { return it }
+        val existing = items.value.firstOrNull { it.localId == localId }
+            ?: return Result.failure(com.deptos.android.core.network.ApiFailure.NotFound())
+        val updatedEntity = existing.copy(
+            name = draft.name,
+            description = draft.description,
+            numberOfTerms = draft.numberOfTerms,
+            timeRange = draft.timeRange,
+            active = draft.active,
+            autoRenew = draft.autoRenew,
+            syncStatus = if (existing.syncStatus == SyncStatus.FAILED_CONFLICT) {
+                SyncStatus.FAILED_CONFLICT
+            } else {
+                SyncStatus.PENDING_UPDATE
+            },
+        )
+        items.value = items.value.map { if (it.localId == localId) updatedEntity else it }
+        return Result.success(updatedEntity)
+    }
+
+    override suspend fun delete(localId: String): Result<Unit> {
+        deleted += localId
+        deleteResult?.let { return it }
+        items.value = items.value.filterNot { it.localId == localId }
+        return Result.success(Unit)
+    }
+
+    override suspend fun retryConflict(localId: String): Result<Unit> {
+        retried += localId
+        retryResult?.let { return it }
+        items.value = items.value.map {
+            if (it.localId == localId) {
+                it.copy(
+                    syncStatus = if (it.serverId == null) SyncStatus.PENDING_CREATE else SyncStatus.PENDING_UPDATE,
+                )
+            } else {
+                it
+            }
+        }
+        return Result.success(Unit)
+    }
+
+    override suspend fun pullDelta(): Result<Unit> = Result.success(Unit)
 }
