@@ -1,0 +1,325 @@
+package com.deptos.android.feature.properties
+
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.deptos.android.core.network.ApiFailure
+import com.deptos.android.core.session.AuthGateway
+import com.deptos.android.core.session.SessionState
+import com.deptos.android.domain.model.Permissions
+import com.deptos.android.domain.model.Property
+import com.deptos.android.domain.model.PropertyKind
+import com.deptos.android.domain.repository.PropertyRepository
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
+
+data class PropertiesUiState(
+    val loading: Boolean = true,
+    val properties: List<Property> = emptyList(),
+    val query: String = "",
+    val kindFilter: PropertyKind? = null,
+    val canWrite: Boolean = false,
+    val formVisible: Boolean = false,
+    val editingLocalId: String? = null,
+    val form: PropertyForm = PropertyForm(),
+    val saving: Boolean = false,
+    val nameError: Boolean = false,
+    val surfaceError: Boolean = false,
+    val priceError: Boolean = false,
+    val detailLocalId: String? = null,
+    val detail: Property? = null,
+    val deleting: Boolean = false,
+    val error: ApiFailure? = null,
+)
+
+@HiltViewModel
+class PropertiesViewModel @Inject constructor(
+    private val repository: PropertyRepository,
+    private val auth: AuthGateway,
+    private val savedStateHandle: SavedStateHandle,
+    private val json: Json,
+) : ViewModel() {
+    private var listJob: Job? = null
+    private var detailJob: Job? = null
+
+    private val _uiState = MutableStateFlow(
+        PropertiesUiState(
+            query = savedStateHandle[QUERY_KEY] ?: "",
+            kindFilter = savedStateHandle.get<String>(KIND_KEY)?.let(PropertyKind::fromWire),
+            canWrite = canWrite(),
+            formVisible = savedStateHandle.get<Boolean>(FORM_VISIBLE_KEY) == true,
+            editingLocalId = savedStateHandle[EDITING_KEY],
+            form = restoreForm(),
+            detailLocalId = savedStateHandle[DETAIL_KEY],
+        ),
+    )
+    val uiState: StateFlow<PropertiesUiState> = _uiState.asStateFlow()
+
+    init {
+        observeList()
+        restoreDetail()
+    }
+
+    fun onQueryChange(value: String) {
+        savedStateHandle[QUERY_KEY] = value
+        _uiState.update { it.copy(query = value) }
+        observeList()
+    }
+
+    fun onKindFilterChange(kind: PropertyKind?) {
+        savedStateHandle[KIND_KEY] = kind?.wire
+        _uiState.update { it.copy(kindFilter = kind) }
+        observeList()
+    }
+
+    fun openCreateForm() {
+        val current = _uiState.value
+        if (!current.canWrite || current.saving || current.deleting) return
+        val form = PropertyForm()
+        savedStateHandle[FORM_KEY] = json.encodeToString(form)
+        savedStateHandle[FORM_VISIBLE_KEY] = true
+        savedStateHandle[EDITING_KEY] = null
+        savedStateHandle[DETAIL_KEY] = null
+        detailJob?.cancel()
+        _uiState.update {
+            it.copy(
+                form = form,
+                formVisible = true,
+                editingLocalId = null,
+                detailLocalId = null,
+                detail = null,
+                nameError = false,
+                surfaceError = false,
+                priceError = false,
+                error = null,
+            )
+        }
+    }
+
+    fun openEditForm(property: Property) {
+        val current = _uiState.value
+        if (!current.canWrite || current.saving || current.deleting) return
+        val form = property.toForm()
+        savedStateHandle[FORM_KEY] = json.encodeToString(form)
+        savedStateHandle[FORM_VISIBLE_KEY] = true
+        savedStateHandle[EDITING_KEY] = property.localId
+        savedStateHandle[DETAIL_KEY] = null
+        detailJob?.cancel()
+        _uiState.update {
+            it.copy(
+                form = form,
+                formVisible = true,
+                editingLocalId = property.localId,
+                detailLocalId = null,
+                detail = null,
+                nameError = false,
+                surfaceError = false,
+                priceError = false,
+                error = null,
+            )
+        }
+    }
+
+    fun closeForm() {
+        val current = _uiState.value
+        if (current.saving || current.deleting) return
+        savedStateHandle[FORM_VISIBLE_KEY] = false
+        savedStateHandle[EDITING_KEY] = null
+        savedStateHandle[FORM_KEY] = null
+        _uiState.update {
+            it.copy(
+                formVisible = false,
+                editingLocalId = null,
+                form = PropertyForm(),
+                nameError = false,
+                surfaceError = false,
+                priceError = false,
+                error = null,
+            )
+        }
+    }
+
+    fun onFormChange(form: PropertyForm) {
+        val current = _uiState.value
+        if (current.saving || current.deleting) return
+        savedStateHandle[FORM_KEY] = json.encodeToString(form)
+        _uiState.update {
+            it.copy(
+                form = form,
+                nameError = false,
+                surfaceError = false,
+                priceError = false,
+                error = null,
+            )
+        }
+    }
+
+    fun submit() {
+        val current = _uiState.value
+        if (!current.canWrite || current.saving || current.deleting) return
+        val validation = validate(current.form)
+        if (!validation.valid) {
+            _uiState.update {
+                it.copy(
+                    nameError = validation.nameError,
+                    surfaceError = validation.surfaceError,
+                    priceError = validation.priceError,
+                )
+            }
+            return
+        }
+
+        _uiState.update { it.copy(saving = true, error = null) }
+        viewModelScope.launch {
+            val draft = current.form.toDraft()
+            val result = if (current.editingLocalId == null) {
+                repository.create(draft)
+            } else {
+                repository.update(current.editingLocalId, draft)
+            }
+            result
+                .onSuccess {
+                    savedStateHandle[FORM_VISIBLE_KEY] = false
+                    savedStateHandle[EDITING_KEY] = null
+                    savedStateHandle[FORM_KEY] = null
+                    savedStateHandle[DETAIL_KEY] = null
+                    _uiState.update { state ->
+                        state.copy(
+                            saving = false,
+                            formVisible = false,
+                            editingLocalId = null,
+                            form = PropertyForm(),
+                            detailLocalId = null,
+                            detail = null,
+                            nameError = false,
+                            surfaceError = false,
+                            priceError = false,
+                            error = null,
+                        )
+                    }
+                }
+                .onFailure { failure ->
+                    _uiState.update { it.copy(saving = false, error = failure as? ApiFailure) }
+                }
+        }
+    }
+
+    fun openDetail(localId: String) {
+        val current = _uiState.value
+        if (current.saving || current.deleting) return
+        savedStateHandle[DETAIL_KEY] = localId
+        detailJob?.cancel()
+        _uiState.update { it.copy(detailLocalId = localId, detail = null) }
+        detailJob = viewModelScope.launch {
+            repository.observeProperty(localId).collect { property ->
+                _uiState.update { it.copy(detail = property) }
+            }
+        }
+    }
+
+    fun closeDetail() {
+        val current = _uiState.value
+        if (current.saving || current.deleting) return
+        detailJob?.cancel()
+        savedStateHandle[DETAIL_KEY] = null
+        _uiState.update { it.copy(detailLocalId = null, detail = null) }
+    }
+
+    fun deleteProperty(localId: String) {
+        val current = _uiState.value
+        if (!current.canWrite || current.deleting || current.saving) return
+        _uiState.update { it.copy(deleting = true, error = null) }
+        viewModelScope.launch {
+            repository.delete(localId)
+                .onSuccess {
+                    detailJob?.cancel()
+                    savedStateHandle[DETAIL_KEY] = null
+                    _uiState.update { state ->
+                        state.copy(
+                            deleting = false,
+                            detailLocalId = null,
+                            detail = null,
+                            error = null,
+                        )
+                    }
+                }
+                .onFailure { failure ->
+                    _uiState.update { it.copy(deleting = false, error = failure as? ApiFailure) }
+                }
+        }
+    }
+
+    fun retryConflict(localId: String) {
+        if (!_uiState.value.canWrite) return
+        viewModelScope.launch {
+            repository.retryConflict(localId)
+                .onFailure { failure ->
+                    _uiState.update { it.copy(error = failure as? ApiFailure) }
+                }
+        }
+    }
+
+    fun clearError() {
+        _uiState.update { it.copy(error = null) }
+    }
+
+    private fun observeList() {
+        listJob?.cancel()
+        val state = _uiState.value
+        listJob = viewModelScope.launch {
+            repository.observeProperties(state.query, state.kindFilter).collect { properties ->
+                _uiState.update { it.copy(properties = properties, loading = false) }
+            }
+        }
+    }
+
+    private fun restoreDetail() {
+        val localId = _uiState.value.detailLocalId ?: return
+        detailJob = viewModelScope.launch {
+            repository.observeProperty(localId).collect { property ->
+                _uiState.update { it.copy(detail = property) }
+            }
+        }
+    }
+
+    private fun restoreForm(): PropertyForm =
+        savedStateHandle.get<String>(FORM_KEY)
+            ?.let { encoded -> runCatching { json.decodeFromString<PropertyForm>(encoded) }.getOrNull() }
+            ?: PropertyForm()
+
+    private fun validate(form: PropertyForm): Validation = Validation(
+        nameError = form.name.isBlank(),
+        surfaceError = form.surface.isNotBlank() && !DECIMAL_REGEX.matches(form.surface.trim()),
+        priceError = form.price.isNotBlank() && !DECIMAL_REGEX.matches(form.price.trim()),
+    )
+
+    private fun canWrite(): Boolean {
+        val user = (auth.state.value as? SessionState.LoggedIn)?.user ?: return false
+        return user.hasPermission(Permissions.PROPERTY_WRITE)
+    }
+
+    private data class Validation(
+        val nameError: Boolean,
+        val surfaceError: Boolean,
+        val priceError: Boolean,
+    ) {
+        val valid: Boolean get() = !nameError && !surfaceError && !priceError
+    }
+
+    private companion object {
+        const val QUERY_KEY = "properties_query"
+        const val KIND_KEY = "properties_kind"
+        const val FORM_KEY = "property_form"
+        const val FORM_VISIBLE_KEY = "property_form_visible"
+        const val EDITING_KEY = "property_editing_local_id"
+        const val DETAIL_KEY = "property_detail_local_id"
+        val DECIMAL_REGEX = Regex("^\\d+(\\.\\d{1,2})?$")
+    }
+}

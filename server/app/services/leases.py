@@ -1,0 +1,122 @@
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.core.errors import NotFoundError
+from app.models.lease import Lease
+from app.models.realm import Realm
+from app.schemas.common import Page
+from app.schemas.lease import LeaseCreateIn, LeaseOut, LeasePatchIn
+from app.services import idempotency
+from app.services.querying import as_utc
+
+
+def to_lease_out(lease: Lease) -> LeaseOut:
+    return LeaseOut.model_validate(lease)
+
+
+def get_lease(db: Session, realm: Realm, lease_id: int) -> Lease:
+    lease = db.get(Lease, lease_id)
+    if lease is None or lease.realm_id != realm.id:
+        raise NotFoundError("Plantilla de contrato no encontrada.")
+    return lease
+
+
+def _conditions(
+    realm: Realm,
+    *,
+    active: bool | None,
+    updated_since: datetime | None,
+) -> list[Any]:
+    conditions: list[Any] = [Lease.realm_id == realm.id]
+    if active is not None:
+        conditions.append(Lease.active.is_(active))
+    if updated_since is not None:
+        conditions.append(Lease.updated_at > as_utc(updated_since))
+    return conditions
+
+
+def list_leases(
+    db: Session,
+    realm: Realm,
+    *,
+    limit: int,
+    offset: int,
+    active: bool | None = None,
+    updated_since: datetime | None = None,
+) -> Page[LeaseOut]:
+    conditions = _conditions(realm, active=active, updated_since=updated_since)
+    total = db.scalar(select(func.count()).select_from(Lease).where(*conditions)) or 0
+    rows = db.scalars(
+        select(Lease)
+        .where(*conditions)
+        .order_by(Lease.id)
+        .limit(limit)
+        .offset(offset)
+    ).all()
+    return Page[LeaseOut](
+        items=[to_lease_out(row) for row in rows],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
+
+
+def create_lease(
+    db: Session,
+    realm: Realm,
+    payload: LeaseCreateIn,
+    *,
+    idempotency_request: idempotency.IdempotencyRequest | None = None,
+) -> idempotency.IdempotentOutcome:
+    if idempotency_request is not None:
+        replayed = idempotency.replay(db, realm.id, idempotency_request)
+        if replayed is not None:
+            return replayed
+
+    lease = Lease(realm_id=realm.id, **payload.model_dump())
+    db.add(lease)
+    try:
+        db.flush()
+        body = to_lease_out(lease).model_dump(mode="json")
+        if idempotency_request is not None:
+            idempotency.record(
+                db,
+                realm.id,
+                idempotency_request,
+                status_code=201,
+                body=body,
+            )
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if idempotency_request is not None:
+            replayed = idempotency.replay(db, realm.id, idempotency_request)
+            if replayed is not None:
+                return replayed
+        raise
+    return idempotency.IdempotentOutcome(status_code=201, body=body, replayed=False)
+
+
+def update_lease(
+    db: Session,
+    realm: Realm,
+    lease_id: int,
+    payload: LeasePatchIn,
+) -> LeaseOut:
+    lease = get_lease(db, realm, lease_id)
+    for field, value in payload.model_dump(exclude_unset=True).items():
+        setattr(lease, field, value)
+    lease.updated_at = datetime.now(UTC)
+    db.commit()
+    db.refresh(lease)
+    return to_lease_out(lease)
+
+
+def delete_lease(db: Session, realm: Realm, lease_id: int) -> None:
+    lease = get_lease(db, realm, lease_id)
+    db.delete(lease)
+    db.commit()

@@ -1,0 +1,67 @@
+package com.deptos.android.domain
+
+import com.deptos.android.domain.model.Permissions
+import com.deptos.android.domain.model.RealmRole
+import com.deptos.android.domain.model.UserAccount
+import com.deptos.android.domain.navigation.NavSection
+import com.deptos.android.domain.navigation.visibleSections
+import com.deptos.android.testing.collaboratorUser
+import com.deptos.android.testing.ownerUser
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class NavSectionTest {
+    @Test
+    fun `el owner ve todas las secciones`() {
+        val sections = visibleSections(ownerUser())
+
+        assertEquals(NavSection.entries.toList(), sections)
+    }
+
+    @Test
+    fun `el colaborador no ve organizacion ni acceso`() {
+        val sections = visibleSections(collaboratorUser())
+
+        assertFalse(sections.contains(NavSection.ORGANIZATION))
+        assertFalse(sections.contains(NavSection.ACCESS))
+        assertTrue(sections.contains(NavSection.PROPERTIES))
+        assertTrue(sections.contains(NavSection.LEASES))
+        assertTrue(sections.contains(NavSection.SETTINGS))
+    }
+
+    @Test
+    fun `propiedades requiere el permiso de lectura`() {
+        val user = UserAccount(
+            id = 3,
+            email = "sin-permisos@deptos.test",
+            role = RealmRole.COLLABORATOR,
+            permissions = setOf(Permissions.LEASE_VIEW),
+        )
+
+        assertFalse(NavSection.PROPERTIES.isVisibleFor(user))
+        assertTrue(NavSection.LEASES.isVisibleFor(user))
+    }
+
+    @Test
+    fun `ajustes esta siempre visible para una sesion valida`() {
+        val user = UserAccount(id = 4, email = "solo-ajustes@deptos.test", role = RealmRole.COLLABORATOR)
+
+        assertEquals(listOf(NavSection.SETTINGS), visibleSections(user))
+    }
+
+    @Test
+    fun `sin sesion no hay secciones`() {
+        assertTrue(visibleSections(null).isEmpty())
+    }
+
+    @Test
+    fun `organizacion y acceso exigen permisos de gestion`() {
+        val soloLectura = collaboratorUser()
+
+        assertFalse(NavSection.ORGANIZATION.isVisibleFor(soloLectura))
+        assertFalse(NavSection.ACCESS.isVisibleFor(soloLectura))
+        assertTrue(soloLectura.hasPermission(Permissions.REALM_VIEW))
+    }
+}

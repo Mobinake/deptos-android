@@ -1,0 +1,24 @@
+package com.deptos.android.feature.shell
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+data object LoginRoute
+
+@Serializable
+data object SignupRoute
+
+@Serializable
+data object PropertiesRoute
+
+@Serializable
+data object LeasesRoute
+
+@Serializable
+data object OrganizationRoute
+
+@Serializable
+data object AccessRoute
+
+@Serializable
+data object SettingsRoute

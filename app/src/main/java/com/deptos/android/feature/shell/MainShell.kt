@@ -1,0 +1,157 @@
+package com.deptos.android.feature.shell
+
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.deptos.android.R
+import com.deptos.android.domain.model.Permissions
+import com.deptos.android.domain.model.UserAccount
+import com.deptos.android.domain.navigation.NavSection
+import com.deptos.android.domain.navigation.visibleSections
+import com.deptos.android.feature.access.AccessScreen
+import com.deptos.android.feature.leases.LeasesScreen
+import com.deptos.android.feature.organization.OrganizationScreen
+import com.deptos.android.feature.properties.PropertiesScreen
+import com.deptos.android.feature.settings.SettingsScreen
+import com.deptos.android.ui.ForbiddenScreen
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MainShell(user: UserAccount) {
+    val navController = rememberNavController()
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    val sections = remember(user) { visibleSections(user) }
+    val currentEntry by navController.currentBackStackEntryAsState()
+    val selected = currentEntry.currentSection()
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet {
+                Text(
+                    text = user.fullName.ifBlank { user.email },
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(24.dp),
+                )
+                sections.forEach { section ->
+                    NavigationDrawerItem(
+                        label = { Text(stringResource(section.labelRes)) },
+                        selected = section == selected,
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            navController.navigate(section.route()) {
+                                popUpTo(navController.graph.startDestinationId) { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        },
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                    )
+                }
+            }
+        },
+    ) {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = { Text(stringResource(selected.labelRes)) },
+                    navigationIcon = {
+                        IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                            Icon(
+                                Icons.Filled.Menu,
+                                contentDescription = stringResource(R.string.nav_open_menu),
+                            )
+                        }
+                    },
+                )
+            },
+        ) { innerPadding ->
+            NavHost(
+                navController = navController,
+                startDestination = PropertiesRoute,
+                modifier = Modifier.padding(innerPadding),
+            ) {
+                composable<PropertiesRoute> {
+                    if (user.hasPermission(Permissions.PROPERTY_VIEW)) {
+                        PropertiesScreen()
+                    } else {
+                        ForbiddenScreen()
+                    }
+                }
+                composable<LeasesRoute> {
+                    if (user.hasPermission(Permissions.LEASE_VIEW)) {
+                        LeasesScreen()
+                    } else {
+                        ForbiddenScreen()
+                    }
+                }
+                composable<OrganizationRoute> {
+                    if (user.hasPermission(Permissions.REALM_MANAGE)) {
+                        OrganizationScreen()
+                    } else {
+                        ForbiddenScreen()
+                    }
+                }
+                composable<AccessRoute> {
+                    if (user.hasPermission(Permissions.REALM_MANAGE_MEMBERS)) {
+                        AccessScreen()
+                    } else {
+                        ForbiddenScreen()
+                    }
+                }
+                composable<SettingsRoute> {
+                    SettingsScreen(
+                        onOpenOrganization = { navController.navigate(OrganizationRoute) { launchSingleTop = true } },
+                        onOpenAccess = { navController.navigate(AccessRoute) { launchSingleTop = true } },
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun NavBackStackEntry?.currentSection(): NavSection {
+    val entry = this ?: return NavSection.PROPERTIES
+    return when {
+        entry.destination.hasRoute<PropertiesRoute>() -> NavSection.PROPERTIES
+        entry.destination.hasRoute<LeasesRoute>() -> NavSection.LEASES
+        entry.destination.hasRoute<OrganizationRoute>() -> NavSection.ORGANIZATION
+        entry.destination.hasRoute<AccessRoute>() -> NavSection.ACCESS
+        else -> NavSection.SETTINGS
+    }
+}
+
+private fun NavSection.route(): Any = when (this) {
+    NavSection.PROPERTIES -> PropertiesRoute
+    NavSection.LEASES -> LeasesRoute
+    NavSection.ORGANIZATION -> OrganizationRoute
+    NavSection.ACCESS -> AccessRoute
+    NavSection.SETTINGS -> SettingsRoute
+}

@@ -1,0 +1,21 @@
+package com.deptos.android.domain.repository
+
+import com.deptos.android.domain.model.Lease
+import com.deptos.android.domain.model.LeaseDraft
+import kotlinx.coroutines.flow.Flow
+
+interface LeaseRepository {
+    fun observeLeases(activeOnly: Boolean? = null): Flow<List<Lease>>
+
+    fun observeLease(localId: String): Flow<Lease?>
+
+    suspend fun create(draft: LeaseDraft): Result<Lease>
+
+    suspend fun update(localId: String, draft: LeaseDraft): Result<Lease>
+
+    suspend fun delete(localId: String): Result<Unit>
+
+    suspend fun retryConflict(localId: String): Result<Unit>
+
+    suspend fun pullDelta(): Result<Unit>
+}

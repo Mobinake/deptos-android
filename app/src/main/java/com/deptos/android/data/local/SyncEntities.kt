@@ -1,0 +1,157 @@
+package com.deptos.android.data.local
+
+import androidx.room.ColumnInfo
+import androidx.room.Dao
+import androidx.room.Entity
+import androidx.room.Insert
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.Update
+import androidx.room.Upsert
+import kotlinx.coroutines.flow.Flow
+
+@Entity(tableName = "properties")
+data class PropertyEntity(
+    @PrimaryKey @ColumnInfo(name = "local_id") val localId: String,
+    @ColumnInfo(name = "server_id") val serverId: Int? = null,
+    val name: String,
+    val type: String,
+    val description: String? = null,
+    val surface: String? = null,
+    val phone: String? = null,
+    val digicode: String? = null,
+    val street1: String? = null,
+    val street2: String? = null,
+    @ColumnInfo(name = "zip_code") val zipCode: String? = null,
+    val city: String? = null,
+    val state: String? = null,
+    val country: String? = null,
+    val price: String? = null,
+    val status: String = "vacant",
+    @ColumnInfo(name = "sync_status") val syncStatus: String = "SYNCED",
+    @ColumnInfo(name = "created_at") val createdAt: String,
+    @ColumnInfo(name = "updated_at") val updatedAt: String,
+)
+
+@Entity(tableName = "leases")
+data class LeaseEntity(
+    @PrimaryKey @ColumnInfo(name = "local_id") val localId: String,
+    @ColumnInfo(name = "server_id") val serverId: Int? = null,
+    val name: String,
+    val description: String? = null,
+    @ColumnInfo(name = "number_of_terms") val numberOfTerms: Int,
+    @ColumnInfo(name = "time_range") val timeRange: String,
+    val active: Boolean = true,
+    @ColumnInfo(name = "auto_renew") val autoRenew: Boolean = false,
+    @ColumnInfo(name = "sync_status") val syncStatus: String = "SYNCED",
+    @ColumnInfo(name = "created_at") val createdAt: String,
+    @ColumnInfo(name = "updated_at") val updatedAt: String,
+)
+
+@Entity(tableName = "pending_sync_ops")
+data class PendingSyncOpEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    @ColumnInfo(name = "local_id") val localId: String,
+    @ColumnInfo(name = "entity_type") val entityType: String,
+    val operation: String,
+    @ColumnInfo(name = "payload_json") val payloadJson: String,
+    @ColumnInfo(name = "idempotency_key") val idempotencyKey: String,
+    @ColumnInfo(name = "retry_count") val retryCount: Int = 0,
+    @ColumnInfo(name = "last_error") val lastError: String? = null,
+    @ColumnInfo(name = "created_at") val createdAt: Long,
+)
+
+@Dao
+interface PropertyDao {
+    @Query(
+        """
+        SELECT * FROM properties
+        WHERE (:query = ''
+            OR name LIKE '%' || :query || '%' COLLATE NOCASE
+            OR IFNULL(description, '') LIKE '%' || :query || '%' COLLATE NOCASE
+            OR IFNULL(city, '') LIKE '%' || :query || '%' COLLATE NOCASE
+            OR IFNULL(street1, '') LIKE '%' || :query || '%' COLLATE NOCASE)
+          AND (:kind IS NULL OR type = :kind)
+        ORDER BY name COLLATE NOCASE ASC
+        """,
+    )
+    fun observeFiltered(query: String, kind: String?): Flow<List<PropertyEntity>>
+
+    @Query("SELECT * FROM properties WHERE local_id = :localId")
+    fun observeByLocalId(localId: String): Flow<PropertyEntity?>
+
+    @Query("SELECT * FROM properties WHERE local_id = :localId")
+    suspend fun byLocalId(localId: String): PropertyEntity?
+
+    @Query("SELECT * FROM properties WHERE server_id = :serverId")
+    suspend fun byServerId(serverId: Int): PropertyEntity?
+
+    @Query("SELECT * FROM properties ORDER BY name COLLATE NOCASE ASC")
+    suspend fun all(): List<PropertyEntity>
+
+    @Upsert
+    suspend fun upsert(entity: PropertyEntity)
+
+    @Query("DELETE FROM properties WHERE local_id = :localId")
+    suspend fun deleteByLocalId(localId: String)
+
+    @Query("DELETE FROM properties")
+    suspend fun clear()
+}
+
+@Dao
+interface LeaseDao {
+    @Query(
+        """
+        SELECT * FROM leases
+        WHERE (:active IS NULL OR active = :active)
+        ORDER BY name COLLATE NOCASE ASC
+        """,
+    )
+    fun observeFiltered(active: Boolean?): Flow<List<LeaseEntity>>
+
+    @Query("SELECT * FROM leases WHERE local_id = :localId")
+    fun observeByLocalId(localId: String): Flow<LeaseEntity?>
+
+    @Query("SELECT * FROM leases WHERE local_id = :localId")
+    suspend fun byLocalId(localId: String): LeaseEntity?
+
+    @Query("SELECT * FROM leases WHERE server_id = :serverId")
+    suspend fun byServerId(serverId: Int): LeaseEntity?
+
+    @Query("SELECT * FROM leases ORDER BY name COLLATE NOCASE ASC")
+    suspend fun all(): List<LeaseEntity>
+
+    @Upsert
+    suspend fun upsert(entity: LeaseEntity)
+
+    @Query("DELETE FROM leases WHERE local_id = :localId")
+    suspend fun deleteByLocalId(localId: String)
+
+    @Query("DELETE FROM leases")
+    suspend fun clear()
+}
+
+@Dao
+interface PendingSyncOpDao {
+    @Query("SELECT * FROM pending_sync_ops ORDER BY id ASC")
+    suspend fun allFifo(): List<PendingSyncOpEntity>
+
+    @Query("SELECT * FROM pending_sync_ops WHERE local_id = :localId ORDER BY id DESC LIMIT 1")
+    suspend fun latestForLocal(localId: String): PendingSyncOpEntity?
+
+    @Insert
+    suspend fun insert(op: PendingSyncOpEntity): Long
+
+    @Update
+    suspend fun update(op: PendingSyncOpEntity)
+
+    @Query("DELETE FROM pending_sync_ops WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM pending_sync_ops WHERE local_id = :localId")
+    suspend fun deleteForLocal(localId: String)
+
+    @Query("DELETE FROM pending_sync_ops")
+    suspend fun clear()
+}

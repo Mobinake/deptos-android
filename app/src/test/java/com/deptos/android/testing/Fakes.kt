@@ -1,0 +1,565 @@
+package com.deptos.android.testing
+
+import com.deptos.android.core.datastore.OnboardingStorage
+import com.deptos.android.core.datastore.ServerUrlStorage
+import com.deptos.android.core.datastore.SyncStateStorage
+import com.deptos.android.core.security.CryptoManager
+import com.deptos.android.core.session.AuthGateway
+import com.deptos.android.core.session.SessionCleaner
+import com.deptos.android.core.session.SessionLocalStore
+import com.deptos.android.core.session.SessionState
+import com.deptos.android.core.session.SessionStorage
+import com.deptos.android.core.session.SignupRequest
+import com.deptos.android.core.session.StoredSession
+import com.deptos.android.core.sync.SyncTrigger
+import com.deptos.android.domain.model.Address
+import com.deptos.android.domain.model.BankInfo
+import com.deptos.android.domain.model.CompanyInfo
+import com.deptos.android.domain.model.Lease
+import com.deptos.android.domain.model.LeaseDraft
+import com.deptos.android.domain.model.LeaseTimeRange
+import com.deptos.android.domain.model.NewMember
+import com.deptos.android.domain.model.Organization
+import com.deptos.android.domain.model.OrganizationContact
+import com.deptos.android.domain.model.OrganizationMember
+import com.deptos.android.domain.model.OrganizationPatch
+import com.deptos.android.domain.model.Permissions
+import com.deptos.android.domain.model.Property
+import com.deptos.android.domain.model.PropertyDraft
+import com.deptos.android.domain.model.PropertyKind
+import com.deptos.android.domain.model.RealmRole
+import com.deptos.android.domain.model.SyncEntityType
+import com.deptos.android.domain.model.SyncStatus
+import com.deptos.android.domain.model.UserAccount
+import com.deptos.android.domain.repository.LeaseRepository
+import com.deptos.android.domain.repository.PropertyRepository
+import com.deptos.android.domain.repository.RealmRepository
+import java.util.UUID
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import okhttp3.Headers
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import retrofit2.HttpException
+
+/** Datos de prueba generados: nunca credenciales literales. */
+object TestData {
+    val email: String = "user-" + UUID.randomUUID().toString().take(8) + "@deptos.test"
+    val password: String = UUID.randomUUID().toString()
+    val newPassword: String = UUID.randomUUID().toString()
+    val accessToken: String = "access-" + UUID.randomUUID()
+    val refreshToken: String = "refresh-" + UUID.randomUUID()
+    val realmName: String = "Org " + UUID.randomUUID().toString().take(6)
+}
+
+fun jsonHeaders(): Headers = Headers.headersOf("Content-Type", "application/json")
+
+fun httpError(
+    code: Int,
+    body: String = "{}",
+    url: String = "https://deptos.local/api/v1/recurso",
+    headers: Map<String, String> = emptyMap(),
+): HttpException {
+    val raw = Response.Builder()
+        .request(Request.Builder().url(url).build())
+        .protocol(Protocol.HTTP_1_1)
+        .code(code)
+        .message("error")
+        .apply { headers.forEach { (name, value) -> header(name, value) } }
+        .build()
+    return HttpException(retrofit2.Response.error<Any>(body.toResponseBody("application/json".toMediaType()), raw))
+}
+
+object IdentityCrypto : CryptoManager {
+    override fun encrypt(plainText: String): String = "v1:" + plainText
+
+    override fun decrypt(payload: String): String? = payload.removePrefix("v1:")
+}
+
+class MemorySessionStorage : SessionStorage, SessionCleaner {
+    var stored: StoredSession? = null
+    var clearCalls = 0
+    var signOutPending: Long? = null
+    var localDataCleanupPending = false
+
+    override suspend fun read(): StoredSession? = stored
+
+    override suspend fun write(session: StoredSession) {
+        stored = session
+        signOutPending = null
+    }
+
+    override suspend fun updateTokens(accessToken: String, refreshToken: String) {
+        stored = stored?.copy(accessToken = accessToken, refreshToken = refreshToken)
+    }
+
+    override suspend fun clearStored() {
+        stored = null
+        signOutPending = null
+        clearCalls += 1
+    }
+
+    override suspend fun markSignOutPending(sessionId: Long) {
+        signOutPending = sessionId
+    }
+
+    override suspend fun pendingSignOutSessionId(): Long? = signOutPending
+
+    override suspend fun clearSignOutPending() {
+        signOutPending = null
+    }
+
+    override suspend fun markLocalDataCleanupPending() {
+        localDataCleanupPending = true
+    }
+
+    override suspend fun isLocalDataCleanupPending(): Boolean = localDataCleanupPending
+
+    override suspend fun clearLocalDataCleanupPending() {
+        localDataCleanupPending = false
+    }
+}
+
+class MemoryServerUrlStorage : ServerUrlStorage {
+    var stored: String? = null
+    var clearCalls = 0
+
+    override suspend fun read(): String? = stored
+
+    override suspend fun write(url: String) {
+        stored = url
+    }
+
+    override suspend fun clear() {
+        stored = null
+        clearCalls += 1
+    }
+}
+
+class MemoryOnboardingStorage(initialRealm: Int? = null) : OnboardingStorage {
+    private val state = MutableStateFlow(initialRealm)
+
+    override val completedRealmId: Flow<Int?> = state
+
+    override suspend fun markCompleted(realmId: Int) {
+        state.value = realmId
+    }
+
+    override suspend fun clear() {
+        state.value = null
+    }
+}
+
+class FakeSessionLocalStore : SessionLocalStore {
+    var cached: UserAccount? = null
+    var clearCalls = 0
+
+    override suspend fun cacheUser(user: UserAccount) {
+        cached = user
+    }
+
+    override suspend fun clearLocalData() {
+        cached = null
+        clearCalls += 1
+    }
+}
+
+fun ownerUser(
+    id: Int = 1,
+    realmId: Int = 10,
+    permissions: Set<String> = emptySet(),
+): UserAccount = UserAccount(
+    id = id,
+    email = TestData.email,
+    firstname = "Dueño",
+    lastname = "Org",
+    realmId = realmId,
+    role = RealmRole.OWNER,
+    permissions = permissions,
+)
+
+fun collaboratorUser(id: Int = 2, realmId: Int = 10): UserAccount = UserAccount(
+    id = id,
+    email = "collab-" + UUID.randomUUID().toString().take(8) + "@deptos.test",
+    firstname = "Colaborador",
+    lastname = "Org",
+    realmId = realmId,
+    role = RealmRole.COLLABORATOR,
+    permissions = setOf(Permissions.REALM_VIEW, Permissions.PROPERTY_VIEW, Permissions.LEASE_VIEW),
+)
+
+class FakeAuthGateway(
+    initialState: SessionState = SessionState.LoggedOut,
+    var loginResult: Result<Unit> = Result.success(Unit),
+    var signupResult: Result<Unit> = Result.success(Unit),
+    var signupOpenResult: Result<Boolean> = Result.success(true),
+    var changePasswordResult: Result<Unit> = Result.success(Unit),
+    var refreshProfileResult: Result<Unit> = Result.success(Unit),
+    var overrideServerUrlResult: Boolean = true,
+) : AuthGateway {
+    private val _state = MutableStateFlow(initialState)
+    override val state: StateFlow<SessionState> = _state.asStateFlow()
+
+    var lastLogin: Pair<String, String>? = null
+    var lastSignup: SignupRequest? = null
+    var lastPasswordChange: Pair<String, String>? = null
+    var lastServerUrl: String? = null
+
+    override suspend fun bootstrap() = Unit
+
+    override suspend fun login(email: String, password: String): Result<Unit> {
+        lastLogin = email to password
+        return loginResult
+    }
+
+    override suspend fun signup(request: SignupRequest): Result<Unit> {
+        lastSignup = request
+        return signupResult
+    }
+
+    override suspend fun signupOpen(): Result<Boolean> = signupOpenResult
+
+    override suspend fun logout() {
+        _state.value = SessionState.LoggedOut
+    }
+
+    override suspend fun changePassword(currentPassword: String, newPassword: String): Result<Unit> {
+        lastPasswordChange = currentPassword to newPassword
+        return changePasswordResult
+    }
+
+    override suspend fun refreshProfile(): Result<Unit> = refreshProfileResult
+
+    override suspend fun overrideServerUrl(url: String): Boolean {
+        lastServerUrl = url
+        return overrideServerUrlResult
+    }
+}
+
+fun sampleOrganization(
+    id: Int = 10,
+    name: String = TestData.realmName,
+    city: String = "Asunción",
+): Organization = Organization(
+    id = id,
+    name = name,
+    isCompany = true,
+    companyInfo = CompanyInfo(
+        legalName = name + " S.A.",
+        taxId = "80012345-6",
+        legalStructure = "Sociedad Anónima",
+        capital = "100000000",
+        representative = "Dueño",
+        manager = "Encargado",
+    ),
+    address = Address(street1 = "Av. Siempreviva 742", city = city, country = "Paraguay"),
+    contact = OrganizationContact(name = "Dueño", email = TestData.email, phone1 = "0981"),
+    bankInfo = BankInfo(
+        name = "Banco",
+        accountName = name,
+        iban = "PY00TEST",
+        bic = "BANCPYPA",
+        accountNumber = "000-111",
+        branch = "Central",
+    ),
+    currency = "PYG",
+    currencySymbol = "₲",
+    locale = "es",
+    timezone = "America/Asuncion",
+)
+
+class FakeRealmRepository(
+    var organization: Organization = sampleOrganization(),
+    var updateResult: Result<Organization>? = null,
+    var membersResult: Result<List<OrganizationMember>> = Result.success(emptyList()),
+    var addMemberResult: Result<OrganizationMember>? = null,
+    var removeMemberResult: Result<Unit> = Result.success(Unit),
+) : RealmRepository {
+    private val flow = MutableStateFlow<Organization?>(organization)
+    var refreshCalls = 0
+    var updatePatches = mutableListOf<OrganizationPatch>()
+    var addedMembers = mutableListOf<NewMember>()
+    var removedIds = mutableListOf<Int>()
+
+    override fun observe(): Flow<Organization?> = flow
+
+    override suspend fun refresh(): Result<Organization> {
+        refreshCalls += 1
+        flow.value = organization
+        return Result.success(organization)
+    }
+
+    override suspend fun update(patch: OrganizationPatch): Result<Organization> {
+        updatePatches += patch
+        val result = updateResult ?: Result.success(organization)
+        result.getOrNull()?.let { flow.value = it }
+        return result
+    }
+
+    override suspend fun members(): Result<List<OrganizationMember>> = membersResult
+
+    override suspend fun addMember(member: NewMember): Result<OrganizationMember> {
+        addedMembers += member
+        return addMemberResult ?: Result.success(
+            OrganizationMember(id = 99, email = member.email, firstname = member.firstname, lastname = member.lastname),
+        )
+    }
+
+    override suspend fun removeMember(userId: Int): Result<Unit> {
+        removedIds += userId
+        return removeMemberResult
+    }
+}
+
+class RecordingSyncTrigger : SyncTrigger {
+    var calls = 0
+
+    override fun requestSync() {
+        calls += 1
+    }
+}
+
+class MemorySyncStateStorage : SyncStateStorage {
+    private val values = mutableMapOf<SyncEntityType, String>()
+
+    override suspend fun lastSyncAt(entityType: SyncEntityType): String? = values[entityType]
+
+    override suspend fun setLastSyncAt(entityType: SyncEntityType, value: String) {
+        values[entityType] = value
+    }
+
+    override suspend fun clear() {
+        values.clear()
+    }
+}
+
+fun sampleProperty(
+    localId: String = "prop-" + UUID.randomUUID().toString().take(8),
+    serverId: Int? = null,
+    name: String = "Depto " + UUID.randomUUID().toString().take(4),
+    type: PropertyKind = PropertyKind.APARTMENT,
+    city: String = "Asunción",
+    price: String? = "1500000.00",
+    surface: String? = "55.50",
+    status: String = Property.STATUS_VACANT,
+    syncStatus: SyncStatus = SyncStatus.SYNCED,
+): Property = Property(
+    localId = localId,
+    serverId = serverId,
+    name = name,
+    type = type,
+    city = city,
+    price = price,
+    surface = surface,
+    status = status,
+    syncStatus = syncStatus,
+)
+
+fun sampleLease(
+    localId: String = "lease-" + UUID.randomUUID().toString().take(8),
+    serverId: Int? = null,
+    name: String = "Plantilla " + UUID.randomUUID().toString().take(4),
+    numberOfTerms: Int = 12,
+    timeRange: LeaseTimeRange = LeaseTimeRange.MONTHS,
+    active: Boolean = true,
+    autoRenew: Boolean = false,
+    syncStatus: SyncStatus = SyncStatus.SYNCED,
+): Lease = Lease(
+    localId = localId,
+    serverId = serverId,
+    name = name,
+    numberOfTerms = numberOfTerms,
+    timeRange = timeRange,
+    active = active,
+    autoRenew = autoRenew,
+    syncStatus = syncStatus,
+)
+
+class FakePropertyRepository(initial: List<Property> = emptyList()) : PropertyRepository {
+    private val items = MutableStateFlow(initial)
+    val created = mutableListOf<PropertyDraft>()
+    val updated = mutableListOf<Pair<String, PropertyDraft>>()
+    val deleted = mutableListOf<String>()
+    val retried = mutableListOf<String>()
+    var createResult: Result<Property>? = null
+    var updateResult: Result<Property>? = null
+    var deleteResult: Result<Unit>? = null
+    var retryResult: Result<Unit>? = null
+    var createGate: CompletableDeferred<Unit>? = null
+    var updateGate: CompletableDeferred<Unit>? = null
+    var deleteGate: CompletableDeferred<Unit>? = null
+
+    override fun observeProperties(query: String, kind: PropertyKind?): Flow<List<Property>> =
+        items.map { list ->
+            list.filter { property ->
+                val matchesQuery = query.isBlank() ||
+                    property.name.contains(query, ignoreCase = true) ||
+                    property.description.orEmpty().contains(query, ignoreCase = true) ||
+                    property.city.orEmpty().contains(query, ignoreCase = true) ||
+                    property.street1.orEmpty().contains(query, ignoreCase = true)
+                val matchesKind = kind == null || property.type == kind
+                matchesQuery && matchesKind
+            }
+        }
+
+    override fun observeProperty(localId: String): Flow<Property?> =
+        items.map { list -> list.firstOrNull { it.localId == localId } }
+
+    override suspend fun create(draft: PropertyDraft): Result<Property> {
+        created += draft
+        createGate?.await()
+        createResult?.let { return it }
+        val entity = Property(
+            localId = "prop-" + UUID.randomUUID().toString().take(8),
+            name = draft.name,
+            type = draft.type,
+            description = draft.description,
+            surface = draft.surface,
+            price = draft.price,
+            syncStatus = SyncStatus.PENDING_CREATE,
+        )
+        items.value = items.value + entity
+        return Result.success(entity)
+    }
+
+    override suspend fun update(localId: String, draft: PropertyDraft): Result<Property> {
+        updated += localId to draft
+        updateGate?.await()
+        updateResult?.let { return it }
+        val existing = items.value.firstOrNull { it.localId == localId }
+            ?: return Result.failure(com.deptos.android.core.network.ApiFailure.NotFound())
+        val updatedEntity = existing.copy(
+            name = draft.name,
+            type = draft.type,
+            description = draft.description,
+            surface = draft.surface,
+            price = draft.price,
+            syncStatus = if (existing.syncStatus == SyncStatus.FAILED_CONFLICT) {
+                SyncStatus.FAILED_CONFLICT
+            } else {
+                SyncStatus.PENDING_UPDATE
+            },
+        )
+        items.value = items.value.map { if (it.localId == localId) updatedEntity else it }
+        return Result.success(updatedEntity)
+    }
+
+    override suspend fun delete(localId: String): Result<Unit> {
+        deleted += localId
+        deleteGate?.await()
+        deleteResult?.let { return it }
+        items.value = items.value.filterNot { it.localId == localId }
+        return Result.success(Unit)
+    }
+
+    override suspend fun retryConflict(localId: String): Result<Unit> {
+        retried += localId
+        retryResult?.let { return it }
+        items.value = items.value.map {
+            if (it.localId == localId) {
+                it.copy(
+                    syncStatus = if (it.serverId == null) SyncStatus.PENDING_CREATE else SyncStatus.PENDING_UPDATE,
+                )
+            } else {
+                it
+            }
+        }
+        return Result.success(Unit)
+    }
+
+    override suspend fun pullDelta(): Result<Unit> = Result.success(Unit)
+}
+
+class FakeLeaseRepository(initial: List<Lease> = emptyList()) : LeaseRepository {
+    private val items = MutableStateFlow(initial)
+    val created = mutableListOf<LeaseDraft>()
+    val updated = mutableListOf<Pair<String, LeaseDraft>>()
+    val deleted = mutableListOf<String>()
+    val retried = mutableListOf<String>()
+    var createResult: Result<Lease>? = null
+    var updateResult: Result<Lease>? = null
+    var deleteResult: Result<Unit>? = null
+    var retryResult: Result<Unit>? = null
+    var createGate: CompletableDeferred<Unit>? = null
+    var updateGate: CompletableDeferred<Unit>? = null
+    var deleteGate: CompletableDeferred<Unit>? = null
+
+    override fun observeLeases(activeOnly: Boolean?): Flow<List<Lease>> =
+        items.map { list -> list.filter { activeOnly == null || it.active == activeOnly } }
+
+    override fun observeLease(localId: String): Flow<Lease?> =
+        items.map { list -> list.firstOrNull { it.localId == localId } }
+
+    override suspend fun create(draft: LeaseDraft): Result<Lease> {
+        created += draft
+        createGate?.await()
+        createResult?.let { return it }
+        val entity = Lease(
+            localId = "lease-" + UUID.randomUUID().toString().take(8),
+            name = draft.name,
+            description = draft.description,
+            numberOfTerms = draft.numberOfTerms,
+            timeRange = draft.timeRange,
+            active = draft.active,
+            autoRenew = draft.autoRenew,
+            syncStatus = SyncStatus.PENDING_CREATE,
+        )
+        items.value = items.value + entity
+        return Result.success(entity)
+    }
+
+    override suspend fun update(localId: String, draft: LeaseDraft): Result<Lease> {
+        updated += localId to draft
+        updateGate?.await()
+        updateResult?.let { return it }
+        val existing = items.value.firstOrNull { it.localId == localId }
+            ?: return Result.failure(com.deptos.android.core.network.ApiFailure.NotFound())
+        val updatedEntity = existing.copy(
+            name = draft.name,
+            description = draft.description,
+            numberOfTerms = draft.numberOfTerms,
+            timeRange = draft.timeRange,
+            active = draft.active,
+            autoRenew = draft.autoRenew,
+            syncStatus = if (existing.syncStatus == SyncStatus.FAILED_CONFLICT) {
+                SyncStatus.FAILED_CONFLICT
+            } else {
+                SyncStatus.PENDING_UPDATE
+            },
+        )
+        items.value = items.value.map { if (it.localId == localId) updatedEntity else it }
+        return Result.success(updatedEntity)
+    }
+
+    override suspend fun delete(localId: String): Result<Unit> {
+        deleted += localId
+        deleteGate?.await()
+        deleteResult?.let { return it }
+        items.value = items.value.filterNot { it.localId == localId }
+        return Result.success(Unit)
+    }
+
+    override suspend fun retryConflict(localId: String): Result<Unit> {
+        retried += localId
+        retryResult?.let { return it }
+        items.value = items.value.map {
+            if (it.localId == localId) {
+                it.copy(
+                    syncStatus = if (it.serverId == null) SyncStatus.PENDING_CREATE else SyncStatus.PENDING_UPDATE,
+                )
+            } else {
+                it
+            }
+        }
+        return Result.success(Unit)
+    }
+
+    override suspend fun pullDelta(): Result<Unit> = Result.success(Unit)
+}
