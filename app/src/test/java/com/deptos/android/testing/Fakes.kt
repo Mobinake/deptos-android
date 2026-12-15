@@ -35,6 +35,7 @@ import com.deptos.android.domain.repository.LeaseRepository
 import com.deptos.android.domain.repository.PropertyRepository
 import com.deptos.android.domain.repository.RealmRepository
 import java.util.UUID
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -367,6 +368,9 @@ class FakePropertyRepository(initial: List<Property> = emptyList()) : PropertyRe
     var updateResult: Result<Property>? = null
     var deleteResult: Result<Unit>? = null
     var retryResult: Result<Unit>? = null
+    var createGate: CompletableDeferred<Unit>? = null
+    var updateGate: CompletableDeferred<Unit>? = null
+    var deleteGate: CompletableDeferred<Unit>? = null
 
     override fun observeProperties(query: String, kind: PropertyKind?): Flow<List<Property>> =
         items.map { list ->
@@ -386,6 +390,7 @@ class FakePropertyRepository(initial: List<Property> = emptyList()) : PropertyRe
 
     override suspend fun create(draft: PropertyDraft): Result<Property> {
         created += draft
+        createGate?.await()
         createResult?.let { return it }
         val entity = Property(
             localId = "prop-" + UUID.randomUUID().toString().take(8),
@@ -402,6 +407,7 @@ class FakePropertyRepository(initial: List<Property> = emptyList()) : PropertyRe
 
     override suspend fun update(localId: String, draft: PropertyDraft): Result<Property> {
         updated += localId to draft
+        updateGate?.await()
         updateResult?.let { return it }
         val existing = items.value.firstOrNull { it.localId == localId }
             ?: return Result.failure(com.deptos.android.core.network.ApiFailure.NotFound())
@@ -423,6 +429,7 @@ class FakePropertyRepository(initial: List<Property> = emptyList()) : PropertyRe
 
     override suspend fun delete(localId: String): Result<Unit> {
         deleted += localId
+        deleteGate?.await()
         deleteResult?.let { return it }
         items.value = items.value.filterNot { it.localId == localId }
         return Result.success(Unit)
@@ -456,6 +463,9 @@ class FakeLeaseRepository(initial: List<Lease> = emptyList()) : LeaseRepository 
     var updateResult: Result<Lease>? = null
     var deleteResult: Result<Unit>? = null
     var retryResult: Result<Unit>? = null
+    var createGate: CompletableDeferred<Unit>? = null
+    var updateGate: CompletableDeferred<Unit>? = null
+    var deleteGate: CompletableDeferred<Unit>? = null
 
     override fun observeLeases(activeOnly: Boolean?): Flow<List<Lease>> =
         items.map { list -> list.filter { activeOnly == null || it.active == activeOnly } }
@@ -465,6 +475,7 @@ class FakeLeaseRepository(initial: List<Lease> = emptyList()) : LeaseRepository 
 
     override suspend fun create(draft: LeaseDraft): Result<Lease> {
         created += draft
+        createGate?.await()
         createResult?.let { return it }
         val entity = Lease(
             localId = "lease-" + UUID.randomUUID().toString().take(8),
@@ -482,6 +493,7 @@ class FakeLeaseRepository(initial: List<Lease> = emptyList()) : LeaseRepository 
 
     override suspend fun update(localId: String, draft: LeaseDraft): Result<Lease> {
         updated += localId to draft
+        updateGate?.await()
         updateResult?.let { return it }
         val existing = items.value.firstOrNull { it.localId == localId }
             ?: return Result.failure(com.deptos.android.core.network.ApiFailure.NotFound())
@@ -504,6 +516,7 @@ class FakeLeaseRepository(initial: List<Lease> = emptyList()) : LeaseRepository 
 
     override suspend fun delete(localId: String): Result<Unit> {
         deleted += localId
+        deleteGate?.await()
         deleteResult?.let { return it }
         items.value = items.value.filterNot { it.localId == localId }
         return Result.success(Unit)

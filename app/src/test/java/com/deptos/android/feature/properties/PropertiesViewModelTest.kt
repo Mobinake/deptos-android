@@ -12,6 +12,7 @@ import com.deptos.android.testing.collaboratorUser
 import com.deptos.android.testing.ownerUser
 import com.deptos.android.testing.sampleProperty
 import com.deptos.android.testing.testJson
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -198,5 +199,54 @@ class PropertiesViewModelTest {
         assertTrue(error is ApiFailure.Conflict)
         assertTrue(viewModel.uiState.value.formVisible)
         assertFalse(viewModel.uiState.value.saving)
+    }
+
+    @Test
+    fun `un guardado en curso bloquea cerrar o abrir otro formulario`() = runTest {
+        val repository = FakePropertyRepository()
+        val gate = CompletableDeferred<Unit>()
+        repository.createGate = gate
+        val viewModel = viewModel(repository)
+
+        viewModel.openCreateForm()
+        viewModel.onFormChange(PropertyForm(name = "Original"))
+        viewModel.submit()
+        assertTrue(viewModel.uiState.value.saving)
+
+        viewModel.closeForm()
+        viewModel.openCreateForm()
+
+        assertTrue(viewModel.uiState.value.formVisible)
+        assertEquals("Original", viewModel.uiState.value.form.name)
+
+        gate.complete(Unit)
+
+        assertFalse(viewModel.uiState.value.formVisible)
+        assertFalse(viewModel.uiState.value.saving)
+        assertEquals(1, repository.created.size)
+    }
+
+    @Test
+    fun `un borrado en curso bloquea abrir o cerrar otro detalle`() = runTest {
+        val p1 = sampleProperty(localId = "p1", serverId = 1, name = "Uno")
+        val p2 = sampleProperty(localId = "p2", serverId = 2, name = "Dos")
+        val repository = FakePropertyRepository(listOf(p1, p2))
+        val gate = CompletableDeferred<Unit>()
+        repository.deleteGate = gate
+        val viewModel = viewModel(repository)
+
+        viewModel.openDetail("p1")
+        viewModel.deleteProperty("p1")
+        assertTrue(viewModel.uiState.value.deleting)
+
+        viewModel.openDetail("p2")
+        viewModel.closeDetail()
+
+        assertEquals("p1", viewModel.uiState.value.detailLocalId)
+
+        gate.complete(Unit)
+
+        assertFalse(viewModel.uiState.value.deleting)
+        assertNull(viewModel.uiState.value.detailLocalId)
     }
 }

@@ -45,6 +45,7 @@ fun SignupScreen(
         onPasswordChange = viewModel::onPasswordChange,
         onSubmit = viewModel::submit,
         onBack = onBack,
+        onRetrySignup = viewModel::retrySignupOpen,
     )
 }
 
@@ -58,6 +59,7 @@ fun SignupContent(
     onPasswordChange: (String) -> Unit,
     onSubmit: () -> Unit,
     onBack: () -> Unit,
+    onRetrySignup: () -> Unit = {},
 ) {
     Column(
         modifier = Modifier
@@ -81,11 +83,22 @@ fun SignupContent(
         )
 
         if (!state.signupOpen) {
-            Text(
-                text = stringResource(R.string.signup_closed),
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodyMedium,
-            )
+            if (state.signupCheckFailed) {
+                Text(
+                    text = stringResource(R.string.signup_check_failed),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                TextButton(onClick = onRetrySignup) {
+                    Text(stringResource(R.string.signup_retry))
+                }
+            } else {
+                Text(
+                    text = stringResource(R.string.signup_closed),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
         }
 
         OutlinedTextField(

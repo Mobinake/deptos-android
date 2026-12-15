@@ -22,11 +22,13 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -232,6 +234,18 @@ class RealmRepositoryTest {
         assertTrue(mapped is ApiFailure.Conflict)
         assertEquals("MEMBER_EXISTS", (mapped as ApiFailure.Conflict).code)
         assertEquals("La organización ya tiene un colaborador", mapped.detail)
+    }
+
+    @Test
+    fun `observe preserva el estado nulo cuando se limpia la cache`() = runBlocking {
+        server.enqueue(MockResponse(code = 200, headers = jsonHeaders(), body = realmJson()))
+        repository.refresh().getOrThrow()
+        assertEquals(TestData.realmName, repository.observe().first()?.name)
+
+        dao.clear()
+
+        val absent = withTimeout(2_000) { repository.observe().first() }
+        assertNull(absent)
     }
 }
 

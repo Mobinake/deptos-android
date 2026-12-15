@@ -81,7 +81,12 @@ def create_refresh_token(user_id: int, role: str, token_version: int = 0) -> Ref
 
 def decode_token(token: str, *, expected_type: str) -> dict[str, Any]:
     settings = get_settings()
-    payload = jwt.decode(token, settings.secret_key, algorithms=[settings.jwt_algorithm])
+    payload = jwt.decode(
+        token,
+        settings.secret_key,
+        algorithms=[settings.jwt_algorithm],
+        options={"require": ["exp"]},
+    )
     if payload.get("type") != expected_type:
         raise InvalidTokenError("Tipo de token inválido.")
     return payload

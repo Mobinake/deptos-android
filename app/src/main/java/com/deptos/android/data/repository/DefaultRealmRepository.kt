@@ -14,7 +14,7 @@ import com.deptos.android.domain.repository.RealmRepository
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
 
 @Singleton
@@ -23,7 +23,7 @@ class DefaultRealmRepository @Inject constructor(
     private val realmDao: RealmDao,
     private val json: Json,
 ) : RealmRepository {
-    override fun observe(): Flow<Organization?> = realmDao.observe().mapNotNull { it?.toDomain() }
+    override fun observe(): Flow<Organization?> = realmDao.observe().map { it?.toDomain() }
 
     override suspend fun refresh(): Result<Organization> = apiCall { cache(api.realm()) }
 

@@ -105,6 +105,35 @@ class SignupViewModelTest {
     }
 
     @Test
+    fun `un fallo de la consulta del alta no se toma como cerrada y permite reintentar`() = runTest(dispatcher) {
+        val gateway = FakeAuthGateway(
+            signupOpenResult = Result.failure(ApiFailure.Network(java.io.IOException("Sin red"))),
+        )
+        val viewModel = viewModel(gateway)
+        advanceUntilIdle()
+
+        assertFalse(viewModel.uiState.value.signupOpen)
+        assertTrue(viewModel.uiState.value.signupCheckFailed)
+
+        gateway.signupOpenResult = Result.success(true)
+        viewModel.retrySignupOpen()
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value.signupOpen)
+        assertFalse(viewModel.uiState.value.signupCheckFailed)
+    }
+
+    @Test
+    fun `antes de confirmar el alta no esta habilitada`() = runTest(dispatcher) {
+        val viewModel = viewModel(FakeAuthGateway(signupOpenResult = Result.success(true)))
+
+        assertFalse(viewModel.uiState.value.signupOpen)
+
+        advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.signupOpen)
+    }
+
+    @Test
     fun `los datos del formulario sobreviven a process death`() = runTest(dispatcher) {
         val handle = SavedStateHandle()
         val first = viewModel(handle = handle)

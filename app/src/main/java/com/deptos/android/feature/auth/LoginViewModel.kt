@@ -20,6 +20,7 @@ data class LoginUiState(
     val error: ApiFailure? = null,
     val missingFields: Boolean = false,
     val signupOpen: Boolean = false,
+    val signupCheckFailed: Boolean = false,
 )
 
 @HiltViewModel
@@ -33,9 +34,23 @@ class LoginViewModel @Inject constructor(
     val uiState: StateFlow<LoginUiState> = _uiState.asStateFlow()
 
     init {
+        checkSignupOpen()
+    }
+
+    fun retrySignupOpen() {
+        checkSignupOpen()
+    }
+
+    private fun checkSignupOpen() {
+        _uiState.update { it.copy(signupCheckFailed = false) }
         viewModelScope.launch {
-            val open = auth.signupOpen().getOrNull() ?: false
-            _uiState.update { it.copy(signupOpen = open) }
+            auth.signupOpen()
+                .onSuccess { open ->
+                    _uiState.update { it.copy(signupOpen = open, signupCheckFailed = false) }
+                }
+                .onFailure {
+                    _uiState.update { it.copy(signupOpen = false, signupCheckFailed = true) }
+                }
         }
     }
 

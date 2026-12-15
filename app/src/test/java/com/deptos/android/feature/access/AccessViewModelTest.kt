@@ -168,4 +168,27 @@ class AccessViewModelTest {
         assertEquals(TestData.email, recreated.uiState.value.email)
         assertNull(recreated.uiState.value.addError)
     }
+
+    @Test
+    fun `mientras agrega ignora cambios del formulario y luego limpia lo enviado`() = runTest(dispatcher) {
+        val repository = FakeRealmRepository()
+        val viewModel = viewModel(repository)
+        advanceUntilIdle()
+        viewModel.onFirstnameChange("Ana")
+        viewModel.onLastnameChange("Pérez")
+        viewModel.onEmailChange(TestData.email)
+        viewModel.onPasswordChange(TestData.password)
+
+        viewModel.addMember()
+        assertTrue(viewModel.uiState.value.adding)
+        viewModel.onEmailChange("otro-" + TestData.email)
+
+        assertEquals(TestData.email, viewModel.uiState.value.email)
+
+        advanceUntilIdle()
+        assertFalse(viewModel.uiState.value.adding)
+        assertTrue(viewModel.uiState.value.added)
+        assertEquals("", viewModel.uiState.value.email)
+        assertEquals(TestData.email, repository.addedMembers.single().email)
+    }
 }

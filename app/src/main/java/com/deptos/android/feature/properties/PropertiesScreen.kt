@@ -1,5 +1,6 @@
 package com.deptos.android.feature.properties
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -51,21 +52,27 @@ import com.deptos.android.ui.messageText
 fun PropertiesScreen(viewModel: PropertiesViewModel = hiltViewModel()) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     when {
-        state.formVisible -> PropertyFormScreen(
-            state = state,
-            onFormChange = viewModel::onFormChange,
-            onSubmit = viewModel::submit,
-            onBack = viewModel::closeForm,
-            onClearError = viewModel::clearError,
-        )
-        state.detailLocalId != null -> PropertyDetailScreen(
-            state = state,
-            onBack = viewModel::closeDetail,
-            onEdit = viewModel::openEditForm,
-            onDelete = viewModel::deleteProperty,
-            onRetry = viewModel::retryConflict,
-            onClearError = viewModel::clearError,
-        )
+        state.formVisible -> {
+            BackHandler(enabled = true) { viewModel.closeForm() }
+            PropertyFormScreen(
+                state = state,
+                onFormChange = viewModel::onFormChange,
+                onSubmit = viewModel::submit,
+                onBack = viewModel::closeForm,
+                onClearError = viewModel::clearError,
+            )
+        }
+        state.detailLocalId != null -> {
+            BackHandler(enabled = true) { viewModel.closeDetail() }
+            PropertyDetailScreen(
+                state = state,
+                onBack = viewModel::closeDetail,
+                onEdit = viewModel::openEditForm,
+                onDelete = viewModel::deleteProperty,
+                onRetry = viewModel::retryConflict,
+                onClearError = viewModel::clearError,
+            )
+        }
         else -> PropertyListScreen(
             state = state,
             onQueryChange = viewModel::onQueryChange,
@@ -226,7 +233,7 @@ private fun PropertyFormScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text(stringResource(R.string.property_back)) }
+            TextButton(onClick = onBack, enabled = !state.saving) { Text(stringResource(R.string.property_back)) }
             Text(
                 text = stringResource(
                     if (state.editingLocalId == null) R.string.property_new else R.string.property_edit,
@@ -377,7 +384,7 @@ private fun PropertyDetailScreen(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text(stringResource(R.string.property_back)) }
+            TextButton(onClick = onBack, enabled = !state.deleting) { Text(stringResource(R.string.property_back)) }
             Text(
                 text = stringResource(R.string.property_detail),
                 style = MaterialTheme.typography.titleLarge,

@@ -18,6 +18,8 @@
     <string name="signup_submit">Crear organización</string>
     <string name="signup_in_progress">Creando…</string>
     <string name="signup_closed">El alta inicial ya no está disponible.</string>
+    <string name="signup_check_failed">No se pudo verificar si el alta está disponible.</string>
+    <string name="signup_retry">Reintentar</string>
     <string name="signup_back">Volver al ingreso</string>
 
     <string name="error_credentials">Email o contraseña incorrectos.</string>

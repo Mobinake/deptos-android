@@ -27,7 +27,10 @@ def as_decimal(value: Any) -> Decimal | None:
         raise ValueError("El monto no es un decimal válido.")
     if not parsed.is_finite():
         raise ValueError("El monto no es un decimal válido.")
-    return parsed.quantize(_TWO_PLACES, rounding=ROUND_HALF_UP)
+    try:
+        return parsed.quantize(_TWO_PLACES, rounding=ROUND_HALF_UP)
+    except InvalidOperation as exc:
+        raise ValueError("El monto no es un decimal válido.") from exc
 
 
 def decimal_to_string(value: Decimal | None) -> str | None:

@@ -2,7 +2,7 @@
 
 Especificación del contrato HTTP JSON entre el cliente Android (`app/`) y el backend FastAPI (`server/`).
 
-> **Estado en Fase 0:** solo están implementados `GET /health` y `GET /api/v1/info` (Issue #2). El resto de secciones define el contrato objetivo para Fases 1–4.
+> **Estado en Fase 1:** están implementados `GET /health`, `GET /api/v1/info`, Auth (`/api/v1/auth/*`), Organización y miembros (`/api/v1/realm*`), Propiedades (`/api/v1/properties*`), Plantillas de Contrato (`/api/v1/leases*`) y Checklist (`/api/v1/todos`). Las secciones de Fases 2–4 (inquilinos, alquileres, dashboard, documentos, correos y sync) son contrato objetivo.
 
 ---
 

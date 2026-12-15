@@ -1,9 +1,11 @@
 package com.deptos.android.data.repository
 
+import androidx.room.withTransaction
 import com.deptos.android.core.datastore.SyncStateStorage
 import com.deptos.android.core.network.ApiFailure
 import com.deptos.android.core.network.toApiFailure
 import com.deptos.android.core.sync.SyncTrigger
+import com.deptos.android.data.local.DeptosDatabase
 import com.deptos.android.data.local.LeaseDao
 import com.deptos.android.data.local.PendingSyncOpDao
 import com.deptos.android.data.local.PendingSyncOpEntity
@@ -26,6 +28,7 @@ import kotlinx.serialization.json.Json
 @Singleton
 class DefaultLeaseRepository @Inject constructor(
     private val api: DeptosApi,
+    private val db: DeptosDatabase,
     private val dao: LeaseDao,
     private val opDao: PendingSyncOpDao,
     private val syncState: SyncStateStorage,
@@ -44,80 +47,89 @@ class DefaultLeaseRepository @Inject constructor(
             now = nowIso(),
             syncStatus = SyncStatus.PENDING_CREATE,
         )
-        dao.upsert(entity)
-        enqueue(
-            localId = entity.localId,
-            operation = SyncOperation.CREATE,
-            payloadJson = json.encodeToString(draft.toWriteDto()),
-            idempotencyKey = UUID.randomUUID().toString(),
-        )
+        db.withTransaction {
+            dao.upsert(entity)
+            enqueue(
+                localId = entity.localId,
+                operation = SyncOperation.CREATE,
+                payloadJson = json.encodeToString(draft.toWriteDto()),
+                idempotencyKey = UUID.randomUUID().toString(),
+            )
+        }
         syncTrigger.requestSync()
         entity.toDomain()
     }
 
     override suspend fun update(localId: String, draft: LeaseDraft): Result<Lease> = localCall {
-        val existing = dao.byLocalId(localId) ?: return@localCall failNotFound()
-        val currentStatus = SyncStatus.fromWire(existing.syncStatus)
-        val targetStatus = when (currentStatus) {
-            SyncStatus.PENDING_CREATE -> SyncStatus.PENDING_CREATE
-            SyncStatus.FAILED_CONFLICT -> SyncStatus.FAILED_CONFLICT
-            else -> SyncStatus.PENDING_UPDATE
-        }
-        val updated = draft.applyTo(existing).copy(
-            syncStatus = targetStatus.wire,
-            updatedAt = nowIso(),
-        )
-        dao.upsert(updated)
-        val payload = json.encodeToString(draft.toWriteDto())
-        val pending = opDao.latestForLocal(localId)
-        if (pending != null && pending.operation != SyncOperation.DELETE.wire) {
-            opDao.update(pending.copy(payloadJson = payload))
-        } else {
-            if (pending != null) opDao.deleteForLocal(localId)
-            val operation = if (existing.serverId == null) SyncOperation.CREATE else SyncOperation.UPDATE
-            enqueue(localId, operation, payload, UUID.randomUUID().toString())
+        val updated = db.withTransaction {
+            val existing = dao.byLocalId(localId) ?: failNotFound()
+            val currentStatus = SyncStatus.fromWire(existing.syncStatus)
+            val targetStatus = when (currentStatus) {
+                SyncStatus.PENDING_CREATE -> SyncStatus.PENDING_CREATE
+                SyncStatus.FAILED_CONFLICT -> SyncStatus.FAILED_CONFLICT
+                else -> SyncStatus.PENDING_UPDATE
+            }
+            val changed = draft.applyTo(existing).copy(
+                syncStatus = targetStatus.wire,
+                updatedAt = nowIso(),
+            )
+            dao.upsert(changed)
+            val payload = json.encodeToString(draft.toWriteDto())
+            val pending = opDao.latestForLocal(localId)
+            if (pending != null && pending.operation != SyncOperation.DELETE.wire) {
+                opDao.update(pending.copy(payloadJson = payload))
+            } else {
+                if (pending != null) opDao.deleteForLocal(localId)
+                val operation = if (existing.serverId == null) SyncOperation.CREATE else SyncOperation.UPDATE
+                enqueue(localId, operation, payload, UUID.randomUUID().toString())
+            }
+            changed
         }
         syncTrigger.requestSync()
         updated.toDomain()
     }
 
     override suspend fun delete(localId: String): Result<Unit> = localCall {
-        val existing = dao.byLocalId(localId) ?: return@localCall failNotFound()
-        opDao.deleteForLocal(localId)
-        if (existing.serverId == null) {
-            dao.deleteByLocalId(localId)
-        } else {
-            enqueue(
-                localId = localId,
-                operation = SyncOperation.DELETE,
-                payloadJson = json.encodeToString(existing.toServerDto()),
-                idempotencyKey = UUID.randomUUID().toString(),
-            )
-            dao.deleteByLocalId(localId)
+        db.withTransaction {
+            val existing = dao.byLocalId(localId) ?: failNotFound()
+            opDao.deleteForLocal(localId)
+            if (existing.serverId == null) {
+                dao.deleteByLocalId(localId)
+            } else {
+                enqueue(
+                    localId = localId,
+                    operation = SyncOperation.DELETE,
+                    payloadJson = json.encodeToString(existing.toServerDto()),
+                    idempotencyKey = UUID.randomUUID().toString(),
+                )
+                dao.deleteByLocalId(localId)
+            }
         }
         syncTrigger.requestSync()
     }
 
     override suspend fun retryConflict(localId: String): Result<Unit> = localCall {
-        val existing = dao.byLocalId(localId) ?: return@localCall failNotFound()
-        val pending = opDao.latestForLocal(localId)
-        if (pending == null) {
-            val operation = if (existing.serverId == null) SyncOperation.CREATE else SyncOperation.UPDATE
-            val status = if (existing.serverId == null) SyncStatus.PENDING_CREATE else SyncStatus.PENDING_UPDATE
-            dao.upsert(existing.copy(syncStatus = status.wire))
-            enqueue(
-                localId = localId,
-                operation = operation,
-                payloadJson = json.encodeToString(existing.toWriteDto()),
-                idempotencyKey = UUID.randomUUID().toString(),
-            )
-        } else if (pending.operation == SyncOperation.DELETE.wire) {
-            opDao.update(pending.copy(retryCount = 0, lastError = null))
-            dao.deleteByLocalId(localId)
-        } else {
-            val status = if (existing.serverId == null) SyncStatus.PENDING_CREATE else SyncStatus.PENDING_UPDATE
-            dao.upsert(existing.copy(syncStatus = status.wire))
-            opDao.update(pending.copy(retryCount = 0, lastError = null))
+        db.withTransaction {
+            val existing = dao.byLocalId(localId) ?: failNotFound()
+            val pending = opDao.latestForLocal(localId)
+            if (pending == null) {
+                val operation = if (existing.serverId == null) SyncOperation.CREATE else SyncOperation.UPDATE
+                val status = if (existing.serverId == null) SyncStatus.PENDING_CREATE else SyncStatus.PENDING_UPDATE
+                dao.upsert(existing.copy(syncStatus = status.wire))
+                enqueue(
+                    localId = localId,
+                    operation = operation,
+                    payloadJson = json.encodeToString(existing.toWriteDto()),
+                    idempotencyKey = UUID.randomUUID().toString(),
+                )
+            } else if (pending.operation == SyncOperation.DELETE.wire) {
+                opDao.update(pending.copy(retryCount = 0, lastError = null))
+                dao.deleteByLocalId(localId)
+            } else {
+                val status = if (existing.serverId == null) SyncStatus.PENDING_CREATE else SyncStatus.PENDING_UPDATE
+                dao.upsert(existing.copy(syncStatus = status.wire))
+                opDao.update(pending.copy(retryCount = 0, lastError = null))
+            }
         }
         syncTrigger.requestSync()
     }

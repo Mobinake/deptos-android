@@ -5,6 +5,8 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.deptos.android.data.local.DeptosDatabase
 import com.deptos.android.data.local.LeaseEntity
+import com.deptos.android.data.local.PendingSyncOpDao
+import com.deptos.android.data.local.PendingSyncOpEntity
 import com.deptos.android.domain.model.LeaseDraft
 import com.deptos.android.domain.model.LeaseTimeRange
 import com.deptos.android.domain.model.SyncEntityType
@@ -14,6 +16,7 @@ import com.deptos.android.testing.RecordingSyncTrigger
 import com.deptos.android.testing.deptosApi
 import com.deptos.android.testing.jsonHeaders
 import com.deptos.android.testing.testJson
+import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -49,6 +52,7 @@ class LeaseRepositoryTest {
             .build()
         repository = DefaultLeaseRepository(
             api = deptosApi(server.url("/")),
+            db = database,
             dao = database.leaseDao(),
             opDao = database.pendingSyncOpDao(),
             syncState = syncState,
@@ -189,4 +193,31 @@ class LeaseRepositoryTest {
         assertNotNull(UUID.fromString(stored?.localId))
         assertEquals("2026-12-03T12:00:00Z", syncState.lastSyncAt(SyncEntityType.LEASE))
     }
+
+    @Test
+    fun `si falla encolar la operacion la plantilla local no queda persistida`() = runBlocking {
+        val failing = DefaultLeaseRepository(
+            api = deptosApi(server.url("/")),
+            db = database,
+            dao = database.leaseDao(),
+            opDao = FailingLeaseSyncOpDao(database.pendingSyncOpDao()),
+            syncState = syncState,
+            syncTrigger = trigger,
+            json = testJson,
+        )
+
+        val result = failing.create(
+            LeaseDraft(name = "Sin cola", numberOfTerms = 12, timeRange = LeaseTimeRange.MONTHS),
+        )
+
+        assertTrue(result.isFailure)
+        assertNull(database.leaseDao().all().firstOrNull())
+        assertTrue(database.pendingSyncOpDao().allFifo().isEmpty())
+    }
+}
+
+private class FailingLeaseSyncOpDao(
+    private val delegate: PendingSyncOpDao,
+) : PendingSyncOpDao by delegate {
+    override suspend fun insert(op: PendingSyncOpEntity): Long = throw IOException("falla la cola")
 }

@@ -112,20 +112,23 @@ class TokenAuthenticatorTest {
         }
         val authenticator = authenticator(tokens, refresher)
         val pool = Executors.newFixedThreadPool(2)
-        val start = CountDownLatch(1)
-        val results = List(2) {
-            pool.submit<Request?> {
-                start.await()
-                authenticator.authenticate(null, unauthorized("viejo"))
+        try {
+            val start = CountDownLatch(1)
+            val results = List(2) {
+                pool.submit<Request?> {
+                    start.await()
+                    authenticator.authenticate(null, unauthorized("viejo"))
+                }
             }
+            start.countDown()
+
+            val retried = results.map { it.get(5, TimeUnit.SECONDS) }
+
+            assertEquals(1, calls.get())
+            assertEquals(listOf("Bearer nuevo", "Bearer nuevo"), retried.map { it?.header("Authorization") })
+        } finally {
+            pool.shutdownNow()
         }
-        start.countDown()
-
-        val retried = results.map { it.get(5, TimeUnit.SECONDS) }
-        pool.shutdown()
-
-        assertEquals(1, calls.get())
-        assertEquals(listOf("Bearer nuevo", "Bearer nuevo"), retried.map { it?.header("Authorization") })
     }
 
     @Test

@@ -80,7 +80,8 @@ class PropertiesViewModel @Inject constructor(
     }
 
     fun openCreateForm() {
-        if (!_uiState.value.canWrite) return
+        val current = _uiState.value
+        if (!current.canWrite || current.saving || current.deleting) return
         val form = PropertyForm()
         savedStateHandle[FORM_KEY] = json.encodeToString(form)
         savedStateHandle[FORM_VISIBLE_KEY] = true
@@ -103,7 +104,8 @@ class PropertiesViewModel @Inject constructor(
     }
 
     fun openEditForm(property: Property) {
-        if (!_uiState.value.canWrite) return
+        val current = _uiState.value
+        if (!current.canWrite || current.saving || current.deleting) return
         val form = property.toForm()
         savedStateHandle[FORM_KEY] = json.encodeToString(form)
         savedStateHandle[FORM_VISIBLE_KEY] = true
@@ -126,6 +128,8 @@ class PropertiesViewModel @Inject constructor(
     }
 
     fun closeForm() {
+        val current = _uiState.value
+        if (current.saving || current.deleting) return
         savedStateHandle[FORM_VISIBLE_KEY] = false
         savedStateHandle[EDITING_KEY] = null
         savedStateHandle[FORM_KEY] = null
@@ -143,6 +147,8 @@ class PropertiesViewModel @Inject constructor(
     }
 
     fun onFormChange(form: PropertyForm) {
+        val current = _uiState.value
+        if (current.saving || current.deleting) return
         savedStateHandle[FORM_KEY] = json.encodeToString(form)
         _uiState.update {
             it.copy(
@@ -157,7 +163,7 @@ class PropertiesViewModel @Inject constructor(
 
     fun submit() {
         val current = _uiState.value
-        if (!current.canWrite || current.saving) return
+        if (!current.canWrite || current.saving || current.deleting) return
         val validation = validate(current.form)
         if (!validation.valid) {
             _uiState.update {
@@ -206,6 +212,8 @@ class PropertiesViewModel @Inject constructor(
     }
 
     fun openDetail(localId: String) {
+        val current = _uiState.value
+        if (current.saving || current.deleting) return
         savedStateHandle[DETAIL_KEY] = localId
         detailJob?.cancel()
         _uiState.update { it.copy(detailLocalId = localId, detail = null) }
@@ -217,6 +225,8 @@ class PropertiesViewModel @Inject constructor(
     }
 
     fun closeDetail() {
+        val current = _uiState.value
+        if (current.saving || current.deleting) return
         detailJob?.cancel()
         savedStateHandle[DETAIL_KEY] = null
         _uiState.update { it.copy(detailLocalId = null, detail = null) }
@@ -224,7 +234,7 @@ class PropertiesViewModel @Inject constructor(
 
     fun deleteProperty(localId: String) {
         val current = _uiState.value
-        if (!current.canWrite || current.deleting) return
+        if (!current.canWrite || current.deleting || current.saving) return
         _uiState.update { it.copy(deleting = true, error = null) }
         viewModelScope.launch {
             repository.delete(localId)

@@ -29,8 +29,14 @@ COLLABORATOR_PERMISSIONS: tuple[Permission, ...] = tuple(
 )
 
 
+_ROLE_PERMISSIONS: dict[RealmRole, tuple[Permission, ...]] = {
+    RealmRole.OWNER: OWNER_PERMISSIONS,
+    RealmRole.COLLABORATOR: COLLABORATOR_PERMISSIONS,
+}
+
+
 def permissions_for_role(role: RealmRole) -> list[str]:
-    permissions = OWNER_PERMISSIONS if role is RealmRole.OWNER else COLLABORATOR_PERMISSIONS
+    permissions = _ROLE_PERMISSIONS.get(role, ())
     return [permission.value for permission in permissions]
 
 

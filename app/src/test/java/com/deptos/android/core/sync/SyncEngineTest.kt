@@ -57,6 +57,7 @@ class SyncEngineTest {
         val api = deptosApi(server.url("/"))
         propertyRepository = DefaultPropertyRepository(
             api = api,
+            db = database,
             dao = database.propertyDao(),
             opDao = database.pendingSyncOpDao(),
             syncState = syncState,
@@ -65,6 +66,7 @@ class SyncEngineTest {
         )
         leaseRepository = DefaultLeaseRepository(
             api = api,
+            db = database,
             dao = database.leaseDao(),
             opDao = database.pendingSyncOpDao(),
             syncState = syncState,
@@ -429,5 +431,42 @@ class SyncEngineTest {
         val lease = database.leaseDao().byServerId(300)
         assertEquals("Servidor L", lease?.name)
         assertEquals(SyncStatus.SYNCED.wire, lease?.syncStatus)
+    }
+
+    @Test
+    fun `pull con un error no retryable y otro retryable mantiene el reintento`() = runBlocking {
+        server.enqueue(
+            MockResponse(
+                code = 404,
+                headers = jsonHeaders(),
+                body = errorJson("NOT_FOUND", "No encontrado"),
+            ),
+        )
+        server.enqueue(
+            MockResponse(
+                code = 503,
+                headers = jsonHeaders(),
+                body = errorJson("UNAVAILABLE", "Servicio no disponible"),
+            ),
+        )
+
+        assertTrue(engine.sync())
+
+        server.enqueue(
+            MockResponse(
+                code = 503,
+                headers = jsonHeaders(),
+                body = errorJson("UNAVAILABLE", "Servicio no disponible"),
+            ),
+        )
+        server.enqueue(
+            MockResponse(
+                code = 404,
+                headers = jsonHeaders(),
+                body = errorJson("NOT_FOUND", "No encontrado"),
+            ),
+        )
+
+        assertTrue(engine.sync())
     }
 }

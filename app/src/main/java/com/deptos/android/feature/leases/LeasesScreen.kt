@@ -1,5 +1,6 @@
 package com.deptos.android.feature.leases
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -51,6 +52,7 @@ import com.deptos.android.ui.messageText
 fun LeasesScreen(viewModel: LeasesViewModel = hiltViewModel()) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     if (state.formVisible) {
+        BackHandler(enabled = true) { viewModel.closeForm() }
         LeaseFormScreen(
             state = state,
             onFormChange = viewModel::onFormChange,
@@ -187,7 +189,7 @@ private fun LeaseFormScreen(
     onDelete: (String) -> Unit,
 ) {
     val form = state.form
-    val enabled = state.canWrite && !state.saving
+    val enabled = state.canWrite && !state.saving && !state.deleting
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     Column(
         modifier = Modifier
@@ -198,7 +200,7 @@ private fun LeaseFormScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text(stringResource(R.string.lease_back)) }
+            TextButton(onClick = onBack, enabled = !state.saving && !state.deleting) { Text(stringResource(R.string.lease_back)) }
             Text(
                 text = stringResource(
                     if (state.editingLocalId == null) R.string.lease_new else R.string.lease_edit,

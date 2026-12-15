@@ -1,9 +1,12 @@
 import secrets
 
+import jwt
+import pytest
+from jwt import InvalidTokenError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.security import hash_password
+from app.core.security import decode_token, hash_password
 from app.models.realm import Realm
 from app.models.user import User
 from tests.helpers import bearer, random_email, random_password, signup_owner
@@ -285,3 +288,14 @@ def test_me_requires_bearer_token(client) -> None:
     forged = client.get("/api/v1/auth/me", headers=bearer(secrets.token_urlsafe(32)))
     assert forged.status_code == 401
     assert forged.json()["error"]["code"] == "INVALID_TOKEN"
+
+
+def test_decode_token_rejects_missing_exp() -> None:
+    settings = get_settings()
+    token = jwt.encode(
+        {"sub": "1", "role": "owner", "type": "access"},
+        settings.secret_key,
+        algorithm=settings.jwt_algorithm,
+    )
+    with pytest.raises(InvalidTokenError):
+        decode_token(token, expected_type="access")

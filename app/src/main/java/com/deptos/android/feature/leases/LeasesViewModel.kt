@@ -65,7 +65,8 @@ class LeasesViewModel @Inject constructor(
     }
 
     fun openCreateForm() {
-        if (!_uiState.value.canWrite) return
+        val current = _uiState.value
+        if (!current.canWrite || current.saving || current.deleting) return
         val form = LeaseForm()
         savedStateHandle[FORM_KEY] = json.encodeToString(form)
         savedStateHandle[FORM_VISIBLE_KEY] = true
@@ -83,7 +84,8 @@ class LeasesViewModel @Inject constructor(
     }
 
     fun openEditForm(lease: Lease) {
-        if (!_uiState.value.canWrite) return
+        val current = _uiState.value
+        if (!current.canWrite || current.saving || current.deleting) return
         val form = lease.toForm()
         savedStateHandle[FORM_KEY] = json.encodeToString(form)
         savedStateHandle[FORM_VISIBLE_KEY] = true
@@ -101,6 +103,8 @@ class LeasesViewModel @Inject constructor(
     }
 
     fun closeForm() {
+        val current = _uiState.value
+        if (current.saving || current.deleting) return
         savedStateHandle[FORM_VISIBLE_KEY] = false
         savedStateHandle[EDITING_KEY] = null
         savedStateHandle[FORM_KEY] = null
@@ -117,6 +121,8 @@ class LeasesViewModel @Inject constructor(
     }
 
     fun onFormChange(form: LeaseForm) {
+        val current = _uiState.value
+        if (current.saving || current.deleting) return
         savedStateHandle[FORM_KEY] = json.encodeToString(form)
         _uiState.update {
             it.copy(form = form, nameError = false, termsError = false, error = null)
@@ -125,7 +131,7 @@ class LeasesViewModel @Inject constructor(
 
     fun submit() {
         val current = _uiState.value
-        if (!current.canWrite || current.saving) return
+        if (!current.canWrite || current.saving || current.deleting) return
         val nameError = current.form.name.isBlank()
         val terms = current.form.numberOfTerms.trim().toIntOrNull()
         val termsError = terms == null || terms !in TERMS_RANGE
@@ -167,7 +173,7 @@ class LeasesViewModel @Inject constructor(
 
     fun deleteLease(localId: String) {
         val current = _uiState.value
-        if (!current.canWrite || current.deleting) return
+        if (!current.canWrite || current.deleting || current.saving) return
         _uiState.update { it.copy(deleting = true, error = null) }
         viewModelScope.launch {
             repository.delete(localId)

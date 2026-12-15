@@ -11,6 +11,7 @@ import com.deptos.android.testing.collaboratorUser
 import com.deptos.android.testing.ownerUser
 import com.deptos.android.testing.sampleLease
 import com.deptos.android.testing.testJson
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -177,5 +178,60 @@ class LeasesViewModelTest {
             assertEquals(SyncStatus.PENDING_CREATE, awaitItem().leases.single().syncStatus)
         }
         assertNull(viewModel.uiState.value.error)
+    }
+
+    @Test
+    fun `un guardado en curso bloquea cerrar o abrir otra plantilla y bloquea borrar`() = runTest {
+        val repository = FakeLeaseRepository()
+        val gate = CompletableDeferred<Unit>()
+        repository.createGate = gate
+        val viewModel = viewModel(repository)
+
+        viewModel.openCreateForm()
+        viewModel.onFormChange(LeaseForm(name = "Original", numberOfTerms = "12"))
+        viewModel.submit()
+        assertTrue(viewModel.uiState.value.saving)
+
+        viewModel.closeForm()
+        viewModel.openCreateForm()
+        viewModel.deleteLease("l1")
+
+        assertTrue(viewModel.uiState.value.formVisible)
+        assertEquals("Original", viewModel.uiState.value.form.name)
+        assertTrue(repository.deleted.isEmpty())
+
+        gate.complete(Unit)
+
+        assertFalse(viewModel.uiState.value.formVisible)
+        assertFalse(viewModel.uiState.value.saving)
+        assertEquals(1, repository.created.size)
+    }
+
+    @Test
+    fun `un borrado en curso bloquea cerrar o abrir otra plantilla y bloquea guardar`() = runTest {
+        val lease = sampleLease(localId = "l1", serverId = 3, name = "Mensual")
+        val other = sampleLease(localId = "l2", serverId = 4, name = "Anual")
+        val repository = FakeLeaseRepository(listOf(lease, other))
+        val gate = CompletableDeferred<Unit>()
+        repository.deleteGate = gate
+        val viewModel = viewModel(repository)
+
+        viewModel.openEditForm(lease)
+        viewModel.deleteLease("l1")
+        assertTrue(viewModel.uiState.value.deleting)
+
+        viewModel.closeForm()
+        viewModel.openEditForm(other)
+        viewModel.submit()
+
+        assertTrue(viewModel.uiState.value.formVisible)
+        assertEquals("l1", viewModel.uiState.value.editingLocalId)
+        assertTrue(repository.updated.isEmpty())
+
+        gate.complete(Unit)
+
+        assertFalse(viewModel.uiState.value.formVisible)
+        assertFalse(viewModel.uiState.value.deleting)
+        assertNull(viewModel.uiState.value.editingLocalId)
     }
 }

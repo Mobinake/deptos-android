@@ -206,9 +206,11 @@ def test_delete_property(client) -> None:
     "payload",
     [
         {"price": "abc"},
+        {"price": "1e1000"},
         {"price": -10},
         {"price": True},
         {"surface": "no-es-numero"},
+        {"surface": "1e1000"},
         {"type": "castle"},
         {"type": None},
         {"name": ""},

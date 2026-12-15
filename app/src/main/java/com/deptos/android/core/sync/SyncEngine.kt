@@ -37,8 +37,8 @@ class SyncEngine @Inject constructor(
         if (pushPending()) return true
         val propertyPull = propertyRepository.pullDelta()
         val leasePull = leaseRepository.pullDelta()
-        val failure = propertyPull.exceptionOrNull() ?: leasePull.exceptionOrNull()
-        return failure != null && isRetryable(failure.toApiFailure())
+        val failures = listOfNotNull(propertyPull.exceptionOrNull(), leasePull.exceptionOrNull())
+        return failures.any { isRetryable(it.toApiFailure()) }
     }
 
     private suspend fun pushPending(): Boolean {

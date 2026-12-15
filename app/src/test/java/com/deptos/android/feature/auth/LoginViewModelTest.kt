@@ -131,4 +131,23 @@ class LoginViewModelTest {
         assertNull(handle.get<String>("password"))
         assertNull(handle.get<String>("contraseña"))
     }
+
+    @Test
+    fun `un fallo al consultar el alta permite reintentar sin habilitarla antes de confirmar`() = runTest(dispatcher) {
+        val gateway = FakeAuthGateway(
+            signupOpenResult = Result.failure(ApiFailure.Network(java.io.IOException("Sin red"))),
+        )
+        val viewModel = viewModel(gateway)
+        advanceUntilIdle()
+
+        assertFalse(viewModel.uiState.value.signupOpen)
+        assertTrue(viewModel.uiState.value.signupCheckFailed)
+
+        gateway.signupOpenResult = Result.success(true)
+        viewModel.retrySignupOpen()
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value.signupOpen)
+        assertFalse(viewModel.uiState.value.signupCheckFailed)
+    }
 }

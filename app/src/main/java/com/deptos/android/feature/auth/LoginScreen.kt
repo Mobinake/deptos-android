@@ -44,6 +44,7 @@ fun LoginScreen(
         onPasswordChange = viewModel::onPasswordChange,
         onSubmit = viewModel::submit,
         onOpenSignup = onOpenSignup,
+        onRetrySignup = viewModel::retrySignupOpen,
     )
 }
 
@@ -54,6 +55,7 @@ fun LoginContent(
     onPasswordChange: (String) -> Unit,
     onSubmit: () -> Unit,
     onOpenSignup: () -> Unit,
+    onRetrySignup: () -> Unit = {},
 ) {
     Column(
         modifier = Modifier
@@ -132,6 +134,15 @@ fun LoginContent(
         if (state.signupOpen) {
             TextButton(onClick = onOpenSignup) {
                 Text(stringResource(R.string.login_signup_prompt))
+            }
+        } else if (state.signupCheckFailed) {
+            Text(
+                text = stringResource(R.string.signup_check_failed),
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            TextButton(onClick = onRetrySignup) {
+                Text(stringResource(R.string.signup_retry))
             }
         }
     }

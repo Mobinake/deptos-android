@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.deptos.android.data.local.DeptosDatabase
+import com.deptos.android.data.local.PendingSyncOpDao
+import com.deptos.android.data.local.PendingSyncOpEntity
 import com.deptos.android.data.local.PropertyEntity
 import com.deptos.android.domain.model.Property
 import com.deptos.android.domain.model.PropertyDraft
@@ -15,6 +17,7 @@ import com.deptos.android.testing.RecordingSyncTrigger
 import com.deptos.android.testing.deptosApi
 import com.deptos.android.testing.jsonHeaders
 import com.deptos.android.testing.testJson
+import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -51,6 +54,7 @@ class PropertyRepositoryTest {
             .build()
         repository = DefaultPropertyRepository(
             api = deptosApi(server.url("/")),
+            db = database,
             dao = database.propertyDao(),
             opDao = database.pendingSyncOpDao(),
             syncState = syncState,
@@ -279,4 +283,29 @@ class PropertyRepositoryTest {
         val created = repository.observeProperties("", PropertyKind.APARTMENT).first().single()
         assertEquals(created.localId, repository.observeProperty(created.localId).first()?.localId)
     }
+
+    @Test
+    fun `si falla encolar la operacion la fila local no queda persistida`() = runBlocking {
+        val failing = DefaultPropertyRepository(
+            api = deptosApi(server.url("/")),
+            db = database,
+            dao = database.propertyDao(),
+            opDao = FailingPendingSyncOpDao(database.pendingSyncOpDao()),
+            syncState = syncState,
+            syncTrigger = trigger,
+            json = testJson,
+        )
+
+        val result = failing.create(PropertyDraft(name = "Sin cola", type = PropertyKind.APARTMENT))
+
+        assertTrue(result.isFailure)
+        assertNull(database.propertyDao().all().firstOrNull())
+        assertTrue(database.pendingSyncOpDao().allFifo().isEmpty())
+    }
+}
+
+private class FailingPendingSyncOpDao(
+    private val delegate: PendingSyncOpDao,
+) : PendingSyncOpDao by delegate {
+    override suspend fun insert(op: PendingSyncOpEntity): Long = throw IOException("falla la cola")
 }

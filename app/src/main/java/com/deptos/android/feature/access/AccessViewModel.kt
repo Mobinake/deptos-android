@@ -69,21 +69,25 @@ class AccessViewModel @Inject constructor(
     }
 
     fun onEmailChange(value: String) {
+        if (_uiState.value.adding) return
         savedStateHandle[EMAIL_KEY] = value
         _uiState.update { it.copy(email = value, addError = null, addMissingFields = false) }
     }
 
     fun onFirstnameChange(value: String) {
+        if (_uiState.value.adding) return
         savedStateHandle[FIRSTNAME_KEY] = value
         _uiState.update { it.copy(firstname = value, addError = null, addMissingFields = false) }
     }
 
     fun onLastnameChange(value: String) {
+        if (_uiState.value.adding) return
         savedStateHandle[LASTNAME_KEY] = value
         _uiState.update { it.copy(lastname = value, addError = null, addMissingFields = false) }
     }
 
     fun onPasswordChange(value: String) {
+        if (_uiState.value.adding) return
         _uiState.update { it.copy(password = value, addError = null, addMissingFields = false) }
     }
 
