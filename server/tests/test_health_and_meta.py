@@ -1,0 +1,103 @@
+import secrets
+from pathlib import Path
+
+import pytest
+from alembic.config import Config
+from jwt import InvalidTokenError
+from pydantic import ValidationError
+from sqlalchemy import create_engine, inspect
+
+from alembic import command
+from app.core.config import Settings, get_settings
+from app.core.security import (
+    create_access_token,
+    create_refresh_token,
+    decode_token,
+    hash_password,
+    verify_password,
+)
+
+
+def test_health_returns_ok(client) -> None:
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok", "database": "ok"}
+
+
+def test_api_info_returns_deptos_metadata(client) -> None:
+    response = client.get("/api/v1/info")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["service"] == "deptos-android-api"
+    assert body["timezone"] == "America/Asuncion"
+    assert body["currency"] == "PYG"
+    assert body["currency_symbol"] == "₲"
+    assert body["locale"] == "es"
+    assert body["modules"]["health"] == "ready"
+
+
+def test_openapi_docs_accessible(client) -> None:
+    response = client.get("/docs")
+    assert response.status_code == 200
+
+
+def test_password_hash_and_verify() -> None:
+    raw_secret = secrets.token_urlsafe(16)
+    hashed = hash_password(raw_secret)
+    assert hashed != raw_secret
+    assert verify_password(raw_secret, hashed) is True
+    assert verify_password(secrets.token_urlsafe(16), hashed) is False
+
+
+def test_jwt_access_and_refresh_roundtrip() -> None:
+    access = create_access_token(user_id=7, role="owner", token_version=2)
+    access_payload = decode_token(access, expected_type="access")
+    assert access_payload["sub"] == "7"
+    assert access_payload["role"] == "owner"
+    assert access_payload["tv"] == 2
+
+    refresh = create_refresh_token(user_id=7, role="owner")
+    refresh_payload = decode_token(refresh.token, expected_type="refresh")
+    assert refresh_payload["sub"] == "7"
+    assert refresh_payload["jti"] == refresh.jti
+
+    with pytest.raises(InvalidTokenError):
+        decode_token(access, expected_type="refresh")
+
+
+def test_production_requires_non_default_secret_key() -> None:
+    with pytest.raises(ValidationError):
+        Settings(environment="production", secret_key="short-secret")
+
+    prod = Settings(environment="production", secret_key=secrets.token_urlsafe(40))
+    assert prod.environment == "production"
+
+
+def test_alembic_upgrade_downgrade_roundtrip(tmp_path: Path, monkeypatch) -> None:
+    db_file = tmp_path / "alembic_check.db"
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_file}")
+    get_settings.cache_clear()
+
+    server_dir = Path(__file__).resolve().parents[1]
+    alembic_cfg = Config(str(server_dir / "alembic.ini"))
+    alembic_cfg.set_main_option("script_location", str(server_dir / "alembic"))
+
+    try:
+        command.upgrade(alembic_cfg, "head")
+        engine = create_engine(f"sqlite:///{db_file}")
+        try:
+            tables = set(inspect(engine).get_table_names())
+            assert {"users", "realms", "alembic_version"}.issubset(tables)
+
+            command.downgrade(alembic_cfg, "base")
+            tables_after_downgrade = set(inspect(engine).get_table_names())
+            assert "users" not in tables_after_downgrade
+            assert "realms" not in tables_after_downgrade
+
+            command.upgrade(alembic_cfg, "head")
+            tables_after_reupgrade = set(inspect(engine).get_table_names())
+            assert {"users", "realms"}.issubset(tables_after_reupgrade)
+        finally:
+            engine.dispose()
+    finally:
+        get_settings.cache_clear()
