@@ -1,0 +1,256 @@
+package com.deptos.android.feature.settings
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.deptos.android.R
+import com.deptos.android.domain.model.RealmRole
+import com.deptos.android.ui.messageText
+
+@Composable
+fun SettingsScreen(
+    onOpenOrganization: () -> Unit,
+    onOpenAccess: () -> Unit,
+    viewModel: SettingsViewModel = hiltViewModel(),
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    SettingsContent(
+        state = state,
+        onCurrentPasswordChange = viewModel::onCurrentPasswordChange,
+        onNewPasswordChange = viewModel::onNewPasswordChange,
+        onRepeatPasswordChange = viewModel::onRepeatPasswordChange,
+        onChangePassword = viewModel::changePassword,
+        onServerUrlChange = viewModel::onServerUrlChange,
+        onSaveServerUrl = viewModel::saveServerUrl,
+        onLogout = viewModel::logout,
+        onOpenOrganization = onOpenOrganization,
+        onOpenAccess = onOpenAccess,
+    )
+}
+
+@Composable
+fun SettingsContent(
+    state: SettingsUiState,
+    onCurrentPasswordChange: (String) -> Unit,
+    onNewPasswordChange: (String) -> Unit,
+    onRepeatPasswordChange: (String) -> Unit,
+    onChangePassword: () -> Unit,
+    onServerUrlChange: (String) -> Unit,
+    onSaveServerUrl: () -> Unit,
+    onLogout: () -> Unit,
+    onOpenOrganization: () -> Unit,
+    onOpenAccess: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .imePadding()
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.settings_title),
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
+        )
+
+        Card {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(text = stringResource(R.string.settings_profile), style = MaterialTheme.typography.titleSmall)
+                Text(text = state.user?.fullName.orEmpty(), style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    text = state.user?.email.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = stringResource(
+                        if (state.user?.role == RealmRole.OWNER) R.string.members_owner else R.string.members_collaborator,
+                    ),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
+
+        Card {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = stringResource(R.string.settings_organization),
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                val organization = state.organization
+                if (organization != null) {
+                    Text(text = organization.name, style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        text = listOf(organization.address.street1, organization.address.city)
+                            .filter { it.isNotBlank() }
+                            .joinToString(", "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = "${organization.currency} (${organization.currencySymbol}) · ${organization.timezone}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (organization.bankInfo.name.isNotBlank()) {
+                        Text(
+                            text = "${organization.bankInfo.name} · ${organization.bankInfo.accountNumber}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                state.organizationError?.let { error ->
+                    Text(text = error.messageText(), color = MaterialTheme.colorScheme.error)
+                }
+                if (!state.canManageRealm) {
+                    Text(
+                        text = stringResource(R.string.settings_organization_readonly),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (state.canManageRealm) {
+                    OutlinedButton(onClick = onOpenOrganization, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.settings_edit_organization))
+                    }
+                }
+                if (state.canManageMembers) {
+                    OutlinedButton(onClick = onOpenAccess, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.settings_manage_access))
+                    }
+                }
+            }
+        }
+
+        Card {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(text = stringResource(R.string.settings_password), style = MaterialTheme.typography.titleSmall)
+                OutlinedTextField(
+                    value = state.currentPassword,
+                    onValueChange = onCurrentPasswordChange,
+                    label = { Text(stringResource(R.string.settings_current_password)) },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    isError = state.passwordMissingFields && state.currentPassword.isBlank(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = state.newPassword,
+                    onValueChange = onNewPasswordChange,
+                    label = { Text(stringResource(R.string.settings_new_password)) },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    isError = state.passwordMissingFields && state.newPassword.isBlank(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = state.repeatPassword,
+                    onValueChange = onRepeatPasswordChange,
+                    label = { Text(stringResource(R.string.settings_repeat_password)) },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    isError = state.passwordMismatch,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (state.passwordMismatch) {
+                    Text(
+                        text = stringResource(R.string.error_password_mismatch),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                state.passwordError?.let { error ->
+                    Text(text = error.messageText(), color = MaterialTheme.colorScheme.error)
+                }
+                if (state.passwordChanged) {
+                    Text(
+                        text = stringResource(R.string.settings_password_updated),
+                        color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Button(
+                    onClick = onChangePassword,
+                    enabled = !state.changingPassword,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.settings_password_submit))
+                }
+            }
+        }
+
+        if (state.serverUrlEditable) {
+            Card {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(text = stringResource(R.string.settings_server), style = MaterialTheme.typography.titleSmall)
+                    OutlinedTextField(
+                        value = state.serverUrl,
+                        onValueChange = onServerUrlChange,
+                        label = { Text(stringResource(R.string.settings_server_url)) },
+                        singleLine = true,
+                        isError = state.serverUrlError != null,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    state.serverUrlError?.let { error ->
+                        Text(
+                            text = stringResource(
+                                if (error == SettingsViewModel.SERVER_URL_BLANK) {
+                                    R.string.error_required
+                                } else {
+                                    R.string.settings_server_invalid
+                                },
+                            ),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    if (state.serverUrlSaved) {
+                        Text(
+                            text = stringResource(R.string.settings_server_saved),
+                            color = MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    Button(onClick = onSaveServerUrl, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.settings_server_save))
+                    }
+                }
+            }
+        }
+
+        HorizontalDivider()
+        OutlinedButton(onClick = onLogout, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.settings_logout))
+        }
+    }
+}

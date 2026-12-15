@@ -1,0 +1,288 @@
+package com.deptos.android.core.session
+
+import com.deptos.android.core.network.ApiEndpoint
+import com.deptos.android.core.network.ApiFailure
+import com.deptos.android.core.network.RetrofitTokenRefresher
+import com.deptos.android.core.network.SessionTokens
+import com.deptos.android.core.network.TokenAuthenticator
+import com.deptos.android.data.remote.DeptosApi
+import com.deptos.android.testing.FakeSessionLocalStore
+import com.deptos.android.testing.MemoryServerUrlStorage
+import com.deptos.android.testing.MemorySessionStorage
+import com.deptos.android.testing.TestData
+import com.deptos.android.testing.bodyText
+import com.deptos.android.testing.authedClient
+import com.deptos.android.testing.deptosApi
+import com.deptos.android.testing.errorJson
+import com.deptos.android.testing.jsonHeaders
+import com.deptos.android.testing.meJson
+import com.deptos.android.testing.testJson
+import com.deptos.android.testing.tokenJson
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class SessionRepositoryTest {
+    private lateinit var server: MockWebServer
+    private lateinit var api: DeptosApi
+    private lateinit var plainApi: DeptosApi
+    private val store = MemorySessionStorage()
+    private val tokens = SessionTokens()
+    private val endpoint = ApiEndpoint()
+    private val urls = MemoryServerUrlStorage()
+    private val bus = SessionBus()
+    private val cleaner = FakeSessionLocalStore()
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(UnconfinedTestDispatcher())
+        server = MockWebServer()
+        server.start()
+        endpoint.override(server.url("/").toString())
+        plainApi = deptosApi(server.url("/"))
+        val refresher = RetrofitTokenRefresher(plainApi, tokens, store)
+        val authenticator = TokenAuthenticator(tokens, refresher, store, bus, cleaner)
+        api = deptosApi(server.url("/"), authedClient(tokens, authenticator))
+    }
+
+    @After
+    fun tearDown() {
+        runCatching { server.close() }
+        Dispatchers.resetMain()
+    }
+
+    private fun repository() = SessionRepository(
+        api = api,
+        plainApi = plainApi,
+        store = store,
+        tokens = tokens,
+        endpoint = endpoint,
+        serverUrlStore = urls,
+        json = testJson,
+        sessionBus = bus,
+        cleaner = cleaner,
+    )
+
+    @Test
+    fun `bootstrap sin sesion guardada queda logged out sin llamar al backend`() = runBlocking {
+        val repository = repository()
+
+        repository.bootstrap()
+
+        assertTrue(repository.state.value is SessionState.LoggedOut)
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun `login exitoso guarda sesion tokens y cache local`() = runBlocking {
+        server.enqueue(MockResponse(code = 200, headers = jsonHeaders(), body = tokenJson()))
+        server.enqueue(MockResponse(code = 200, headers = jsonHeaders(), body = meJson()))
+        val repository = repository()
+
+        val result = repository.login(TestData.email, TestData.password)
+
+        assertTrue(result.isSuccess)
+        val session = repository.state.value
+        assertTrue(session is SessionState.LoggedIn)
+        assertEquals(10, (session as SessionState.LoggedIn).user.realmId)
+        assertEquals(TestData.accessToken, tokens.accessToken)
+        assertNotNull(store.stored)
+        assertTrue(store.stored!!.userJson.contains("\"role\""))
+        assertNotNull(cleaner.cached)
+
+        val loginRequest = server.takeRequest()
+        assertEquals("/api/v1/auth/login", loginRequest.target)
+        val meRequest = server.takeRequest()
+        assertEquals("/api/v1/auth/me", meRequest.target)
+        assertEquals("Bearer ${TestData.accessToken}", meRequest.headers["Authorization"])
+    }
+
+    @Test
+    fun `login 401 devuelve credenciales invalidas y no guarda sesion`() = runBlocking {
+        server.enqueue(
+            MockResponse(code = 401, headers = jsonHeaders(), body = errorJson("INVALID_CREDENTIALS", "Email o contraseña incorrectos")),
+        )
+        val repository = repository()
+
+        val result = repository.login(TestData.email, TestData.password)
+
+        assertTrue(result.exceptionOrNull() is ApiFailure.InvalidCredentials)
+        assertTrue(repository.state.value is SessionState.LoggedOut)
+        assertNull(store.stored)
+        assertNull(tokens.accessToken)
+    }
+
+    @Test
+    fun `login 429 se propaga como lockout con Retry-After`() = runBlocking {
+        server.enqueue(
+            MockResponse(
+                code = 429,
+                headers = okhttp3.Headers.headersOf("Content-Type", "application/json", "Retry-After", "60"),
+                body = errorJson("LOGIN_LOCKED", "Demasiados intentos"),
+            ),
+        )
+        val repository = repository()
+
+        val result = repository.login(TestData.email, TestData.password)
+
+        val failure = result.exceptionOrNull()
+        assertTrue(failure is ApiFailure.LockedOut)
+        assertEquals(60, (failure as ApiFailure.LockedOut).retryAfterSeconds)
+    }
+
+    @Test
+    fun `bootstrap con sesion guardada refresca el perfil desde me`() = runBlocking {
+        store.stored = StoredSession(
+            accessToken = TestData.accessToken,
+            refreshToken = TestData.refreshToken,
+            userJson = meJson(permissions = emptyList()),
+        )
+        server.enqueue(MockResponse(code = 200, headers = jsonHeaders(), body = meJson(permissions = listOf("realm.manage"))))
+        val repository = repository()
+
+        repository.bootstrap()
+
+        val session = repository.state.value
+        assertTrue(session is SessionState.LoggedIn)
+        assertTrue((session as SessionState.LoggedIn).user.hasPermission("realm.manage"))
+        assertTrue(store.stored!!.userJson.contains("realm.manage"))
+    }
+
+    @Test
+    fun `bootstrap con me desautorizado limpia la sesion local`() = runBlocking {
+        store.stored = StoredSession(
+            accessToken = TestData.accessToken,
+            refreshToken = "refresh-vencido",
+            userJson = meJson(),
+        )
+        server.enqueue(MockResponse(code = 401, headers = jsonHeaders(), body = errorJson("TOKEN_EXPIRED", "Token vencido")))
+        server.enqueue(MockResponse(code = 401, headers = jsonHeaders(), body = errorJson("REFRESH_INVALID", "Revocado")))
+        val repository = repository()
+
+        repository.bootstrap()
+
+        assertTrue(repository.state.value is SessionState.LoggedOut)
+        assertNull(store.stored)
+        assertTrue(cleaner.clearCalls >= 1)
+    }
+
+    @Test
+    fun `logout revoca el refresh token y limpia la sesion`() = runBlocking {
+        store.stored = StoredSession(TestData.accessToken, TestData.refreshToken, meJson())
+        tokens.set(TestData.accessToken, TestData.refreshToken)
+        server.enqueue(MockResponse(code = 204))
+        val repository = repository()
+
+        repository.logout()
+
+        assertTrue(repository.state.value is SessionState.LoggedOut)
+        assertNull(store.stored)
+        assertNull(tokens.accessToken)
+        assertEquals(1, cleaner.clearCalls)
+        val request = server.takeRequest()
+        assertEquals("/api/v1/auth/logout", request.target)
+        assertTrue(request.bodyText().contains(TestData.refreshToken))
+    }
+
+    @Test
+    fun `cambio de contrasena exitoso cierra la sesion local`() = runBlocking {
+        store.stored = StoredSession(TestData.accessToken, TestData.refreshToken, meJson())
+        tokens.set(TestData.accessToken, TestData.refreshToken)
+        server.enqueue(MockResponse(code = 204))
+        val repository = repository()
+
+        val result = repository.changePassword(TestData.password, TestData.newPassword)
+
+        assertTrue(result.isSuccess)
+        assertTrue(repository.state.value is SessionState.LoggedOut)
+        assertNull(store.stored)
+        val request = server.takeRequest()
+        assertEquals("/api/v1/auth/change-password", request.target)
+        assertTrue(request.bodyText().contains("current_password"))
+        assertTrue(request.bodyText().contains("new_password"))
+    }
+
+    @Test
+    fun `errores de validacion del cambio de clave llegan como Validation`() = runBlocking {
+        store.stored = StoredSession(TestData.accessToken, TestData.refreshToken, meJson())
+        tokens.set(TestData.accessToken, TestData.refreshToken)
+        server.enqueue(
+            MockResponse(code = 422, headers = jsonHeaders(), body = errorJson("WEAK_PASSWORD", "La contraseña es demasiado corta")),
+        )
+        val repository = repository()
+
+        val shortPassword = java.util.UUID.randomUUID().toString().take(4)
+        val result = repository.changePassword(TestData.password, shortPassword)
+
+        val failure = result.exceptionOrNull()
+        assertTrue(failure is ApiFailure.Validation)
+        assertEquals("WEAK_PASSWORD", (failure as ApiFailure.Validation).code)
+    }
+
+    @Test
+    fun `signup status usa el endpoint publico`() = runBlocking {
+        server.enqueue(MockResponse(code = 200, headers = jsonHeaders(), body = """{"open": true}"""))
+        val repository = repository()
+
+        val result = repository.signupOpen()
+
+        assertEquals(true, result.getOrNull())
+        assertEquals("/api/v1/auth/signup/status", server.takeRequest().target)
+    }
+
+    @Test
+    fun `signup exitoso deja la sesion iniciada`() = runBlocking {
+        server.enqueue(MockResponse(code = 201, headers = jsonHeaders(), body = tokenJson()))
+        server.enqueue(MockResponse(code = 200, headers = jsonHeaders(), body = meJson()))
+        val repository = repository()
+
+        val result = repository.signup(
+            SignupRequest(
+                email = TestData.email,
+                password = TestData.password,
+                firstname = "Dueño",
+                lastname = "Org",
+                realmName = TestData.realmName,
+            ),
+        )
+
+        assertTrue(result.isSuccess)
+        assertTrue(repository.state.value is SessionState.LoggedIn)
+        assertNotNull(store.stored)
+        assertTrue(server.takeRequest().bodyText().contains(TestData.realmName))
+    }
+
+    @Test
+    fun `overrideServerUrl persiste la url y la aplica al endpoint`() = runBlocking {
+        val repository = repository()
+
+        val applied = repository.overrideServerUrl("https://otro.example.test/")
+
+        assertTrue(applied)
+        assertEquals("https://otro.example.test/", urls.stored)
+        assertEquals("otro.example.test", endpoint.baseUrl.host)
+    }
+
+    @Test
+    fun `overrideServerUrl rechaza una url invalida`() = runBlocking {
+        val repository = repository()
+
+        val applied = repository.overrideServerUrl("no-es-una-url")
+
+        assertEquals(false, applied)
+        assertNull(urls.stored)
+    }
+}

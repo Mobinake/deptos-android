@@ -1,0 +1,95 @@
+package com.deptos.android.di
+
+import com.deptos.android.BuildConfig
+import com.deptos.android.core.network.ApiEndpoint
+import com.deptos.android.core.network.AuthInterceptor
+import com.deptos.android.core.network.BaseUrlInterceptor
+import com.deptos.android.core.network.TokenAuthenticator
+import com.deptos.android.data.remote.DeptosApi
+import dagger.Module
+import dagger.Provides
+import dagger.hilt.InstallIn
+import dagger.hilt.components.SingletonComponent
+import javax.inject.Named
+import javax.inject.Singleton
+import kotlinx.serialization.json.Json
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.logging.HttpLoggingInterceptor
+import retrofit2.Retrofit
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
+
+@Module
+@InstallIn(SingletonComponent::class)
+object NetworkModule {
+    @Provides
+    @Singleton
+    fun provideJson(): Json = Json {
+        ignoreUnknownKeys = true
+        explicitNulls = false
+        encodeDefaults = true
+    }
+
+    @Provides
+    @Singleton
+    fun provideLogging(): HttpLoggingInterceptor = HttpLoggingInterceptor().apply {
+        level = if (BuildConfig.DEBUG) {
+            HttpLoggingInterceptor.Level.BODY
+        } else {
+            HttpLoggingInterceptor.Level.NONE
+        }
+    }
+
+    @Provides
+    @Named("plain")
+    fun providePlainClient(
+        baseUrlInterceptor: BaseUrlInterceptor,
+        logging: HttpLoggingInterceptor,
+    ): OkHttpClient = OkHttpClient.Builder()
+        .addInterceptor(baseUrlInterceptor)
+        .addInterceptor(logging)
+        .build()
+
+    @Provides
+    @Singleton
+    fun provideApiClient(
+        baseUrlInterceptor: BaseUrlInterceptor,
+        authInterceptor: AuthInterceptor,
+        authenticator: TokenAuthenticator,
+        logging: HttpLoggingInterceptor,
+    ): OkHttpClient = OkHttpClient.Builder()
+        .addInterceptor(baseUrlInterceptor)
+        .addInterceptor(authInterceptor)
+        .addInterceptor(logging)
+        .authenticator(authenticator)
+        .build()
+
+    @Provides
+    @Named("plain")
+    fun providePlainRetrofit(
+        @Named("plain") client: OkHttpClient,
+        json: Json,
+        endpoint: ApiEndpoint,
+    ): Retrofit = retrofit(client, json, endpoint)
+
+    @Provides
+    @Singleton
+    fun provideRetrofit(client: OkHttpClient, json: Json, endpoint: ApiEndpoint): Retrofit =
+        retrofit(client, json, endpoint)
+
+    @Provides
+    @Named("plain")
+    fun providePlainApi(@Named("plain") retrofit: Retrofit): DeptosApi =
+        retrofit.create(DeptosApi::class.java)
+
+    @Provides
+    @Singleton
+    fun provideApi(retrofit: Retrofit): DeptosApi = retrofit.create(DeptosApi::class.java)
+
+    private fun retrofit(client: OkHttpClient, json: Json, endpoint: ApiEndpoint): Retrofit =
+        Retrofit.Builder()
+            .baseUrl(endpoint.baseUrl)
+            .client(client)
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .build()
+}
