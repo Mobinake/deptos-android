@@ -55,12 +55,18 @@ class SessionStoreTest {
         store.updateTokens("otro-access", "otro-refresh")
         assertEquals("otro-access", store.read()?.accessToken)
 
-        store.markSignOutPending()
-        assertTrue(store.isSignOutPending())
+        store.markSignOutPending(7L)
+        store.markLocalDataCleanupPending()
+        assertEquals(7L, store.pendingSignOutSessionId())
+        assertTrue(store.isLocalDataCleanupPending())
 
         store.clearStored()
         assertNull(store.read())
-        assertFalse(store.isSignOutPending())
+        assertNull(store.pendingSignOutSessionId())
+        assertTrue(store.isLocalDataCleanupPending())
+
+        store.clearLocalDataCleanupPending()
+        assertFalse(store.isLocalDataCleanupPending())
 
         store.write(
             StoredSession(
@@ -69,7 +75,7 @@ class SessionStoreTest {
                 userJson = """{"id":1}""",
             ),
         )
-        store.markSignOutPending()
+        store.markSignOutPending(9L)
         store.write(
             StoredSession(
                 accessToken = "nuevo-access",
@@ -77,6 +83,6 @@ class SessionStoreTest {
                 userJson = """{"id":2}""",
             ),
         )
-        assertFalse(store.isSignOutPending())
+        assertNull(store.pendingSignOutSessionId())
     }
 }

@@ -5,13 +5,16 @@ import javax.inject.Singleton
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+
+data class SessionRevocation(val sequence: Long, val sessionId: Long)
 
 @Singleton
 class SessionBus @Inject constructor() {
-    private val _revoked = MutableStateFlow(0)
-    val revoked: StateFlow<Int> = _revoked.asStateFlow()
+    private val _revoked = MutableStateFlow(SessionRevocation(0, -1))
+    val revoked: StateFlow<SessionRevocation> = _revoked.asStateFlow()
 
-    fun notifyRevoked() {
-        _revoked.value += 1
+    fun notifyRevoked(sessionId: Long) {
+        _revoked.update { SessionRevocation(it.sequence + 1, sessionId) }
     }
 }

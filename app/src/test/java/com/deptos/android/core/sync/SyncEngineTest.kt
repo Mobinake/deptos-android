@@ -156,6 +156,15 @@ class SyncEngineTest {
         )
     }
 
+    private fun takeRequest(expectedMethod: String, expectedPath: String): RecordedRequest {
+        val request = server.takeRequest(5, TimeUnit.SECONDS)
+        assertNotNull("Se esperaba $expectedMethod $expectedPath", request)
+        val taken = request!!
+        assertEquals("Método inesperado para $expectedPath", expectedMethod, taken.method)
+        assertTrue("Se esperaba $expectedPath y llegó ${taken.target}", taken.target.orEmpty().startsWith(expectedPath))
+        return taken
+    }
+
     @Test
     fun `crear propiedad offline se sincroniza con POST idempotente y luego pull delta`() = runBlocking {
         val created = propertyRepository.create(
@@ -186,14 +195,13 @@ class SyncEngineTest {
         assertEquals(SyncStatus.SYNCED.wire, stored?.syncStatus)
         assertTrue(database.pendingSyncOpDao().allFifo().isEmpty())
 
-        val post = server.takeRequest()
-        assertEquals("POST", post.method)
+        val post = takeRequest("POST", "/api/v1/properties")
         assertEquals("/api/v1/properties", post.target)
         assertEquals(queued.idempotencyKey, post.headers["Idempotency-Key"])
         assertTrue(post.bodyText().contains("\"surface\":\"55.50\""))
         assertTrue(post.bodyText().contains("\"price\":\"1500000.00\""))
-        assertEquals("GET", server.takeRequest().method)
-        assertEquals("GET", server.takeRequest().method)
+        takeRequest("GET", "/api/v1/properties")
+        takeRequest("GET", "/api/v1/leases")
 
         assertNotNull(database.propertyDao().byServerId(100))
         assertEquals("2026-12-02T10:00:00Z", syncState.lastSyncAt(com.deptos.android.domain.model.SyncEntityType.PROPERTY))
@@ -229,8 +237,7 @@ class SyncEngineTest {
 
         assertFalse(engine.sync())
 
-        val patch = server.takeRequest()
-        assertEquals("PATCH", patch.method)
+        val patch = takeRequest("PATCH", "/api/v1/properties/5")
         assertEquals("/api/v1/properties/5", patch.target)
         assertTrue(patch.bodyText().contains("\"name\":\"Renombrada\""))
         assertEquals(SyncStatus.SYNCED.wire, database.propertyDao().byLocalId("local-5")?.syncStatus)
@@ -258,8 +265,7 @@ class SyncEngineTest {
 
         assertFalse(engine.sync())
 
-        val delete = server.takeRequest()
-        assertEquals("DELETE", delete.method)
+        val delete = takeRequest("DELETE", "/api/v1/properties/9")
         assertEquals("/api/v1/properties/9", delete.target)
         assertTrue(database.pendingSyncOpDao().allFifo().isEmpty())
         assertNull(database.propertyDao().byLocalId("local-9"))
@@ -288,15 +294,15 @@ class SyncEngineTest {
         val op = database.pendingSyncOpDao().allFifo().single()
         assertNotNull(op.lastError)
         assertEquals(0, op.retryCount)
-        server.takeRequest()
-        server.takeRequest()
-        server.takeRequest()
+        takeRequest("POST", "/api/v1/properties")
+        takeRequest("GET", "/api/v1/properties")
+        takeRequest("GET", "/api/v1/leases")
 
         enqueuePullResponses()
         assertFalse(engine.sync())
-        val secondRunFirst = server.takeRequest()
+        val secondRunFirst = takeRequest("GET", "/api/v1/properties")
         assertEquals("GET", secondRunFirst.method)
-        assertEquals("GET", server.takeRequest().method)
+        takeRequest("GET", "/api/v1/leases")
         assertEquals(SyncStatus.FAILED_CONFLICT.wire, database.propertyDao().byLocalId(created.localId)?.syncStatus)
 
         propertyRepository.retryConflict(created.localId).getOrThrow()
@@ -313,8 +319,8 @@ class SyncEngineTest {
         enqueuePullResponses()
         assertFalse(engine.sync())
 
-        val retriedPost = server.takeRequest()
-        assertEquals("POST", retriedPost.method)
+        val retriedPost = takeRequest("POST", "/api/v1/properties")
+        assertEquals("/api/v1/properties", retriedPost.target)
         assertEquals(queued.idempotencyKey, retriedPost.headers["Idempotency-Key"])
         assertEquals(88, database.propertyDao().byLocalId(created.localId)?.serverId)
         assertEquals(SyncStatus.SYNCED.wire, database.propertyDao().byLocalId(created.localId)?.syncStatus)
@@ -346,9 +352,9 @@ class SyncEngineTest {
             database.leaseDao().byLocalId(created.localId)?.syncStatus,
         )
         assertNotNull(database.pendingSyncOpDao().latestForLocal(created.localId)?.lastError)
-        server.takeRequest()
-        server.takeRequest()
-        server.takeRequest()
+        takeRequest("POST", "/api/v1/leases")
+        takeRequest("GET", "/api/v1/properties")
+        takeRequest("GET", "/api/v1/leases")
         Unit
     }
 
@@ -414,8 +420,7 @@ class SyncEngineTest {
 
         assertFalse(engine.sync())
 
-        val post = server.takeRequest()
-        assertEquals("POST", post.method)
+        val post = takeRequest("POST", "/api/v1/leases")
         assertEquals("/api/v1/leases", post.target)
         assertEquals(queued.idempotencyKey, post.headers["Idempotency-Key"])
         assertTrue(post.bodyText().contains("\"auto_renew\":true"))
@@ -491,7 +496,9 @@ class SyncEngineTest {
                 request.target.startsWith("/api/v1/properties") && request.method == "POST" -> {
                     posts.incrementAndGet()
                     postEntered.countDown()
-                    releasePost.await(5, TimeUnit.SECONDS)
+                    if (!releasePost.await(5, TimeUnit.SECONDS)) {
+                        throw AssertionError("No se liberó el POST de propiedades")
+                    }
                     MockResponse(code = 201, headers = jsonHeaders(), body = propertyJson(id = 77))
                 }
                 request.target.startsWith("/api/v1/properties") -> MockResponse(

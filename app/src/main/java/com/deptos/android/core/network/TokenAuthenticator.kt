@@ -1,8 +1,9 @@
 package com.deptos.android.core.network
 
 import com.deptos.android.core.session.SessionBus
-import com.deptos.android.core.session.SessionCleaner
 import com.deptos.android.core.session.SessionLocalStore
+import com.deptos.android.core.session.SessionStorage
+import com.deptos.android.core.session.signOutCleanup
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.runBlocking
@@ -26,13 +27,15 @@ enum class RefreshOutcome {
 
 interface TokenRefresher {
     fun refreshSync(refreshToken: String): RefreshOutcome
+
+    fun refreshSync(refreshToken: String, sessionId: Long): RefreshOutcome = refreshSync(refreshToken)
 }
 
 @Singleton
 class TokenAuthenticator @Inject constructor(
     private val tokens: SessionTokens,
     private val refresher: TokenRefresher,
-    private val store: SessionCleaner,
+    private val store: SessionStorage,
     private val sessionBus: SessionBus,
     private val cleaner: SessionLocalStore,
 ) : Authenticator {
@@ -49,42 +52,75 @@ class TokenAuthenticator @Inject constructor(
 
         val failedAuthorization = response.request.header("Authorization") ?: return null
         val failedToken = failedAuthorization.removePrefix("Bearer ").trim()
+        val originSessionId = response.request.tag(SessionRequestTag::class.java)?.sessionId
+            ?: tokens.sessionId
 
         return runBlocking {
             refreshMutex.withLock {
-                val current = tokens.accessToken
-                if (!current.isNullOrBlank() && current != failedToken) {
-                    return@withLock response.request.withBearer(current)
-                }
-                val refresh = tokens.refreshToken
-                if (refresh.isNullOrBlank()) {
-                    revokeSession()
-                    return@withLock null
-                }
-                when (refresher.refreshSync(refresh)) {
-                    RefreshOutcome.REFRESHED -> {
-                        val renewed = tokens.accessToken ?: return@withLock null
-                        response.request.withBearer(renewed)
+                val action = tokens.mutex.withLock {
+                    if (tokens.sessionId != originSessionId) {
+                        AuthAction.Stop
+                    } else {
+                        val current = tokens.accessToken
+                        if (!current.isNullOrBlank() && current != failedToken) {
+                            AuthAction.Retry(response.request.withBearer(current))
+                        } else {
+                            val refresh = tokens.refreshToken
+                            if (refresh.isNullOrBlank()) {
+                                revokeInsideLock(originSessionId)
+                                AuthAction.Stop
+                            } else {
+                                AuthAction.Refresh(refresh)
+                            }
+                        }
                     }
-                    // why: un timeout o un 5xx del refresh es transitorio; cerrar la sesión ahí
-                    // obligaría a reingresar por una caída del servidor — #6
-                    RefreshOutcome.INCONCLUSIVE -> null
-                    RefreshOutcome.REJECTED -> {
-                        revokeSession()
-                        null
+                }
+                when (action) {
+                    AuthAction.Stop -> null
+                    is AuthAction.Retry -> action.request
+                    is AuthAction.Refresh -> when (refresher.refreshSync(action.refreshToken, originSessionId)) {
+                        RefreshOutcome.REFRESHED -> tokens.mutex.withLock {
+                            if (tokens.sessionId != originSessionId) {
+                                null
+                            } else {
+                                val renewed = tokens.accessToken
+                                if (renewed.isNullOrBlank()) null else response.request.withBearer(renewed)
+                            }
+                        }
+                        // why: un timeout o un 5xx del refresh es transitorio; cerrar la sesión ahí
+                        // obligaría a reingresar por una caída del servidor — #6
+                        RefreshOutcome.INCONCLUSIVE -> null
+                        RefreshOutcome.REJECTED -> {
+                            tokens.mutex.withLock { revokeInsideLock(originSessionId) }
+                            null
+                        }
                     }
                 }
             }
         }
     }
 
-    private suspend fun revokeSession() {
-        tokens.clear()
-        store.clearStored()
-        cleaner.clearLocalData()
-        sessionBus.notifyRevoked()
+    private suspend fun revokeInsideLock(originSessionId: Long) {
+        if (tokens.sessionId != originSessionId) return
+        tokens.advanceSession()
+        signOutCleanup(
+            tokens = tokens,
+            store = store,
+            cleaner = cleaner,
+            signedOutSessionId = originSessionId,
+            clearLocalData = true,
+        )
+        sessionBus.notifyRevoked(originSessionId)
     }
 
     private fun Request.withBearer(token: String): Request =
         newBuilder().header("Authorization", "Bearer $token").build()
+
+    private sealed interface AuthAction {
+        data object Stop : AuthAction
+
+        data class Retry(val request: Request) : AuthAction
+
+        data class Refresh(val refreshToken: String) : AuthAction
+    }
 }

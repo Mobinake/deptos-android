@@ -87,12 +87,22 @@ class DeptosDatabaseTest {
     fun `RoomSessionLocalStore cachea y borra los datos locales`() = runTest {
         val store = RoomSessionLocalStore(database)
         val user = ownerUser(id = 1, realmId = 10)
+        val realm = RealmEntity(
+            id = 10,
+            name = TestData.realmName,
+            currency = "PYG",
+            payloadJson = """{"id":10}""",
+            updatedAt = 1L,
+        )
 
         store.cacheUser(user)
+        database.realmDao().upsert(realm)
         assertEquals(user.email, database.userSessionDao().get()?.email)
+        assertEquals(TestData.realmName, database.realmDao().byId(10)?.name)
 
         store.clearLocalData()
         assertNull(database.userSessionDao().get())
+        assertNull(database.realmDao().byId(10))
         assertNull(database.realmDao().observe().first())
     }
 }

@@ -44,19 +44,20 @@ class SessionRepository @Inject constructor(
     private val _state = MutableStateFlow<SessionState>(SessionState.Loading)
     override val state: StateFlow<SessionState> = _state.asStateFlow()
 
-    private val stateMutex = Mutex()
     private val bootstrapMutex = Mutex()
-    private var generation = 0L
     private var bootstrapDone = false
+    private var activeSessionId: Long? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     init {
         scope.launch {
-            sessionBus.revoked.drop(1).collect {
-                stateMutex.withLock {
-                    generation += 1
-                    tokens.clear()
-                    _state.value = SessionState.LoggedOut
+            sessionBus.revoked.drop(1).collect { revocation ->
+                tokens.mutex.withLock {
+                    if (activeSessionId == null || activeSessionId == revocation.sessionId) {
+                        activeSessionId = null
+                        tokens.clear()
+                        _state.value = SessionState.LoggedOut
+                    }
                 }
             }
         }
@@ -67,13 +68,14 @@ class SessionRepository @Inject constructor(
             if (bootstrapDone) return@withLock
             try {
                 serverUrlStore.read()?.let { endpoint.override(it) }
-                if (retryPendingSignOutLocked()) return@withLock
+                if (recoverPendingSignOut()) return@withLock
+                if (recoverPendingLocalCleanup()) return@withLock
 
-                val currentGeneration = stateMutex.withLock { generation }
+                val snapshotSessionId = tokens.mutex.withLock { tokens.sessionId }
                 val stored = store.read()
                 if (stored == null) {
-                    stateMutex.withLock {
-                        if (generation == currentGeneration) {
+                    tokens.mutex.withLock {
+                        if (tokens.sessionId == snapshotSessionId) {
                             _state.value = SessionState.LoggedOut
                         }
                         bootstrapDone = true
@@ -83,8 +85,8 @@ class SessionRepository @Inject constructor(
 
                 val cached = runCatching { json.decodeFromString<MeDto>(stored.userJson) }.getOrNull()
                 if (cached == null) {
-                    stateMutex.withLock {
-                        if (generation == currentGeneration) {
+                    tokens.mutex.withLock {
+                        if (tokens.sessionId == snapshotSessionId) {
                             signOutLocked(clearLocalData = false)
                         }
                         bootstrapDone = true
@@ -92,36 +94,38 @@ class SessionRepository @Inject constructor(
                     return@withLock
                 }
 
-                val installed = stateMutex.withLock {
-                    if (generation != currentGeneration) {
-                        false
+                val installedSessionId = tokens.mutex.withLock {
+                    if (tokens.sessionId != snapshotSessionId) {
+                        null
                     } else {
-                        tokens.set(stored.accessToken, stored.refreshToken)
+                        val sessionId = tokens.beginSession(stored.accessToken, stored.refreshToken)
+                        activeSessionId = sessionId
                         _state.value = SessionState.LoggedIn(cached.toAccount())
                         cleaner.cacheUser(cached.toAccount())
-                        true
+                        sessionId
                     }
                 }
-                if (installed) {
-                    runCatching { api.me() }
-                        .onSuccess { me ->
-                            stateMutex.withLock {
-                                if (generation == currentGeneration) {
-                                    store.write(stored.copy(userJson = json.encodeToString(me)))
-                                    cleaner.cacheUser(me.toAccount())
-                                    _state.value = SessionState.LoggedIn(me.toAccount())
+                if (installedSessionId != null) {
+                    try {
+                        val me = api.me()
+                        tokens.mutex.withLock {
+                            if (tokens.sessionId == installedSessionId) {
+                                store.write(stored.copy(userJson = json.encodeToString(me)))
+                                cleaner.cacheUser(me.toAccount())
+                                _state.value = SessionState.LoggedIn(me.toAccount())
+                            }
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Throwable) {
+                        if (failure.toApiFailure() is ApiFailure.Unauthorized) {
+                            tokens.mutex.withLock {
+                                if (tokens.sessionId == installedSessionId) {
+                                    signOutLocked(clearLocalData = true)
                                 }
                             }
                         }
-                        .onFailure { failure ->
-                            if (failure.toApiFailure() is ApiFailure.Unauthorized) {
-                                stateMutex.withLock {
-                                    if (generation == currentGeneration) {
-                                        signOutLocked(clearLocalData = true)
-                                    }
-                                }
-                            }
-                        }
+                    }
                 }
                 bootstrapDone = true
             } catch (cancelled: CancellationException) {
@@ -183,39 +187,43 @@ class SessionRepository @Inject constructor(
 
     override suspend fun signupOpen(): Result<Boolean> = try {
         Result.success(plainApi.signupStatus().open)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
     } catch (error: Throwable) {
         Result.failure(error.toApiFailure())
     }
 
     override suspend fun logout() {
-        val (refresh, logoutGeneration) = stateMutex.withLock {
-            generation += 1
-            tokens.refreshToken to generation
+        val (refresh, logoutSessionId, signedOutSessionId) = tokens.mutex.withLock {
+            val signedOut = tokens.sessionId
+            val logoutScope = tokens.advanceSession()
+            Triple(tokens.refreshToken, logoutScope, signedOut)
         }
         if (!refresh.isNullOrBlank()) {
             runCatching { api.logout(RefreshRequestDto(refresh)) }
         }
-        stateMutex.withLock {
-            if (generation == logoutGeneration) {
-                signOutLocked(clearLocalData = true)
+        tokens.mutex.withLock {
+            if (tokens.sessionId == logoutSessionId) {
+                finishSignOutLocked(signedOutSessionId, clearLocalData = true)
             }
         }
     }
 
     override suspend fun changePassword(currentPassword: String, newPassword: String): Result<Unit> {
-        val initiatingGeneration = stateMutex.withLock { generation }
+        val initiatingSessionId = tokens.mutex.withLock { tokens.sessionId }
         return try {
             api.changePassword(ChangePasswordRequestDto(currentPassword, newPassword))
             // why: el servidor invalida las sesiones previas al cambiar la clave; seguir con el token
             // viejo sólo produce 401 en la pantalla siguiente — #6
-            stateMutex.withLock {
-                if (generation == initiatingGeneration) {
+            tokens.mutex.withLock {
+                if (tokens.sessionId == initiatingSessionId) {
                     signOutLocked(clearLocalData = false)
                 }
             }
             Result.success(Unit)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (error: Throwable) {
-            if (error is CancellationException) throw error
             Result.failure(error.toApiFailure())
         }
     }
@@ -224,8 +232,8 @@ class SessionRepository @Inject constructor(
         val snapshot = snapshotSession().getOrElse { return Result.failure(it.toApiFailure()) }
         return try {
             val me = api.me()
-            stateMutex.withLock {
-                if (generation == snapshot.generation) {
+            tokens.mutex.withLock {
+                if (tokens.sessionId == snapshot.sessionId) {
                     val startedState = snapshot.state as? SessionState.LoggedIn
                     val startedSession = snapshot.stored
                     val current = _state.value
@@ -243,12 +251,13 @@ class SessionRepository @Inject constructor(
                 }
             }
             Result.success(Unit)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (error: Throwable) {
-            if (error is CancellationException) throw error
             val failure = error.toApiFailure()
             if (failure is ApiFailure.Unauthorized) {
-                stateMutex.withLock {
-                    if (generation == snapshot.generation) {
+                tokens.mutex.withLock {
+                    if (tokens.sessionId == snapshot.sessionId) {
                         signOutLocked(clearLocalData = true)
                     }
                 }
@@ -263,23 +272,40 @@ class SessionRepository @Inject constructor(
         return true
     }
 
-    private suspend fun retryPendingSignOutLocked(): Boolean {
-        if (!store.isSignOutPending()) return false
-        val cleared = runCatching { store.clearStored() }
-        stateMutex.withLock {
-            generation += 1
-            tokens.clear()
-            _state.value = SessionState.LoggedOut
-            if (cleared.isSuccess) bootstrapDone = true
+    private suspend fun recoverPendingSignOut(): Boolean = tokens.mutex.withLock {
+        val pendingId = store.pendingSignOutSessionId() ?: return@withLock false
+        if (activeSessionId != null && activeSessionId != pendingId) {
+            runCatching { store.clearSignOutPending() }
+            bootstrapDone = true
+            return@withLock true
         }
-        return true
+        val cleared = runCatching { store.clearStored() }
+        tokens.advanceSession()
+        tokens.clear()
+        activeSessionId = null
+        _state.value = SessionState.LoggedOut
+        if (cleared.isSuccess) {
+            bootstrapDone = true
+        }
+        true
     }
 
-    private suspend fun snapshotSession(): Result<SessionSnapshot> = stateMutex.withLock {
+    private suspend fun recoverPendingLocalCleanup(): Boolean {
+        val failure = tokens.mutex.withLock {
+            val cleanupFailure = runPendingLocalCleanup(store, cleaner)
+            if (cleanupFailure != null && activeSessionId == null) {
+                _state.value = SessionState.LoggedOut
+            }
+            cleanupFailure
+        }
+        return failure != null
+    }
+
+    private suspend fun snapshotSession(): Result<SessionSnapshot> = tokens.mutex.withLock {
         try {
             Result.success(
                 SessionSnapshot(
-                    generation = generation,
+                    sessionId = tokens.sessionId,
                     stored = store.read(),
                     state = _state.value,
                 ),
@@ -297,9 +323,12 @@ class SessionRepository @Inject constructor(
         refreshToken: String,
         me: MeDto,
         clearLocalData: Boolean,
-    ): Result<Unit> = stateMutex.withLock {
-        if (generation != snapshot.generation) {
+    ): Result<Unit> = tokens.mutex.withLock {
+        if (tokens.sessionId != snapshot.sessionId) {
             return@withLock Result.failure(ApiFailure.Unauthorized())
+        }
+        runPendingLocalCleanup(store, cleaner)?.let { failure ->
+            return@withLock Result.failure(failure.toApiFailure())
         }
         val previousId = snapshot.stored?.let { stored ->
             runCatching { json.decodeFromString<MeDto>(stored.userJson).id }.getOrNull()
@@ -318,15 +347,15 @@ class SessionRepository @Inject constructor(
                 userJson = json.encodeToString(me),
             ),
         )
-        tokens.set(accessToken, refreshToken)
+        val sessionId = tokens.beginSession(accessToken, refreshToken)
+        activeSessionId = sessionId
         _state.value = SessionState.LoggedIn(account)
-        generation += 1
         Result.success(Unit)
     }
 
     private suspend fun settleEmptySessionOnFailure(snapshot: SessionSnapshot) {
-        stateMutex.withLock {
-            if (generation == snapshot.generation && snapshot.stored == null) {
+        tokens.mutex.withLock {
+            if (tokens.sessionId == snapshot.sessionId && snapshot.stored == null) {
                 tokens.clear()
                 _state.value = SessionState.LoggedOut
             }
@@ -334,27 +363,21 @@ class SessionRepository @Inject constructor(
     }
 
     private suspend fun signOutLocked(clearLocalData: Boolean) {
-        generation += 1
-        tokens.clear()
+        val signedOutSessionId = tokens.sessionId
+        tokens.advanceSession()
+        finishSignOutLocked(signedOutSessionId, clearLocalData)
+    }
+
+    private suspend fun finishSignOutLocked(signedOutSessionId: Long, clearLocalData: Boolean) {
+        activeSessionId = null
         _state.value = SessionState.LoggedOut
-        val failures = mutableListOf<Throwable>()
-        try {
-            store.markSignOutPending()
-        } catch (error: Throwable) {
-            failures += error
-        }
-        if (clearLocalData) {
-            try {
-                cleaner.clearLocalData()
-            } catch (error: Throwable) {
-                failures += error
-            }
-        }
-        try {
-            store.clearStored()
-        } catch (error: Throwable) {
-            failures += error
-        }
+        val failures = signOutCleanup(
+            tokens = tokens,
+            store = store,
+            cleaner = cleaner,
+            signedOutSessionId = signedOutSessionId,
+            clearLocalData = clearLocalData,
+        )
         if (failures.isNotEmpty()) {
             val primary = failures.first()
             failures.drop(1).forEach(primary::addSuppressed)
@@ -363,7 +386,7 @@ class SessionRepository @Inject constructor(
     }
 
     private data class SessionSnapshot(
-        val generation: Long,
+        val sessionId: Long,
         val stored: StoredSession?,
         val state: SessionState,
     )

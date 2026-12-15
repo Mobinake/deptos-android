@@ -1,6 +1,7 @@
 package com.deptos.android.core.session
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -25,9 +26,17 @@ interface SessionStorage {
 
     suspend fun clearStored()
 
-    suspend fun markSignOutPending()
+    suspend fun markSignOutPending(sessionId: Long)
 
-    suspend fun isSignOutPending(): Boolean
+    suspend fun pendingSignOutSessionId(): Long?
+
+    suspend fun clearSignOutPending()
+
+    suspend fun markLocalDataCleanupPending()
+
+    suspend fun isLocalDataCleanupPending(): Boolean
+
+    suspend fun clearLocalDataCleanupPending()
 }
 
 interface SessionCleaner {
@@ -45,7 +54,8 @@ class SessionStore @Inject constructor(
         val ACCESS_KEY = stringPreferencesKey("access_token")
         val REFRESH_KEY = stringPreferencesKey("refresh_token")
         val USER_KEY = stringPreferencesKey("user")
-        val SIGN_OUT_PENDING_KEY = stringPreferencesKey("sign_out_pending")
+        val SIGN_OUT_PENDING_KEY = stringPreferencesKey("sign_out_pending_session")
+        val LOCAL_CLEANUP_PENDING_KEY = booleanPreferencesKey("local_data_cleanup_pending")
     }
 
     override suspend fun read(): StoredSession? {
@@ -73,15 +83,41 @@ class SessionStore @Inject constructor(
     }
 
     override suspend fun clearStored() {
-        context.sessionDataStore.edit { it.clear() }
-    }
-
-    override suspend fun markSignOutPending() {
         context.sessionDataStore.edit { prefs ->
-            prefs[SIGN_OUT_PENDING_KEY] = "true"
+            prefs.remove(ACCESS_KEY)
+            prefs.remove(REFRESH_KEY)
+            prefs.remove(USER_KEY)
+            prefs.remove(SIGN_OUT_PENDING_KEY)
         }
     }
 
-    override suspend fun isSignOutPending(): Boolean =
-        context.sessionDataStore.data.first()[SIGN_OUT_PENDING_KEY] == "true"
+    override suspend fun markSignOutPending(sessionId: Long) {
+        context.sessionDataStore.edit { prefs ->
+            prefs[SIGN_OUT_PENDING_KEY] = sessionId.toString()
+        }
+    }
+
+    override suspend fun pendingSignOutSessionId(): Long? =
+        context.sessionDataStore.data.first()[SIGN_OUT_PENDING_KEY]?.toLongOrNull()
+
+    override suspend fun clearSignOutPending() {
+        context.sessionDataStore.edit { prefs ->
+            prefs.remove(SIGN_OUT_PENDING_KEY)
+        }
+    }
+
+    override suspend fun markLocalDataCleanupPending() {
+        context.sessionDataStore.edit { prefs ->
+            prefs[LOCAL_CLEANUP_PENDING_KEY] = true
+        }
+    }
+
+    override suspend fun isLocalDataCleanupPending(): Boolean =
+        context.sessionDataStore.data.first()[LOCAL_CLEANUP_PENDING_KEY] ?: false
+
+    override suspend fun clearLocalDataCleanupPending() {
+        context.sessionDataStore.edit { prefs ->
+            prefs.remove(LOCAL_CLEANUP_PENDING_KEY)
+        }
+    }
 }
