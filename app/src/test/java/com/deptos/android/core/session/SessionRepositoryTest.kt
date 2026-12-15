@@ -2,6 +2,7 @@ package com.deptos.android.core.session
 
 import com.deptos.android.core.network.ApiEndpoint
 import com.deptos.android.core.network.ApiFailure
+import com.deptos.android.core.network.AuthInterceptor
 import com.deptos.android.core.network.RetrofitTokenRefresher
 import com.deptos.android.core.network.SessionTokens
 import com.deptos.android.core.network.TokenAuthenticator
@@ -33,6 +34,7 @@ import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
+import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -511,5 +513,189 @@ class SessionRepositoryTest {
         assertTrue(repository.state.value is SessionState.LoggedOut)
         assertNull(store.stored)
         assertNull(tokens.accessToken)
+    }
+
+    @Test
+    fun `bootstrap tardio no revive la sesion tras logout`() = runBlocking {
+        val meEntered = CountDownLatch(1)
+        val releaseMe = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when {
+                request.target.startsWith("/api/v1/auth/me") -> {
+                    meEntered.countDown()
+                    releaseMe.await(5, TimeUnit.SECONDS)
+                    MockResponse(
+                        code = 200,
+                        headers = jsonHeaders(),
+                        body = meJson(permissions = listOf("realm.manage")),
+                    )
+                }
+                request.target.startsWith("/api/v1/auth/logout") -> MockResponse(code = 204)
+                else -> MockResponse(code = 404)
+            }
+        }
+        store.stored = StoredSession(TestData.accessToken, TestData.refreshToken, meJson(permissions = emptyList()))
+        tokens.set(TestData.accessToken, TestData.refreshToken)
+        val repository = repository()
+
+        val job = async(Dispatchers.IO) { repository.bootstrap() }
+        assertTrue(meEntered.await(5, TimeUnit.SECONDS))
+        repository.logout()
+        releaseMe.countDown()
+        job.await()
+
+        assertTrue(repository.state.value is SessionState.LoggedOut)
+        assertNull(store.stored)
+        assertNull(tokens.accessToken)
+    }
+
+    @Test
+    fun `rollback de login tardio no restaura la sesion tras logout`() = runBlocking {
+        val meEntered = CountDownLatch(1)
+        val releaseMe = CountDownLatch(1)
+        val meCalls = AtomicInteger(0)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when {
+                request.target.startsWith("/api/v1/auth/login") ->
+                    MockResponse(code = 200, headers = jsonHeaders(), body = tokenJson())
+                request.target.startsWith("/api/v1/auth/logout") -> MockResponse(code = 204)
+                request.target.startsWith("/api/v1/auth/me") -> {
+                    if (meCalls.incrementAndGet() == 1) {
+                        MockResponse(code = 200, headers = jsonHeaders(), body = meJson(id = 1))
+                    } else {
+                        meEntered.countDown()
+                        releaseMe.await(5, TimeUnit.SECONDS)
+                        MockResponse(code = 500, headers = jsonHeaders(), body = errorJson("SERVER_ERROR", "Falla"))
+                    }
+                }
+                else -> MockResponse(code = 404)
+            }
+        }
+        val oldAccess = "access-" + UUID.randomUUID()
+        val oldRefresh = "refresh-" + UUID.randomUUID()
+        store.stored = StoredSession(oldAccess, oldRefresh, meJson(id = 1))
+        val repository = repository()
+        repository.bootstrap()
+        assertTrue(repository.state.value is SessionState.LoggedIn)
+
+        val job = async(Dispatchers.IO) { repository.login(TestData.email, TestData.password) }
+        assertTrue(meEntered.await(5, TimeUnit.SECONDS))
+        repository.logout()
+        releaseMe.countDown()
+        val result = job.await()
+
+        assertTrue(result.isFailure)
+        assertTrue(repository.state.value is SessionState.LoggedOut)
+        assertNull(store.stored)
+        assertNull(tokens.accessToken)
+    }
+
+    @Test
+    fun `refreshProfile tardio no limpia una sesion iniciada despues`() = runBlocking {
+        val meEntered = CountDownLatch(1)
+        val releaseMe = CountDownLatch(1)
+        val meCalls = AtomicInteger(0)
+        val newAccess = "access-" + UUID.randomUUID()
+        val newRefresh = "refresh-" + UUID.randomUUID()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when {
+                request.target.startsWith("/api/v1/auth/me") -> when (meCalls.incrementAndGet()) {
+                    1 -> MockResponse(code = 200, headers = jsonHeaders(), body = meJson(id = 1))
+                    2 -> {
+                        meEntered.countDown()
+                        releaseMe.await(5, TimeUnit.SECONDS)
+                        MockResponse(code = 401, headers = jsonHeaders(), body = errorJson("TOKEN_EXPIRED", "Token vencido"))
+                    }
+                    else -> MockResponse(code = 200, headers = jsonHeaders(), body = meJson(id = 2))
+                }
+                request.target.startsWith("/api/v1/auth/logout") -> MockResponse(code = 204)
+                request.target.startsWith("/api/v1/auth/login") ->
+                    MockResponse(
+                        code = 200,
+                        headers = jsonHeaders(),
+                        body = tokenJson(accessToken = newAccess, refreshToken = newRefresh),
+                    )
+                else -> MockResponse(code = 404)
+            }
+        }
+        store.stored = StoredSession(TestData.accessToken, TestData.refreshToken, meJson(id = 1))
+        val apiWithoutAuthenticator = deptosApi(
+            server.url("/"),
+            OkHttpClient.Builder().addInterceptor(AuthInterceptor(tokens)).build(),
+        )
+        val repository = SessionRepository(
+            api = apiWithoutAuthenticator,
+            plainApi = plainApi,
+            store = store,
+            tokens = tokens,
+            endpoint = endpoint,
+            serverUrlStore = urls,
+            json = testJson,
+            sessionBus = bus,
+            cleaner = cleaner,
+        )
+        repository.bootstrap()
+        assertTrue(repository.state.value is SessionState.LoggedIn)
+
+        val job = async(Dispatchers.IO) { repository.refreshProfile() }
+        assertTrue(meEntered.await(5, TimeUnit.SECONDS))
+        repository.logout()
+        assertTrue(repository.login(TestData.email, TestData.password).isSuccess)
+        releaseMe.countDown()
+        assertTrue(job.await().isFailure)
+
+        val session = repository.state.value
+        assertTrue(session is SessionState.LoggedIn)
+        assertEquals(2, (session as SessionState.LoggedIn).user.id)
+        assertEquals(newAccess, store.stored?.accessToken)
+        assertEquals(newAccess, tokens.accessToken)
+    }
+
+    @Test
+    fun `logout publica logged out aunque falle limpiar el storage persistente`() = runBlocking {
+        val failingStore = object : SessionStorage {
+            var stored: StoredSession? = StoredSession(
+                TestData.accessToken,
+                TestData.refreshToken,
+                meJson(),
+            )
+            var clearAttempts = 0
+
+            override suspend fun read(): StoredSession? = stored
+
+            override suspend fun write(session: StoredSession) {
+                stored = session
+            }
+
+            override suspend fun updateTokens(accessToken: String, refreshToken: String) {
+                stored = stored?.copy(accessToken = accessToken, refreshToken = refreshToken)
+            }
+
+            override suspend fun clearStored() {
+                clearAttempts += 1
+                throw java.io.IOException("storage caido")
+            }
+        }
+        tokens.set(TestData.accessToken, TestData.refreshToken)
+        server.enqueue(MockResponse(code = 204))
+        val repository = SessionRepository(
+            api = api,
+            plainApi = plainApi,
+            store = failingStore,
+            tokens = tokens,
+            endpoint = endpoint,
+            serverUrlStore = urls,
+            json = testJson,
+            sessionBus = bus,
+            cleaner = cleaner,
+        )
+
+        val result = runCatching { repository.logout() }
+
+        assertTrue(result.isFailure)
+        assertTrue(repository.state.value is SessionState.LoggedOut)
+        assertNull(tokens.accessToken)
+        assertNotNull(failingStore.stored)
+        assertEquals(1, failingStore.clearAttempts)
     }
 }
