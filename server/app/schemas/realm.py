@@ -1,0 +1,179 @@
+import re
+from datetime import datetime
+from typing import Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.schemas.validators import clean_email
+
+_CURRENCY_PATTERN = re.compile(r"^[A-Z]{3}$")
+_LOCALE_PATTERN = re.compile(r"^[a-z]{2,3}(?:[-_][A-Za-z]{2,8})?$")
+
+
+class CompanyInfoIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    legal_name: str | None = Field(default=None, max_length=180)
+    tax_id: str | None = Field(default=None, max_length=40)
+    legal_structure: str | None = Field(default=None, max_length=80)
+    capital: str | None = Field(default=None, max_length=40)
+    representative: str | None = Field(default=None, max_length=180)
+    manager: str | None = Field(default=None, max_length=180)
+
+
+class AddressesIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    street1: str | None = Field(default=None, max_length=180)
+    street2: str | None = Field(default=None, max_length=180)
+    zip_code: str | None = Field(default=None, max_length=20)
+    city: str | None = Field(default=None, max_length=120)
+    state: str | None = Field(default=None, max_length=120)
+    country: str | None = Field(default=None, max_length=120)
+
+
+class ContactsIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    name: str | None = Field(default=None, max_length=180)
+    email: str | None = Field(default=None, max_length=254)
+    phone1: str | None = Field(default=None, max_length=40)
+    phone2: str | None = Field(default=None, max_length=40)
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, value: str | None) -> str | None:
+        return clean_email(value) if value else None
+
+
+class BankInfoIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    name: str | None = Field(default=None, max_length=180)
+    account_name: str | None = Field(default=None, max_length=180)
+    iban: str | None = Field(default=None, max_length=40)
+    bic: str | None = Field(default=None, max_length=20)
+    account_number: str | None = Field(default=None, max_length=40)
+    branch: str | None = Field(default=None, max_length=120)
+
+
+class SmtpConfigIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    server: str | None = Field(default=None, max_length=180)
+    port: int | None = Field(default=None, ge=1, le=65535)
+    encryption: Literal["none", "starttls", "tls"] | None = None
+    user: str | None = Field(default=None, max_length=180)
+    password: str | None = Field(default=None, max_length=180)
+    from_email: str | None = Field(default=None, max_length=254)
+    reply_to_email: str | None = Field(default=None, max_length=254)
+
+
+class SmtpConfigOut(BaseModel):
+    server: str | None = None
+    port: int | None = None
+    encryption: str | None = None
+    user: str | None = None
+    from_email: str | None = None
+    reply_to_email: str | None = None
+    password_configured: bool = False
+
+
+class RealmOut(BaseModel):
+    id: int
+    name: str
+    is_company: bool
+    owner_id: int
+    collaborator_id: int | None
+    currency: str
+    currency_symbol: str
+    locale: str
+    timezone: str
+    company_info: CompanyInfoIn | None = None
+    addresses: AddressesIn | None = None
+    contacts: ContactsIn | None = None
+    bank_info: BankInfoIn | None = None
+    smtp_config: SmtpConfigOut | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class RealmPatchIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    name: str | None = Field(default=None, min_length=1, max_length=180)
+    is_company: bool | None = None
+    currency: str | None = None
+    currency_symbol: str | None = None
+    locale: str | None = None
+    timezone: str | None = None
+    company_info: CompanyInfoIn | None = None
+    addresses: AddressesIn | None = None
+    contacts: ContactsIn | None = None
+    bank_info: BankInfoIn | None = None
+    smtp_config: SmtpConfigIn | None = None
+
+    @field_validator("currency")
+    @classmethod
+    def _currency(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        clean = value.strip().upper()
+        if _CURRENCY_PATTERN.match(clean) is None:
+            raise ValueError("currency debe ser un código ISO de 3 letras.")
+        return clean
+
+    @field_validator("currency_symbol")
+    @classmethod
+    def _currency_symbol(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        clean = value.strip()
+        if not clean or len(clean) > 10:
+            raise ValueError("currency_symbol no puede ser vacío.")
+        return clean
+
+    @field_validator("locale")
+    @classmethod
+    def _locale(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        clean = value.strip()
+        if _LOCALE_PATTERN.match(clean) is None:
+            raise ValueError("locale debe ser un código de idioma válido, por ejemplo 'es'.")
+        return clean
+
+    @field_validator("timezone")
+    @classmethod
+    def _timezone(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        clean = value.strip()
+        try:
+            ZoneInfo(clean)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError(f"timezone desconocida: {clean}.") from exc
+        return clean
+
+
+class MemberOut(BaseModel):
+    id: int
+    email: str
+    firstname: str
+    lastname: str
+    role: str
+
+
+class MemberCreateIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    email: str
+    firstname: str = Field(min_length=1, max_length=120)
+    lastname: str = Field(min_length=1, max_length=120)
+    password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, value: str) -> str:
+        return clean_email(value)

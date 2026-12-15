@@ -38,11 +38,10 @@ def _create_token(
         "sub": subject,
         "role": role,
         "type": token_type,
+        "jti": jti or str(uuid4()),
         "iat": int(now.timestamp()),
         "exp": int((now + expires_delta).timestamp()),
     }
-    if jti is not None:
-        payload["jti"] = jti
     if token_version is not None:
         payload["tv"] = token_version
     return jwt.encode(payload, settings.secret_key, algorithm=settings.jwt_algorithm)
@@ -65,7 +64,7 @@ class RefreshTokenData(NamedTuple):
     expires_at: datetime
 
 
-def create_refresh_token(user_id: int, role: str) -> RefreshTokenData:
+def create_refresh_token(user_id: int, role: str, token_version: int = 0) -> RefreshTokenData:
     settings = get_settings()
     jti = str(uuid4())
     expires_at = datetime.now(UTC) + timedelta(days=settings.refresh_token_expire_days)
@@ -75,6 +74,7 @@ def create_refresh_token(user_id: int, role: str) -> RefreshTokenData:
         token_type="refresh",
         expires_delta=timedelta(days=settings.refresh_token_expire_days),
         jti=jti,
+        token_version=token_version,
     )
     return RefreshTokenData(token=token, jti=jti, expires_at=expires_at)
 

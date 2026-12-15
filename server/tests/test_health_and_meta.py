@@ -34,6 +34,8 @@ def test_api_info_returns_deptos_metadata(client) -> None:
     assert body["currency_symbol"] == "₲"
     assert body["locale"] == "es"
     assert body["modules"]["health"] == "ready"
+    assert body["modules"]["auth"] == "ready"
+    assert body["modules"]["realms"] == "ready"
 
 
 def test_openapi_docs_accessible(client) -> None:
@@ -86,17 +88,40 @@ def test_alembic_upgrade_downgrade_roundtrip(tmp_path: Path, monkeypatch) -> Non
         command.upgrade(alembic_cfg, "head")
         engine = create_engine(f"sqlite:///{db_file}")
         try:
-            tables = set(inspect(engine).get_table_names())
-            assert {"users", "realms", "alembic_version"}.issubset(tables)
+            inspector = inspect(engine)
+            tables = set(inspector.get_table_names())
+            assert {
+                "users",
+                "realms",
+                "refresh_tokens",
+                "login_attempts",
+                "alembic_version",
+            }.issubset(tables)
+            realm_columns = {column["name"] for column in inspector.get_columns("realms")}
+            assert {
+                "company_info",
+                "addresses",
+                "contacts",
+                "bank_info",
+                "smtp_config",
+            }.issubset(realm_columns)
+            user_columns = {column["name"] for column in inspector.get_columns("users")}
+            assert "realm_id" in user_columns
+            refresh_columns = {column["name"] for column in inspector.get_columns("refresh_tokens")}
+            assert {"user_id", "jti", "expires_at", "revoked_at"}.issubset(refresh_columns)
 
             command.downgrade(alembic_cfg, "base")
             tables_after_downgrade = set(inspect(engine).get_table_names())
             assert "users" not in tables_after_downgrade
             assert "realms" not in tables_after_downgrade
+            assert "refresh_tokens" not in tables_after_downgrade
+            assert "login_attempts" not in tables_after_downgrade
 
             command.upgrade(alembic_cfg, "head")
             tables_after_reupgrade = set(inspect(engine).get_table_names())
-            assert {"users", "realms"}.issubset(tables_after_reupgrade)
+            assert {"users", "realms", "refresh_tokens", "login_attempts"}.issubset(
+                tables_after_reupgrade
+            )
         finally:
             engine.dispose()
     finally:

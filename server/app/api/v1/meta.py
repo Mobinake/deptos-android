@@ -19,8 +19,8 @@ def api_info() -> ApiInfoOut:
         locale=settings.locale,
         modules={
             "health": "ready",
-            "auth": "planned",
-            "realms": "planned",
+            "auth": "ready",
+            "realms": "ready",
             "properties": "planned",
             "leases": "planned",
             "tenants": "planned",

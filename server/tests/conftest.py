@@ -39,3 +39,26 @@ def client(db_session: Session) -> Generator[TestClient, None, None]:
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def client_factory(db_session: Session):
+    clients: list[TestClient] = []
+
+    def _factory(ip_address: str = "testclient") -> TestClient:
+        app = create_app()
+
+        def _override_get_db() -> Generator[Session, None, None]:
+            yield db_session
+
+        app.dependency_overrides[get_db] = _override_get_db
+        test_client = TestClient(app, client=(ip_address, 50000))
+        test_client.__enter__()
+        clients.append(test_client)
+        return test_client
+
+    try:
+        yield _factory
+    finally:
+        for test_client in clients:
+            test_client.__exit__(None, None, None)
