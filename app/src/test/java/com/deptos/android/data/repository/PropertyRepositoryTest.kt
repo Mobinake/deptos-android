@@ -2,9 +2,11 @@ package com.deptos.android.data.repository
 
 import android.content.Context
 import androidx.room.Room
+import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
 import com.deptos.android.data.local.DeptosDatabase
 import com.deptos.android.data.local.PendingSyncOpDao
+import com.deptos.android.data.local.PropertyDao
 import com.deptos.android.data.local.PendingSyncOpEntity
 import com.deptos.android.data.local.PropertyEntity
 import com.deptos.android.domain.model.Property
@@ -19,6 +21,11 @@ import com.deptos.android.testing.jsonHeaders
 import com.deptos.android.testing.testJson
 import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import mockwebserver3.MockResponse
@@ -282,6 +289,58 @@ class PropertyRepositoryTest {
         assertEquals(1, repository.observeProperties("", PropertyKind.OFFICE).first().size)
         val created = repository.observeProperties("", PropertyKind.APARTMENT).first().single()
         assertEquals(created.localId, repository.observeProperty(created.localId).first()?.localId)
+    }
+
+    @Test
+    fun `pull no pisa una edicion local concurrente`() = runBlocking {
+        seedSynced(serverId = 11, localId = "local-11")
+        val lookupDone = CountDownLatch(1)
+        val releaseLookup = CountDownLatch(1)
+        val hookedDao = object : PropertyDao by database.propertyDao() {
+            override suspend fun byServerId(serverId: Int): PropertyEntity? {
+                val existing = database.propertyDao().byServerId(serverId)
+                if (serverId == 11) {
+                    lookupDone.countDown()
+                    releaseLookup.await(5, TimeUnit.SECONDS)
+                }
+                return existing
+            }
+        }
+        val concurrent = DefaultPropertyRepository(
+            api = deptosApi(server.url("/")),
+            db = database,
+            dao = hookedDao,
+            opDao = database.pendingSyncOpDao(),
+            syncState = syncState,
+            syncTrigger = trigger,
+            json = testJson,
+        )
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = pageJson(propertyJson(id = 11, name = "Servidor")),
+            ),
+        )
+
+        val pull = async(Dispatchers.IO) { concurrent.pullDelta().getOrThrow() }
+        assertTrue(lookupDone.await(5, TimeUnit.SECONDS))
+        val localEdit = async(Dispatchers.IO) {
+            database.withTransaction {
+                val current = database.propertyDao().byServerId(11)!!
+                database.propertyDao().upsert(
+                    current.copy(name = "Edit local", syncStatus = SyncStatus.PENDING_UPDATE.wire),
+                )
+            }
+        }
+        delay(300)
+        releaseLookup.countDown()
+        pull.await()
+        localEdit.await()
+
+        val stored = database.propertyDao().byServerId(11)
+        assertEquals(SyncStatus.PENDING_UPDATE.wire, stored?.syncStatus)
+        assertEquals("Edit local", stored?.name)
     }
 
     @Test

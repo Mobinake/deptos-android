@@ -151,15 +151,17 @@ class DefaultLeaseRepository @Inject constructor(
     }
 
     private suspend fun upsertFromServer(dto: LeaseDto) {
-        val existing = dao.byServerId(dto.id)
-        when {
-            existing == null -> dao.upsert(
-                dto.toEntity(localId = UUID.randomUUID().toString(), syncStatus = SyncStatus.SYNCED),
-            )
-            SyncStatus.fromWire(existing.syncStatus) == SyncStatus.SYNCED -> dao.upsert(
-                dto.toEntity(localId = existing.localId, syncStatus = SyncStatus.SYNCED),
-            )
-            else -> Unit
+        db.withTransaction {
+            val existing = dao.byServerId(dto.id)
+            when {
+                existing == null -> dao.upsert(
+                    dto.toEntity(localId = UUID.randomUUID().toString(), syncStatus = SyncStatus.SYNCED),
+                )
+                SyncStatus.fromWire(existing.syncStatus) == SyncStatus.SYNCED -> dao.upsert(
+                    dto.toEntity(localId = existing.localId, syncStatus = SyncStatus.SYNCED),
+                )
+                else -> Unit
+            }
         }
     }
 

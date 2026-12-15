@@ -20,6 +20,8 @@ import com.deptos.android.domain.repository.PropertyRepository
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 
 @Singleton
@@ -32,13 +34,15 @@ class SyncEngine @Inject constructor(
     private val leaseRepository: LeaseRepository,
     private val json: Json,
 ) {
+    private val syncMutex = Mutex()
+
     /** Devuelve `true` cuando WorkManager debe reintentar con backoff. */
-    suspend fun sync(): Boolean {
-        if (pushPending()) return true
+    suspend fun sync(): Boolean = syncMutex.withLock {
+        if (pushPending()) return@withLock true
         val propertyPull = propertyRepository.pullDelta()
         val leasePull = leaseRepository.pullDelta()
         val failures = listOfNotNull(propertyPull.exceptionOrNull(), leasePull.exceptionOrNull())
-        return failures.any { isRetryable(it.toApiFailure()) }
+        failures.any { isRetryable(it.toApiFailure()) }
     }
 
     private suspend fun pushPending(): Boolean {

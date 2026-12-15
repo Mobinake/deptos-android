@@ -19,10 +19,18 @@ import com.deptos.android.testing.deptosApi
 import com.deptos.android.testing.errorJson
 import com.deptos.android.testing.jsonHeaders
 import com.deptos.android.testing.testJson
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -468,5 +476,49 @@ class SyncEngineTest {
         )
 
         assertTrue(engine.sync())
+    }
+
+    @Test
+    fun `dos sync concurrentes se serializan y no duplican el push`() = runBlocking {
+        propertyRepository.create(
+            PropertyDraft(name = "Depto", type = PropertyKind.APARTMENT),
+        ).getOrThrow()
+        val postEntered = CountDownLatch(1)
+        val releasePost = CountDownLatch(1)
+        val posts = AtomicInteger(0)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when {
+                request.target.startsWith("/api/v1/properties") && request.method == "POST" -> {
+                    posts.incrementAndGet()
+                    postEntered.countDown()
+                    releasePost.await(5, TimeUnit.SECONDS)
+                    MockResponse(code = 201, headers = jsonHeaders(), body = propertyJson(id = 77))
+                }
+                request.target.startsWith("/api/v1/properties") -> MockResponse(
+                    code = 200,
+                    headers = jsonHeaders(),
+                    body = """{"items":[],"total":0,"limit":200,"offset":0}""",
+                )
+                request.target.startsWith("/api/v1/leases") -> MockResponse(
+                    code = 200,
+                    headers = jsonHeaders(),
+                    body = """{"items":[],"total":0,"limit":200,"offset":0}""",
+                )
+                else -> MockResponse(code = 404)
+            }
+        }
+
+        val first = async(Dispatchers.IO) { engine.sync() }
+        assertTrue(postEntered.await(5, TimeUnit.SECONDS))
+        val second = async(Dispatchers.IO) { engine.sync() }
+        delay(300)
+
+        assertEquals(1, posts.get())
+        assertFalse(second.isCompleted)
+
+        releasePost.countDown()
+        assertFalse(first.await())
+        assertFalse(second.await())
+        assertEquals(1, posts.get())
     }
 }

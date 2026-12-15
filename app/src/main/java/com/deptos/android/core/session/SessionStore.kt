@@ -24,6 +24,10 @@ interface SessionStorage {
     suspend fun updateTokens(accessToken: String, refreshToken: String)
 
     suspend fun clearStored()
+
+    suspend fun markSignOutPending()
+
+    suspend fun isSignOutPending(): Boolean
 }
 
 interface SessionCleaner {
@@ -41,6 +45,7 @@ class SessionStore @Inject constructor(
         val ACCESS_KEY = stringPreferencesKey("access_token")
         val REFRESH_KEY = stringPreferencesKey("refresh_token")
         val USER_KEY = stringPreferencesKey("user")
+        val SIGN_OUT_PENDING_KEY = stringPreferencesKey("sign_out_pending")
     }
 
     override suspend fun read(): StoredSession? {
@@ -56,6 +61,7 @@ class SessionStore @Inject constructor(
             prefs[ACCESS_KEY] = crypto.encrypt(session.accessToken)
             prefs[REFRESH_KEY] = crypto.encrypt(session.refreshToken)
             prefs[USER_KEY] = crypto.encrypt(session.userJson)
+            prefs.remove(SIGN_OUT_PENDING_KEY)
         }
     }
 
@@ -69,4 +75,13 @@ class SessionStore @Inject constructor(
     override suspend fun clearStored() {
         context.sessionDataStore.edit { it.clear() }
     }
+
+    override suspend fun markSignOutPending() {
+        context.sessionDataStore.edit { prefs ->
+            prefs[SIGN_OUT_PENDING_KEY] = "true"
+        }
+    }
+
+    override suspend fun isSignOutPending(): Boolean =
+        context.sessionDataStore.data.first()[SIGN_OUT_PENDING_KEY] == "true"
 }

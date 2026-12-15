@@ -151,16 +151,18 @@ class DefaultPropertyRepository @Inject constructor(
     }
 
     private suspend fun upsertFromServer(dto: PropertyDto) {
-        val existing = dao.byServerId(dto.id)
-        when {
-            existing == null -> dao.upsert(
-                dto.toEntity(localId = UUID.randomUUID().toString(), syncStatus = SyncStatus.SYNCED),
-            )
-            SyncStatus.fromWire(existing.syncStatus) == SyncStatus.SYNCED -> dao.upsert(
-                dto.toEntity(localId = existing.localId, syncStatus = SyncStatus.SYNCED),
-            )
-            // why: un registro con cambios locales pendientes o en conflicto no se pisa con el pull — #8
-            else -> Unit
+        db.withTransaction {
+            val existing = dao.byServerId(dto.id)
+            when {
+                existing == null -> dao.upsert(
+                    dto.toEntity(localId = UUID.randomUUID().toString(), syncStatus = SyncStatus.SYNCED),
+                )
+                SyncStatus.fromWire(existing.syncStatus) == SyncStatus.SYNCED -> dao.upsert(
+                    dto.toEntity(localId = existing.localId, syncStatus = SyncStatus.SYNCED),
+                )
+                // why: un registro con cambios locales pendientes o en conflicto no se pisa con el pull — #8
+                else -> Unit
+            }
         }
     }
 

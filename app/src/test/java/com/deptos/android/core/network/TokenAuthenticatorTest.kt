@@ -17,7 +17,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class TokenAuthenticatorTest {
-    private fun unauthorized(token: String): Response {
+    private fun unauthorized(token: String, prior: Response? = null): Response {
         val request = Request.Builder()
             .url("https://deptos.local/api/v1/realm")
             .header("Authorization", "Bearer $token")
@@ -27,6 +27,7 @@ class TokenAuthenticatorTest {
             .protocol(Protocol.HTTP_1_1)
             .code(401)
             .message("Unauthorized")
+            .apply { prior?.let { priorResponse(it) } }
             .build()
     }
 
@@ -129,6 +130,37 @@ class TokenAuthenticatorTest {
         } finally {
             pool.shutdownNow()
         }
+    }
+
+    @Test
+    fun `un 401 tras redirect renueva una vez y corta si el retry vuelve a dar 401`() {
+        val tokens = SessionTokens().apply { set("viejo", "refresh-1") }
+        val calls = AtomicInteger(0)
+        val refresher = object : TokenRefresher {
+            override fun refreshSync(refreshToken: String): RefreshOutcome {
+                calls.incrementAndGet()
+                tokens.set("nuevo", "refresh-2")
+                return RefreshOutcome.REFRESHED
+            }
+        }
+        val authenticator = authenticator(tokens, refresher)
+        val redirect = Response.Builder()
+            .request(Request.Builder().url("https://deptos.local/api/v1/realm").build())
+            .protocol(Protocol.HTTP_1_1)
+            .code(302)
+            .message("Found")
+            .build()
+        val first401 = unauthorized("viejo", prior = redirect)
+
+        val retried = authenticator.authenticate(null, first401)
+
+        assertNotNull(retried)
+        assertEquals("Bearer nuevo", retried?.header("Authorization"))
+        assertEquals(1, calls.get())
+
+        val second401 = unauthorized("nuevo", prior = first401)
+        assertNull(authenticator.authenticate(null, second401))
+        assertEquals(1, calls.get())
     }
 
     @Test

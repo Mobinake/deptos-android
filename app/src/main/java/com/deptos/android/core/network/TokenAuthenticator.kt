@@ -39,7 +39,13 @@ class TokenAuthenticator @Inject constructor(
     private val refreshMutex = Mutex()
 
     override fun authenticate(route: Route?, response: Response): Request? {
-        if (response.priorResponse != null) return null
+        var challenges = if (response.code == 401) 1 else 0
+        var prior = response.priorResponse
+        while (prior != null) {
+            if (prior.code == 401) challenges += 1
+            prior = prior.priorResponse
+        }
+        if (challenges >= 2) return null
 
         val failedAuthorization = response.request.header("Authorization") ?: return null
         val failedToken = failedAuthorization.removePrefix("Bearer ").trim()

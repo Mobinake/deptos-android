@@ -2,8 +2,10 @@ package com.deptos.android.data.repository
 
 import android.content.Context
 import androidx.room.Room
+import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
 import com.deptos.android.data.local.DeptosDatabase
+import com.deptos.android.data.local.LeaseDao
 import com.deptos.android.data.local.LeaseEntity
 import com.deptos.android.data.local.PendingSyncOpDao
 import com.deptos.android.data.local.PendingSyncOpEntity
@@ -18,6 +20,11 @@ import com.deptos.android.testing.jsonHeaders
 import com.deptos.android.testing.testJson
 import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import mockwebserver3.MockResponse
@@ -192,6 +199,71 @@ class LeaseRepositoryTest {
         assertEquals(SyncStatus.SYNCED.wire, stored?.syncStatus)
         assertNotNull(UUID.fromString(stored?.localId))
         assertEquals("2026-12-03T12:00:00Z", syncState.lastSyncAt(SyncEntityType.LEASE))
+    }
+
+    @Test
+    fun `pull no pisa una edicion local concurrente`() = runBlocking {
+        database.leaseDao().upsert(
+            LeaseEntity(
+                localId = "lease-3",
+                serverId = 3,
+                name = "Original",
+                numberOfTerms = 12,
+                timeRange = "months",
+                active = true,
+                autoRenew = false,
+                syncStatus = SyncStatus.SYNCED.wire,
+                createdAt = "2026-12-01T10:00:00Z",
+                updatedAt = "2026-12-01T10:00:00Z",
+            ),
+        )
+        val lookupDone = CountDownLatch(1)
+        val releaseLookup = CountDownLatch(1)
+        val hookedDao = object : LeaseDao by database.leaseDao() {
+            override suspend fun byServerId(serverId: Int): LeaseEntity? {
+                val existing = database.leaseDao().byServerId(serverId)
+                if (serverId == 3) {
+                    lookupDone.countDown()
+                    releaseLookup.await(5, TimeUnit.SECONDS)
+                }
+                return existing
+            }
+        }
+        val concurrent = DefaultLeaseRepository(
+            api = deptosApi(server.url("/")),
+            db = database,
+            dao = hookedDao,
+            opDao = database.pendingSyncOpDao(),
+            syncState = syncState,
+            syncTrigger = trigger,
+            json = testJson,
+        )
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = """{"items":[${leaseJson(id = 3, name = "Servidor")}],"total":1,"limit":200,"offset":0}""",
+            ),
+        )
+
+        val pull = async(Dispatchers.IO) { concurrent.pullDelta().getOrThrow() }
+        assertTrue(lookupDone.await(5, TimeUnit.SECONDS))
+        val localEdit = async(Dispatchers.IO) {
+            database.withTransaction {
+                val current = database.leaseDao().byServerId(3)!!
+                database.leaseDao().upsert(
+                    current.copy(name = "Edit local", syncStatus = SyncStatus.PENDING_UPDATE.wire),
+                )
+            }
+        }
+        delay(300)
+        releaseLookup.countDown()
+        pull.await()
+        localEdit.await()
+
+        val stored = database.leaseDao().byServerId(3)
+        assertEquals(SyncStatus.PENDING_UPDATE.wire, stored?.syncStatus)
+        assertEquals("Edit local", stored?.name)
     }
 
     @Test

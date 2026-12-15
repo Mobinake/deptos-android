@@ -47,6 +47,9 @@ interface DeptosApi {
     @GET("api/v1/auth/me")
     suspend fun me(): MeDto
 
+    @GET("api/v1/auth/me")
+    suspend fun meWithToken(@Header("Authorization") authorization: String): MeDto
+
     @GET("api/v1/realm")
     suspend fun realm(): RealmDto
 

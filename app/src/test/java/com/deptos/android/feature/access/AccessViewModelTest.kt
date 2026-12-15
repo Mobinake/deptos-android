@@ -170,6 +170,24 @@ class AccessViewModelTest {
     }
 
     @Test
+    fun `reintentar carga los miembros tras un error`() = runTest(dispatcher) {
+        val repository = FakeRealmRepository(
+            membersResult = Result.failure(ApiFailure.Server(503, "Servicio no disponible")),
+        )
+        val viewModel = viewModel(repository)
+        advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.error is ApiFailure.Server)
+
+        repository.membersResult = Result.success(listOf(collaboratorMember()))
+        viewModel.load()
+        advanceUntilIdle()
+
+        assertNull(viewModel.uiState.value.error)
+        assertFalse(viewModel.uiState.value.loading)
+        assertEquals(1, viewModel.uiState.value.members.size)
+    }
+
+    @Test
     fun `mientras agrega ignora cambios del formulario y luego limpia lo enviado`() = runTest(dispatcher) {
         val repository = FakeRealmRepository()
         val viewModel = viewModel(repository)

@@ -86,11 +86,13 @@ object IdentityCrypto : CryptoManager {
 class MemorySessionStorage : SessionStorage, SessionCleaner {
     var stored: StoredSession? = null
     var clearCalls = 0
+    var signOutPending = false
 
     override suspend fun read(): StoredSession? = stored
 
     override suspend fun write(session: StoredSession) {
         stored = session
+        signOutPending = false
     }
 
     override suspend fun updateTokens(accessToken: String, refreshToken: String) {
@@ -99,8 +101,15 @@ class MemorySessionStorage : SessionStorage, SessionCleaner {
 
     override suspend fun clearStored() {
         stored = null
+        signOutPending = false
         clearCalls += 1
     }
+
+    override suspend fun markSignOutPending() {
+        signOutPending = true
+    }
+
+    override suspend fun isSignOutPending(): Boolean = signOutPending
 }
 
 class MemoryServerUrlStorage : ServerUrlStorage {

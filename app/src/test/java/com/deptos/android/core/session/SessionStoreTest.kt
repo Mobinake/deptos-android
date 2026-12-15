@@ -55,7 +55,28 @@ class SessionStoreTest {
         store.updateTokens("otro-access", "otro-refresh")
         assertEquals("otro-access", store.read()?.accessToken)
 
+        store.markSignOutPending()
+        assertTrue(store.isSignOutPending())
+
         store.clearStored()
         assertNull(store.read())
+        assertFalse(store.isSignOutPending())
+
+        store.write(
+            StoredSession(
+                accessToken = TestData.accessToken,
+                refreshToken = TestData.refreshToken,
+                userJson = """{"id":1}""",
+            ),
+        )
+        store.markSignOutPending()
+        store.write(
+            StoredSession(
+                accessToken = "nuevo-access",
+                refreshToken = "nuevo-refresh",
+                userJson = """{"id":2}""",
+            ),
+        )
+        assertFalse(store.isSignOutPending())
     }
 }

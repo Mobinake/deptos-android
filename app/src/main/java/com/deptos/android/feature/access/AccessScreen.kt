@@ -43,6 +43,7 @@ fun AccessScreen(viewModel: AccessViewModel = hiltViewModel()) {
         onPasswordChange = viewModel::onPasswordChange,
         onAdd = viewModel::addMember,
         onRemove = viewModel::removeMember,
+        onRetry = viewModel::load,
     )
 }
 
@@ -55,6 +56,7 @@ fun AccessContent(
     onPasswordChange: (String) -> Unit,
     onAdd: () -> Unit,
     onRemove: (Int) -> Unit,
+    onRetry: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -80,6 +82,9 @@ fun AccessContent(
 
         state.error?.let { error ->
             Text(text = error.messageText(), color = MaterialTheme.colorScheme.error)
+            TextButton(onClick = onRetry, enabled = !state.loading) {
+                Text(stringResource(R.string.sync_retry))
+            }
         }
 
         state.members.forEach { member ->
