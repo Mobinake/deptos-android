@@ -5,11 +5,7 @@ Este repositorio sigue el ciclo **`dev -> main` con ramas cortas hacia `dev`**:
 ## 1. Ramas y protección de `main`
 - **`main` es producción**: nunca commitear ni pushear directo a `main`, nunca ejecutar `git checkout main` ni `gh pr merge` sobre `main` (los releases `dev -> main` los decide y mergea el usuario).
 - **`dev` es integración**: toda tarea o issue nuevo se desarrolla en una rama corta creada desde `dev` actualizada (`feat/...`, `fix/...`, `docs/...`, `chore/...`).
-- **Merge de la rama corta a `dev`**: lo hace el agente con `gh pr merge <PR> --merge --base dev` (o `--delete-branch`), solo después de verificar:
-  1. todos los checks del PR en verde (incluido **GitGuardian**),
-  2. que el merge no tiene conflictos (`gh pr view <PR> --json mergeable` → `MERGEABLE`),
-  3. que los gates del proyecto pasaron en local (`ruff check .` + `pytest` en `server/`; `assembleDebug` + `testDebugUnitTest` en `app/` cuando exista).
-  Luego borra la rama corta (`--delete-branch`).
+- **Merge de la rama corta a `dev`**: el agente abre el PR hacia `dev` con checks verdes (incluido **GitGuardian**), sin conflictos (`MERGEABLE`) y gates locales en verde (`ruff check .` + `pytest` en `server/`; `assembleDebug` + `testDebugUnitTest` en `app/` cuando exista). Todos los merges (tanto ramas cortas a `dev` como releases `dev -> main`) los realiza el usuario desde GitHub y luego se borra la rama corta.
 - **Releases a producción**: se integran mediante Pull Request `dev -> main` (`--base main --head dev`) con `Closes #N` por cada issue incluido en el lote. El usuario elige el momento y acepta el merge.
 - **Antes de arrancar el bloque siguiente**: `git checkout dev && git pull --ff-only` y confirmar que el bloque anterior está mergeado y que `dev` sigue verde. Si `dev` no está mergeado, no se abre la rama del bloque siguiente.
 
