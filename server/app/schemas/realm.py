@@ -59,8 +59,6 @@ class BankInfoIn(BaseModel):
 
 
 class SmtpConfigIn(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
-
     server: str | None = Field(default=None, max_length=180)
     port: int | None = Field(default=None, ge=1, le=65535)
     encryption: Literal["none", "starttls", "tls"] | None = None
@@ -68,6 +66,13 @@ class SmtpConfigIn(BaseModel):
     password: str | None = Field(default=None, max_length=180)
     from_email: str | None = Field(default=None, max_length=254)
     reply_to_email: str | None = Field(default=None, max_length=254)
+
+    @field_validator("server", "user", "from_email", "reply_to_email", mode="before")
+    @classmethod
+    def _strip_text(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip()
+        return value
 
 
 class SmtpConfigOut(BaseModel):

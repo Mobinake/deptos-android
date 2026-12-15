@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from app.core.security import hash_password
 from app.models.realm import Realm
 from app.models.user import User
+from app.schemas.realm import SmtpConfigIn
 from tests.helpers import bearer, random_email, random_password, signup_owner
 
 
@@ -312,3 +313,21 @@ def test_removing_unknown_member_returns_not_found(client) -> None:
 def test_realm_requires_authentication(client) -> None:
     assert client.get("/api/v1/realm").status_code == 401
     assert client.get("/api/v1/realm/members").status_code == 401
+
+
+def test_smtp_config_preserves_password_whitespace() -> None:
+    secret = f" {secrets.token_urlsafe(12)} "
+    parsed = SmtpConfigIn(
+        server="  smtp.example.com  ",
+        port=587,
+        encryption="starttls",
+        user="  user@example.com ",
+        password=secret,
+        from_email=" from@example.com ",
+        reply_to_email=" reply@example.com ",
+    )
+    assert parsed.server == "smtp.example.com"
+    assert parsed.user == "user@example.com"
+    assert parsed.from_email == "from@example.com"
+    assert parsed.reply_to_email == "reply@example.com"
+    assert parsed.password == secret

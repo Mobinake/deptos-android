@@ -205,6 +205,38 @@ class SessionRepositoryTest {
     }
 
     @Test
+    fun `logout limpia la sesion aunque falle la limpieza de datos locales`() = runBlocking {
+        store.stored = StoredSession(TestData.accessToken, TestData.refreshToken, meJson())
+        tokens.set(TestData.accessToken, TestData.refreshToken)
+        server.enqueue(MockResponse(code = 204))
+        val failingCleaner = object : SessionLocalStore {
+            override suspend fun cacheUser(user: com.deptos.android.domain.model.UserAccount) = Unit
+
+            override suspend fun clearLocalData() {
+                throw IllegalStateException("falla limpieza")
+            }
+        }
+        val repository = SessionRepository(
+            api = api,
+            plainApi = plainApi,
+            store = store,
+            tokens = tokens,
+            endpoint = endpoint,
+            serverUrlStore = urls,
+            json = testJson,
+            sessionBus = bus,
+            cleaner = failingCleaner,
+        )
+
+        val result = runCatching { repository.logout() }
+
+        assertTrue(result.isFailure)
+        assertTrue(repository.state.value is SessionState.LoggedOut)
+        assertNull(store.stored)
+        assertNull(tokens.accessToken)
+    }
+
+    @Test
     fun `cambio de contrasena exitoso cierra la sesion local`() = runBlocking {
         store.stored = StoredSession(TestData.accessToken, TestData.refreshToken, meJson())
         tokens.set(TestData.accessToken, TestData.refreshToken)

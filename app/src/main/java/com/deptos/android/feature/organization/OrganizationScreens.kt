@@ -103,7 +103,7 @@ fun OrganizationFormContent(
     onSecondary: (() -> Unit)? = null,
 ) {
     val form = state.form
-    val enabled = state.canEdit && !state.saving
+    val enabled = state.canEdit && !state.saving && !state.loading
 
     Column(
         modifier = modifier
@@ -309,7 +309,11 @@ fun OrganizationFormContent(
         }
 
         if (state.canEdit) {
-            Button(onClick = onSubmit, enabled = !state.saving, modifier = Modifier.fillMaxWidth()) {
+            Button(
+                onClick = onSubmit,
+                enabled = !state.saving && !state.loading,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
                 Text(if (state.saving) stringResource(R.string.org_saving) else primaryLabel)
             }
         } else {

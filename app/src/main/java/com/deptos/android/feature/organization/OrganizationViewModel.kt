@@ -66,7 +66,7 @@ class OrganizationViewModel @Inject constructor(
 
     fun submit() {
         val current = _uiState.value
-        if (!current.canEdit || current.saving) return
+        if (!current.canEdit || current.saving || current.loading) return
 
         _uiState.update { it.copy(saving = true, error = null, saved = false) }
         viewModelScope.launch {

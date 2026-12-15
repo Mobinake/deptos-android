@@ -48,7 +48,7 @@ class SyncScheduler @Inject constructor(
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
             .build()
         WorkManager.getInstance(context)
-            .enqueueUniqueWork(SyncWorker.NAME, ExistingWorkPolicy.KEEP, request)
+            .enqueueUniqueWork(SyncWorker.NAME, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
     }
 
     fun requestPeriodicSync() {

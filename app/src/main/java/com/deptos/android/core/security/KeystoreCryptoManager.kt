@@ -43,6 +43,7 @@ class KeystoreCryptoManager @Inject constructor() : CryptoManager {
         String(cipher.doFinal(cipherText), Charsets.UTF_8)
     }.getOrNull()
 
+    @Synchronized
     private fun secretKey(): SecretKey {
         val keyStore = KeyStore.getInstance(KEYSTORE).apply { load(null) }
         (keyStore.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }

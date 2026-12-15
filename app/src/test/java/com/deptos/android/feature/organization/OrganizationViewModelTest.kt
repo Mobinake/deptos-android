@@ -106,6 +106,19 @@ class OrganizationViewModelTest {
     }
 
     @Test
+    fun `submit se rechaza mientras carga`() = runTest(dispatcher) {
+        val repository = FakeRealmRepository()
+        val viewModel = viewModel(repository)
+
+        assertTrue(viewModel.uiState.value.loading)
+        viewModel.submit()
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value.canEdit)
+        assertTrue(repository.updatePatches.isEmpty())
+    }
+
+    @Test
     fun `el formulario editado sobrevive a process death sin ser pisado por la carga`() = runTest(dispatcher) {
         val handle = SavedStateHandle()
         val repository = FakeRealmRepository(organization = sampleOrganization(city = "Asunción"))

@@ -11,6 +11,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.logging.HttpLoggingInterceptor
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -34,9 +35,8 @@ class LoggingRedactionTest {
     fun `el logging redacta el header Authorization`() {
         val token = "access-" + UUID.randomUUID()
         val tokens = SessionTokens().apply { set(token, TestData.refreshToken) }
-        val logging = NetworkModule.provideLogging().apply {
-            level = HttpLoggingInterceptor.Level.HEADERS
-        }
+        val logging = NetworkModule.provideLogging()
+        assertEquals(HttpLoggingInterceptor.Level.HEADERS, logging.level)
         val records = mutableListOf<String>()
         val loggerField = HttpLoggingInterceptor::class.java.getDeclaredField("logger")
         loggerField.isAccessible = true

@@ -175,8 +175,11 @@ class SessionRepository @Inject constructor(
         if (!refresh.isNullOrBlank()) {
             runCatching { api.logout(RefreshRequestDto(refresh)) }
         }
-        cleaner.clearLocalData()
-        clearLocalSession()
+        try {
+            cleaner.clearLocalData()
+        } finally {
+            clearLocalSession()
+        }
     }
 
     override suspend fun changePassword(currentPassword: String, newPassword: String): Result<Unit> = try {
