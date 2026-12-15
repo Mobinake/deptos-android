@@ -36,11 +36,23 @@ def test_api_info_returns_deptos_metadata(client) -> None:
     assert body["modules"]["health"] == "ready"
     assert body["modules"]["auth"] == "ready"
     assert body["modules"]["realms"] == "ready"
+    assert body["modules"]["properties"] == "ready"
+    assert body["modules"]["leases"] == "ready"
+    assert body["modules"]["tenants"] == "planned"
 
 
 def test_openapi_docs_accessible(client) -> None:
     response = client.get("/docs")
     assert response.status_code == 200
+
+    schema = client.get("/openapi.json")
+    assert schema.status_code == 200
+    paths = schema.json()["paths"]
+    assert "/api/v1/properties" in paths
+    assert "/api/v1/properties/{property_id}" in paths
+    assert "/api/v1/leases" in paths
+    assert "/api/v1/leases/{lease_id}" in paths
+    assert "/api/v1/todos" in paths
 
 
 def test_password_hash_and_verify() -> None:
@@ -95,6 +107,9 @@ def test_alembic_upgrade_downgrade_roundtrip(tmp_path: Path, monkeypatch) -> Non
                 "realms",
                 "refresh_tokens",
                 "login_attempts",
+                "properties",
+                "leases",
+                "idempotency_keys",
                 "alembic_version",
             }.issubset(tables)
             realm_columns = {column["name"] for column in inspector.get_columns("realms")}
@@ -109,6 +124,54 @@ def test_alembic_upgrade_downgrade_roundtrip(tmp_path: Path, monkeypatch) -> Non
             assert "realm_id" in user_columns
             refresh_columns = {column["name"] for column in inspector.get_columns("refresh_tokens")}
             assert {"user_id", "jti", "expires_at", "revoked_at"}.issubset(refresh_columns)
+            property_columns = {column["name"] for column in inspector.get_columns("properties")}
+            assert {
+                "realm_id",
+                "name",
+                "type",
+                "description",
+                "surface",
+                "phone",
+                "digicode",
+                "street1",
+                "street2",
+                "zip_code",
+                "city",
+                "state",
+                "country",
+                "price",
+                "created_at",
+                "updated_at",
+            }.issubset(property_columns)
+            lease_columns = {column["name"] for column in inspector.get_columns("leases")}
+            assert {
+                "realm_id",
+                "name",
+                "description",
+                "number_of_terms",
+                "time_range",
+                "active",
+                "auto_renew",
+                "created_at",
+                "updated_at",
+            }.issubset(lease_columns)
+            idempotency_columns = {
+                column["name"] for column in inspector.get_columns("idempotency_keys")
+            }
+            assert {
+                "realm_id",
+                "key",
+                "method",
+                "path",
+                "status_code",
+                "response_body",
+                "created_at",
+            }.issubset(idempotency_columns)
+            idempotency_unique_columns = [
+                set(constraint["column_names"])
+                for constraint in inspector.get_unique_constraints("idempotency_keys")
+            ]
+            assert {"realm_id", "key", "method", "path"} in idempotency_unique_columns
 
             command.downgrade(alembic_cfg, "base")
             tables_after_downgrade = set(inspect(engine).get_table_names())
@@ -116,12 +179,21 @@ def test_alembic_upgrade_downgrade_roundtrip(tmp_path: Path, monkeypatch) -> Non
             assert "realms" not in tables_after_downgrade
             assert "refresh_tokens" not in tables_after_downgrade
             assert "login_attempts" not in tables_after_downgrade
+            assert "properties" not in tables_after_downgrade
+            assert "leases" not in tables_after_downgrade
+            assert "idempotency_keys" not in tables_after_downgrade
 
             command.upgrade(alembic_cfg, "head")
             tables_after_reupgrade = set(inspect(engine).get_table_names())
-            assert {"users", "realms", "refresh_tokens", "login_attempts"}.issubset(
-                tables_after_reupgrade
-            )
+            assert {
+                "users",
+                "realms",
+                "refresh_tokens",
+                "login_attempts",
+                "properties",
+                "leases",
+                "idempotency_keys",
+            }.issubset(tables_after_reupgrade)
         finally:
             engine.dispose()
     finally:

@@ -2,7 +2,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Annotated, Any
 
-from fastapi import Depends
+from fastapi import Depends, Header
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt import InvalidTokenError as JwtTokenError
 from sqlalchemy.orm import Session
@@ -16,6 +16,7 @@ from app.models.user import RealmRole, User
 from app.services.auth import find_membership
 
 DbSession = Annotated[Session, Depends(get_db)]
+IdempotencyKeyHeader = Annotated[str | None, Header(alias="Idempotency-Key", max_length=255)]
 bearer_scheme = HTTPBearer(auto_error=False)
 
 
