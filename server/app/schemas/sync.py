@@ -1,0 +1,60 @@
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from app.schemas.lease import LeaseOut
+from app.schemas.property import PropertyOut
+from app.schemas.tenant import TenantOut
+
+EntityType = Literal["property", "lease", "tenant"]
+OperationType = Literal["create", "update", "delete"]
+
+
+class SyncPullIn(BaseModel):
+    since: datetime | None = None
+
+
+class SyncPullOut(BaseModel):
+    server_time: str
+    properties: list[PropertyOut]
+    leases: list[LeaseOut]
+    tenants: list[TenantOut]
+
+
+class SyncPushOpIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    idempotency_key: str = Field(min_length=1, max_length=255)
+    entity_type: EntityType
+    operation: OperationType
+    entity_id: int | None = None
+    payload: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def _validate_operation_shape(self) -> "SyncPushOpIn":
+        if self.operation in {"update", "delete"} and self.entity_id is None:
+            raise ValueError("entity_id es requerido para update/delete.")
+        if self.operation in {"create", "update"} and self.payload is None:
+            raise ValueError("payload es requerido para create/update.")
+        return self
+
+
+class SyncPushErrorOut(BaseModel):
+    code: str
+    message: str
+
+
+class SyncPushResultOut(BaseModel):
+    idempotency_key: str
+    status: Literal["synced", "conflict"]
+    entity_id: int | None = None
+    error: SyncPushErrorOut | None = None
+
+
+class SyncPushIn(BaseModel):
+    operations: list[SyncPushOpIn] = Field(min_length=1, max_length=100)
+
+
+class SyncPushOut(BaseModel):
+    results: list[SyncPushResultOut]

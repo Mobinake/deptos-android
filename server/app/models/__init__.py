@@ -5,6 +5,14 @@ from app.models.login_attempt import LoginAttempt
 from app.models.property import Property, PropertyKind
 from app.models.realm import Realm
 from app.models.refresh_token import RefreshToken
+from app.models.tenant import (
+    PaymentType,
+    SecurityDepositEntry,
+    SecurityDepositKind,
+    Tenant,
+    TenantContact,
+    TenantProperty,
+)
 from app.models.user import RealmRole, User
 
 __all__ = [
@@ -13,10 +21,16 @@ __all__ = [
     "Lease",
     "LeaseTimeRange",
     "LoginAttempt",
+    "PaymentType",
     "Property",
     "PropertyKind",
     "Realm",
     "RealmRole",
     "RefreshToken",
+    "SecurityDepositEntry",
+    "SecurityDepositKind",
+    "Tenant",
+    "TenantContact",
+    "TenantProperty",
     "User",
 ]

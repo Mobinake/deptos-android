@@ -23,7 +23,7 @@ def api_info() -> ApiInfoOut:
             "realms": "ready",
             "properties": "ready",
             "leases": "ready",
-            "tenants": "planned",
+            "tenants": "ready",
             "rents": "planned",
             "dashboard": "planned",
             "documents": "planned",

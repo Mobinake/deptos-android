@@ -38,7 +38,7 @@ def test_api_info_returns_deptos_metadata(client) -> None:
     assert body["modules"]["realms"] == "ready"
     assert body["modules"]["properties"] == "ready"
     assert body["modules"]["leases"] == "ready"
-    assert body["modules"]["tenants"] == "planned"
+    assert body["modules"]["tenants"] == "ready"
 
 
 def test_openapi_docs_accessible(client) -> None:
@@ -110,6 +110,10 @@ def test_alembic_upgrade_downgrade_roundtrip(tmp_path: Path, monkeypatch) -> Non
                 "properties",
                 "leases",
                 "idempotency_keys",
+                "tenants",
+                "tenant_contacts",
+                "tenant_properties",
+                "security_deposit_entries",
                 "alembic_version",
             }.issubset(tables)
             realm_columns = {column["name"] for column in inspector.get_columns("realms")}
@@ -179,6 +183,10 @@ def test_alembic_upgrade_downgrade_roundtrip(tmp_path: Path, monkeypatch) -> Non
             assert "realms" not in tables_after_downgrade
             assert "refresh_tokens" not in tables_after_downgrade
             assert "login_attempts" not in tables_after_downgrade
+            assert "tenants" not in tables_after_downgrade
+            assert "tenant_contacts" not in tables_after_downgrade
+            assert "tenant_properties" not in tables_after_downgrade
+            assert "security_deposit_entries" not in tables_after_downgrade
             assert "properties" not in tables_after_downgrade
             assert "leases" not in tables_after_downgrade
             assert "idempotency_keys" not in tables_after_downgrade
@@ -193,6 +201,10 @@ def test_alembic_upgrade_downgrade_roundtrip(tmp_path: Path, monkeypatch) -> Non
                 "properties",
                 "leases",
                 "idempotency_keys",
+                "tenants",
+                "tenant_contacts",
+                "tenant_properties",
+                "security_deposit_entries",
             }.issubset(tables_after_reupgrade)
         finally:
             engine.dispose()
