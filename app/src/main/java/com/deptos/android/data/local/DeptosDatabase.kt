@@ -16,8 +16,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TenantContactEntity::class,
         TenantPropertyEntity::class,
         SecurityDepositEntity::class,
+        LocalMetaEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 abstract class DeptosDatabase : RoomDatabase() {
@@ -32,6 +33,8 @@ abstract class DeptosDatabase : RoomDatabase() {
     abstract fun pendingSyncOpDao(): PendingSyncOpDao
 
     abstract fun tenantDao(): TenantDao
+
+    abstract fun localMetaDao(): LocalMetaDao
 }
 
 object DatabaseMigrations {
@@ -125,6 +128,16 @@ object DatabaseMigrations {
             db.execSQL(
                 "UPDATE `pending_sync_ops` SET `dispatched_at` = COALESCE(`created_at`, 1) " +
                     "WHERE `dispatched_at` IS NULL",
+            )
+        }
+    }
+
+    val MIGRATION_4_5 = object : Migration(4, 5) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `local_meta` (" +
+                    "`meta_key` TEXT NOT NULL, `meta_value` INTEGER NOT NULL, " +
+                    "PRIMARY KEY(`meta_key`))",
             )
         }
     }

@@ -25,6 +25,7 @@ import com.deptos.android.data.remote.dto.SyncPullRequestDto
 import com.deptos.android.data.remote.dto.SyncPullResponseDto
 import com.deptos.android.data.remote.dto.TokenResponseDto
 import kotlinx.serialization.json.JsonElement
+import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.GET
@@ -157,7 +158,7 @@ interface DeptosApi {
     suspend fun renewTenant(
         @Path("id") id: Int,
         @Header("Idempotency-Key") idempotencyKey: String,
-    ): TenantDto
+    ): Response<TenantDto>
 
     @GET("api/v1/tenants/{id}")
     suspend fun getTenant(@Path("id") id: Int): TenantDto

@@ -134,4 +134,8 @@ def renew_tenant(
         tenant_id,
         idempotency_request=request,
     )
-    return JSONResponse(status_code=outcome.status_code, content=outcome.body)
+    return JSONResponse(
+        status_code=outcome.status_code,
+        content=outcome.body,
+        headers={"Idempotent-Replayed": "true" if outcome.replayed else "false"},
+    )

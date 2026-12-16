@@ -79,6 +79,13 @@ object TestData {
 
 fun jsonHeaders(): Headers = Headers.headersOf("Content-Type", "application/json")
 
+fun renewHeaders(replayed: Boolean): Headers = Headers.headersOf(
+    "Content-Type",
+    "application/json",
+    "Idempotent-Replayed",
+    replayed.toString(),
+)
+
 fun httpError(
     code: Int,
     body: String = "{}",

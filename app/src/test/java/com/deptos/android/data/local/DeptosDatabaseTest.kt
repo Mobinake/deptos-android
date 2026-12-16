@@ -240,6 +240,7 @@ class DeptosDatabaseTest {
                 DatabaseMigrations.MIGRATION_1_2,
                 DatabaseMigrations.MIGRATION_2_3,
                 DatabaseMigrations.MIGRATION_3_4,
+                DatabaseMigrations.MIGRATION_4_5,
             )
             .allowMainThreadQueries()
             .build()
@@ -445,7 +446,7 @@ class DeptosDatabaseTest {
         legacy.close()
 
         val migrated = Room.databaseBuilder(context, DeptosDatabase::class.java, name)
-            .addMigrations(DatabaseMigrations.MIGRATION_3_4)
+            .addMigrations(DatabaseMigrations.MIGRATION_3_4, DatabaseMigrations.MIGRATION_4_5)
             .allowMainThreadQueries()
             .build()
         try {
@@ -464,6 +465,116 @@ class DeptosDatabaseTest {
             val updated = migrated.pendingSyncOpDao().allFifo().single()
             assertEquals(99L, updated.dispatchedAt)
             assertEquals(42, updated.serverId)
+        } finally {
+            migrated.close()
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test
+    fun `migracion 4 a 5 crea local_meta y conserva datos previos`() = runTest {
+        val context: Context = ApplicationProvider.getApplicationContext()
+        val name = "migration-4-5-" + UUID.randomUUID().toString().take(8) + ".db"
+        val path = context.getDatabasePath(name)
+        path.parentFile?.mkdirs()
+        val legacy = SQLiteDatabase.openOrCreateDatabase(path, null)
+        legacy.execSQL(
+            "CREATE TABLE IF NOT EXISTS `realms` (`id` INTEGER NOT NULL, `name` TEXT NOT NULL, " +
+                "`currency` TEXT NOT NULL, `payload_json` TEXT NOT NULL, `updated_at` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`id`))",
+        )
+        legacy.execSQL(
+            "CREATE TABLE IF NOT EXISTS `user_session` (`id` INTEGER NOT NULL, `email` TEXT NOT NULL, " +
+                "`firstname` TEXT NOT NULL, `lastname` TEXT NOT NULL, `realm_id` INTEGER NOT NULL, " +
+                "`role` TEXT NOT NULL, `cached_at` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        )
+        legacy.execSQL(
+            "CREATE TABLE IF NOT EXISTS `properties` (`local_id` TEXT NOT NULL, `server_id` INTEGER, " +
+                "`name` TEXT NOT NULL, `type` TEXT NOT NULL, `description` TEXT, `surface` TEXT, `phone` TEXT, " +
+                "`digicode` TEXT, `street1` TEXT, `street2` TEXT, `zip_code` TEXT, `city` TEXT, `state` TEXT, " +
+                "`country` TEXT, `price` TEXT, `status` TEXT NOT NULL, `sync_status` TEXT NOT NULL, " +
+                "`created_at` TEXT NOT NULL, `updated_at` TEXT NOT NULL, PRIMARY KEY(`local_id`))",
+        )
+        legacy.execSQL(
+            "CREATE TABLE IF NOT EXISTS `leases` (`local_id` TEXT NOT NULL, `server_id` INTEGER, " +
+                "`name` TEXT NOT NULL, `description` TEXT, `number_of_terms` INTEGER NOT NULL, " +
+                "`time_range` TEXT NOT NULL, `active` INTEGER NOT NULL, `auto_renew` INTEGER NOT NULL, " +
+                "`sync_status` TEXT NOT NULL, `created_at` TEXT NOT NULL, `updated_at` TEXT NOT NULL, " +
+                "PRIMARY KEY(`local_id`))",
+        )
+        legacy.execSQL(
+            "CREATE TABLE IF NOT EXISTS `pending_sync_ops` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`local_id` TEXT NOT NULL, `entity_type` TEXT NOT NULL, `operation` TEXT NOT NULL, " +
+                "`payload_json` TEXT NOT NULL, `idempotency_key` TEXT NOT NULL, `retry_count` INTEGER NOT NULL, " +
+                "`last_error` TEXT, `created_at` INTEGER NOT NULL, `dispatched_at` INTEGER, `server_id` INTEGER)",
+        )
+        legacy.execSQL(
+            "CREATE TABLE IF NOT EXISTS `tenants` (`local_id` TEXT NOT NULL, `server_id` INTEGER, " +
+                "`reference` TEXT, `lease_id` INTEGER NOT NULL, `name` TEXT NOT NULL, `is_company` INTEGER NOT NULL, " +
+                "`company` TEXT, `manager` TEXT, `legal_form` TEXT, `tax_id` TEXT, `capital` TEXT, " +
+                "`street1` TEXT, `street2` TEXT, `zip_code` TEXT, `city` TEXT, `state` TEXT, " +
+                "`country` TEXT, `begin_date` TEXT NOT NULL, `end_date` TEXT NOT NULL, " +
+                "`termination_date` TEXT, `is_vat` INTEGER NOT NULL, `vat_ratio` TEXT NOT NULL, " +
+                "`discount` TEXT NOT NULL, `expected_security_deposit` TEXT, " +
+                "`renewal_count` INTEGER NOT NULL, `last_renewed_at` TEXT, `status` TEXT NOT NULL, " +
+                "`deposit_balance` TEXT NOT NULL, `sync_status` TEXT NOT NULL, " +
+                "`created_at` TEXT NOT NULL, `updated_at` TEXT NOT NULL, PRIMARY KEY(`local_id`))",
+        )
+        legacy.execSQL(
+            "CREATE TABLE IF NOT EXISTS `tenant_contacts` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`tenant_local_id` TEXT NOT NULL, `server_id` INTEGER, `name` TEXT NOT NULL, `email` TEXT, " +
+                "`phone1` TEXT, `phone2` TEXT, FOREIGN KEY(`tenant_local_id`) REFERENCES `tenants`(`local_id`) " +
+                "ON UPDATE NO ACTION ON DELETE CASCADE )",
+        )
+        legacy.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_tenant_contacts_tenant_local_id` " +
+                "ON `tenant_contacts` (`tenant_local_id`)",
+        )
+        legacy.execSQL(
+            "CREATE TABLE IF NOT EXISTS `tenant_properties` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`tenant_local_id` TEXT NOT NULL, `server_id` INTEGER, `property_id` INTEGER NOT NULL, " +
+                "`rent` TEXT NOT NULL, `expenses_json` TEXT NOT NULL, `entry_date` TEXT, `exit_date` TEXT, " +
+                "FOREIGN KEY(`tenant_local_id`) REFERENCES `tenants`(`local_id`) " +
+                "ON UPDATE NO ACTION ON DELETE CASCADE )",
+        )
+        legacy.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_tenant_properties_tenant_local_id` " +
+                "ON `tenant_properties` (`tenant_local_id`)",
+        )
+        legacy.execSQL(
+            "CREATE TABLE IF NOT EXISTS `security_deposits` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`tenant_local_id` TEXT NOT NULL, `server_id` INTEGER, `kind` TEXT NOT NULL, `amount` TEXT NOT NULL, " +
+                "`date` TEXT NOT NULL, `payment_type` TEXT NOT NULL, `reference` TEXT, " +
+                "`created_at` TEXT NOT NULL, `updated_at` TEXT NOT NULL, " +
+                "FOREIGN KEY(`tenant_local_id`) REFERENCES `tenants`(`local_id`) " +
+                "ON UPDATE NO ACTION ON DELETE CASCADE )",
+        )
+        legacy.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_security_deposits_tenant_local_id` " +
+                "ON `security_deposits` (`tenant_local_id`)",
+        )
+        legacy.execSQL(
+            "INSERT INTO tenants (local_id, server_id, reference, lease_id, name, is_company, begin_date, " +
+                "end_date, is_vat, vat_ratio, discount, renewal_count, status, deposit_balance, sync_status, " +
+                "created_at, updated_at) VALUES ('t-local', 21, 'REF', 3, 'Inquilino Legacy', 0, '2026-01-01', " +
+                "'2026-12-31', 0, '0', '0', 0, 'active', '0.00', 'SYNCED', '2026-12-01T10:00:00Z', " +
+                "'2026-12-01T10:00:00Z')",
+        )
+        legacy.version = 4
+        legacy.close()
+
+        val migrated = Room.databaseBuilder(context, DeptosDatabase::class.java, name)
+            .addMigrations(DatabaseMigrations.MIGRATION_4_5)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            assertEquals("Inquilino Legacy", migrated.tenantDao().byLocalId("t-local")?.name)
+            assertEquals(0L, migrated.localMetaDao().current(LocalMetaKeys.TENANT_ONLINE_EPOCH))
+            assertEquals(1L, migrated.localMetaDao().bump(LocalMetaKeys.TENANT_ONLINE_EPOCH))
+            assertEquals(2L, migrated.localMetaDao().bump(LocalMetaKeys.TENANT_ONLINE_EPOCH))
+            assertEquals(2L, migrated.localMetaDao().current(LocalMetaKeys.TENANT_ONLINE_EPOCH))
+            migrated.localMetaDao().clear()
+            assertEquals(0L, migrated.localMetaDao().current(LocalMetaKeys.TENANT_ONLINE_EPOCH))
         } finally {
             migrated.close()
             context.deleteDatabase(name)

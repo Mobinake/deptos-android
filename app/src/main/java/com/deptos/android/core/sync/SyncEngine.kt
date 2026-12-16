@@ -7,6 +7,7 @@ import com.deptos.android.core.network.SessionTokens
 import com.deptos.android.core.network.toApiFailure
 import com.deptos.android.data.local.DeptosDatabase
 import com.deptos.android.data.local.LeaseDao
+import com.deptos.android.data.local.LocalMetaKeys
 import com.deptos.android.data.local.PendingSyncOpDao
 import com.deptos.android.data.local.PendingSyncOpEntity
 import com.deptos.android.data.local.PropertyDao
@@ -71,7 +72,7 @@ class SyncEngine @Inject constructor(
                     val epochs = OnlineEpochs(
                         property = state.onlineEpoch(SyncEntityType.PROPERTY),
                         lease = state.onlineEpoch(SyncEntityType.LEASE),
-                        tenant = state.onlineEpoch(SyncEntityType.TENANT),
+                        tenant = db.localMetaDao().current(LocalMetaKeys.TENANT_ONLINE_EPOCH),
                     )
                     return@withLock pullSnapshot(syncSessionId, propertyCursor, generation, epochs)
                 }
@@ -555,10 +556,19 @@ class SyncEngine @Inject constructor(
                     }
                     val body = json.parseToJsonElement(op.payloadJson).jsonObject
                     if (!claimOp(op, syncSessionId)) return false
-                    val tenantEpoch = syncState?.onlineEpoch(SyncEntityType.TENANT)
+                    val tenantEpoch = db.localMetaDao().current(LocalMetaKeys.TENANT_ONLINE_EPOCH)
+                    val renewalEpoch = db.localMetaDao().current(LocalMetaKeys.TENANT_RENEWAL_EPOCH)
+                    val changesEndDate = body.containsKey("end_date")
                     val response = api.updateTenant(serverId, body)
                     if (sessionActive(syncSessionId)) {
-                        persistTenantSuccess(op, response, syncSessionId, tenantEpoch)
+                        persistTenantSuccess(
+                            op = op,
+                            response = response,
+                            syncSessionId = syncSessionId,
+                            tenantEpoch = tenantEpoch,
+                            renewalEpoch = renewalEpoch,
+                            changesEndDate = changesEndDate,
+                        )
                     }
                 }
                 SyncOperation.DELETE -> {
@@ -584,6 +594,8 @@ class SyncEngine @Inject constructor(
         response: TenantDto,
         syncSessionId: Long,
         tenantEpoch: Long? = null,
+        renewalEpoch: Long? = null,
+        changesEndDate: Boolean = false,
     ) {
         db.withTransaction {
             if (!sessionActive(syncSessionId)) return@withTransaction
@@ -608,15 +620,28 @@ class SyncEngine @Inject constructor(
                     }
                 }
                 current != null -> {
-                    val currentEpoch = syncState?.onlineEpoch(SyncEntityType.TENANT)
+                    val currentEpoch = db.localMetaDao().current(LocalMetaKeys.TENANT_ONLINE_EPOCH)
                     val depositsChanged = tenantEpoch != null && currentEpoch != tenantEpoch
+                    val currentRenewalEpoch =
+                        db.localMetaDao().current(LocalMetaKeys.TENANT_RENEWAL_EPOCH)
+                    val renewalChanged = renewalEpoch != null && currentRenewalEpoch != renewalEpoch
                     val synced = response.toEntity(localId = op.localId, syncStatus = SyncStatus.SYNCED)
-                    replaceTenantGraph(
-                        entity = if (depositsChanged) {
-                            synced.copy(depositBalance = current.depositBalance)
+                    val entity = synced.copy(
+                        endDate = if (renewalChanged && !changesEndDate) {
+                            current.endDate
                         } else {
-                            synced
+                            synced.endDate
                         },
+                        renewalCount = if (renewalChanged) current.renewalCount else synced.renewalCount,
+                        lastRenewedAt = if (renewalChanged) current.lastRenewedAt else synced.lastRenewedAt,
+                        depositBalance = if (depositsChanged) {
+                            current.depositBalance
+                        } else {
+                            synced.depositBalance
+                        },
+                    )
+                    replaceTenantGraph(
+                        entity = entity,
                         contacts = response.toContactEntities(op.localId),
                         properties = response.toPropertyEntities(op.localId),
                         deposits = response.toDepositEntities(op.localId),

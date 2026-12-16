@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.deptos.android.core.datastore.SyncStateStorage
 import com.deptos.android.core.network.SessionTokens
 import com.deptos.android.data.local.DeptosDatabase
+import com.deptos.android.data.local.LocalMetaKeys
 import com.deptos.android.data.local.PendingSyncOpDao
 import com.deptos.android.data.local.PendingSyncOpEntity
 import com.deptos.android.data.local.PropertyEntity
@@ -34,6 +35,7 @@ import com.deptos.android.testing.bodyText
 import com.deptos.android.testing.deptosApi
 import com.deptos.android.testing.errorJson
 import com.deptos.android.testing.jsonHeaders
+import com.deptos.android.testing.renewHeaders
 import com.deptos.android.testing.sampleTenantDraft
 import com.deptos.android.testing.syncPullJson
 import com.deptos.android.testing.tenantJson
@@ -702,7 +704,14 @@ class SyncEngineTest {
         body = syncPullJson(),
     )
 
-    private fun seedSyncedTenant(localId: String, serverId: Int, name: String = "Original") {
+    private fun seedSyncedTenant(
+        localId: String,
+        serverId: Int,
+        name: String = "Original",
+        endDate: String = "2026-12-31",
+        renewalCount: Int = 0,
+        lastRenewedAt: String? = null,
+    ) {
         runBlocking {
             database.tenantDao().replaceWithChildren(
                 entity = TenantEntity(
@@ -712,7 +721,9 @@ class SyncEngineTest {
                     leaseId = 3,
                     name = name,
                     beginDate = "2026-01-01",
-                    endDate = "2026-12-31",
+                    endDate = endDate,
+                    renewalCount = renewalCount,
+                    lastRenewedAt = lastRenewedAt,
                     status = "active",
                     syncStatus = SyncStatus.SYNCED.wire,
                     createdAt = "2026-12-01T10:00:00Z",
@@ -2153,5 +2164,194 @@ class SyncEngineTest {
 
         assertTrue(failingEngine.sync())
         assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun `PATCH de inquilino sin cambios online aplica la respuesta completa`() = runBlocking {
+        seedSyncedTenant(localId = "local-21", serverId = 21, name = "Original")
+        tenantRepository.update(
+            "local-21",
+            sampleTenantDraft(name = "Editado", endDate = "2026-12-31"),
+        ).getOrThrow()
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = tenantJson(
+                    id = 21,
+                    name = "Servidor",
+                    endDate = "2027-06-30",
+                    renewalCount = 3,
+                    lastRenewedAt = "2026-12-10T00:00:00Z",
+                    depositBalance = "5000.00",
+                    depositsJson = "[]",
+                    contactsJson = "[]",
+                    propertiesJson = tenantProps(),
+                ),
+            ),
+        )
+        enqueuePullResponses()
+
+        assertFalse(engine.sync())
+
+        val stored = database.tenantDao().fullByLocalId("local-21")
+        assertEquals("Servidor", stored?.tenant?.name)
+        assertEquals("2027-06-30", stored?.tenant?.endDate)
+        assertEquals(3, stored?.tenant?.renewalCount)
+        assertEquals("2026-12-10T00:00:00Z", stored?.tenant?.lastRenewedAt)
+        assertEquals("5000.00", stored?.tenant?.depositBalance)
+        assertTrue(stored?.deposits.orEmpty().isEmpty())
+        assertEquals(0L, database.localMetaDao().current(LocalMetaKeys.TENANT_RENEWAL_EPOCH))
+    }
+
+    @Test
+    fun `renovacion completada durante PATCH solo-nombre preserva campos de renovacion locales`() = runBlocking {
+        seedSyncedTenant(localId = "local-21", serverId = 21, name = "Original")
+        val renewEntered = CountDownLatch(1)
+        val releaseRenew = CountDownLatch(1)
+        val patchEntered = CountDownLatch(1)
+        val releasePatch = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val target = request.target.orEmpty()
+                return when {
+                    target == "/api/v1/tenants/21/renew" && request.method == "POST" -> {
+                        renewEntered.countDown()
+                        if (!releaseRenew.await(5, TimeUnit.SECONDS)) {
+                            throw AssertionError("No se liberó el renew")
+                        }
+                        MockResponse(
+                            code = 200,
+                            headers = renewHeaders(false),
+                            body = tenantJson(
+                                id = 21,
+                                name = "Solo nombre",
+                                endDate = "2027-12-31",
+                                renewalCount = 1,
+                                lastRenewedAt = "2026-12-16T10:00:00Z",
+                                contactsJson = "[]",
+                                propertiesJson = tenantProps(),
+                            ),
+                        )
+                    }
+                    target == "/api/v1/tenants/21" && request.method == "PATCH" -> {
+                        patchEntered.countDown()
+                        if (!releasePatch.await(5, TimeUnit.SECONDS)) {
+                            throw AssertionError("No se liberó el PATCH")
+                        }
+                        MockResponse(
+                            code = 200,
+                            headers = jsonHeaders(),
+                            body = tenantJson(
+                                id = 21,
+                                name = "Solo nombre",
+                                endDate = "2026-12-31",
+                                renewalCount = 0,
+                                lastRenewedAt = null,
+                                contactsJson = "[]",
+                                propertiesJson = tenantProps(),
+                            ),
+                        )
+                    }
+                    target.startsWith("/api/v1/sync/pull") && request.method == "POST" -> emptyPage()
+                    else -> MockResponse(code = 404)
+                }
+            }
+        }
+
+        val renewJob = async(Dispatchers.IO) { tenantRepository.renew("local-21") }
+        assertTrue(renewEntered.await(5, TimeUnit.SECONDS))
+        tenantRepository.update(
+            "local-21",
+            sampleTenantDraft(name = "Solo nombre", endDate = "2026-12-31"),
+        ).getOrThrow()
+        val syncJob = async(Dispatchers.IO) { engine.sync() }
+        assertTrue(patchEntered.await(5, TimeUnit.SECONDS))
+        releaseRenew.countDown()
+        assertTrue(renewJob.await().isSuccess)
+        releasePatch.countDown()
+        assertFalse(syncJob.await())
+
+        val stored = database.tenantDao().fullByLocalId("local-21")
+        assertEquals("Solo nombre", stored?.tenant?.name)
+        assertEquals("2027-12-31", stored?.tenant?.endDate)
+        assertEquals(1, stored?.tenant?.renewalCount)
+        assertEquals("2026-12-16T10:00:00Z", stored?.tenant?.lastRenewedAt)
+        assertEquals(SyncStatus.SYNCED.wire, stored?.tenant?.syncStatus)
+    }
+
+    @Test
+    fun `PATCH que cambia end_date durante una renovacion aplica la end_date de la respuesta`() = runBlocking {
+        seedSyncedTenant(localId = "local-21", serverId = 21, name = "Original")
+        val renewEntered = CountDownLatch(1)
+        val releaseRenew = CountDownLatch(1)
+        val patchEntered = CountDownLatch(1)
+        val releasePatch = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val target = request.target.orEmpty()
+                return when {
+                    target == "/api/v1/tenants/21/renew" && request.method == "POST" -> {
+                        renewEntered.countDown()
+                        if (!releaseRenew.await(5, TimeUnit.SECONDS)) {
+                            throw AssertionError("No se liberó el renew")
+                        }
+                        MockResponse(
+                            code = 200,
+                            headers = renewHeaders(false),
+                            body = tenantJson(
+                                id = 21,
+                                name = "Editado",
+                                endDate = "2027-12-31",
+                                renewalCount = 1,
+                                lastRenewedAt = "2026-12-16T10:00:00Z",
+                                contactsJson = "[]",
+                                propertiesJson = tenantProps(),
+                            ),
+                        )
+                    }
+                    target == "/api/v1/tenants/21" && request.method == "PATCH" -> {
+                        patchEntered.countDown()
+                        if (!releasePatch.await(5, TimeUnit.SECONDS)) {
+                            throw AssertionError("No se liberó el PATCH")
+                        }
+                        MockResponse(
+                            code = 200,
+                            headers = jsonHeaders(),
+                            body = tenantJson(
+                                id = 21,
+                                name = "Editado",
+                                endDate = "2028-06-30",
+                                renewalCount = 0,
+                                lastRenewedAt = null,
+                                contactsJson = "[]",
+                                propertiesJson = tenantProps(),
+                            ),
+                        )
+                    }
+                    target.startsWith("/api/v1/sync/pull") && request.method == "POST" -> emptyPage()
+                    else -> MockResponse(code = 404)
+                }
+            }
+        }
+
+        val renewJob = async(Dispatchers.IO) { tenantRepository.renew("local-21") }
+        assertTrue(renewEntered.await(5, TimeUnit.SECONDS))
+        tenantRepository.update(
+            "local-21",
+            sampleTenantDraft(name = "Editado", endDate = "2028-06-30"),
+        ).getOrThrow()
+        val syncJob = async(Dispatchers.IO) { engine.sync() }
+        assertTrue(patchEntered.await(5, TimeUnit.SECONDS))
+        releaseRenew.countDown()
+        assertTrue(renewJob.await().isSuccess)
+        releasePatch.countDown()
+        assertFalse(syncJob.await())
+
+        val stored = database.tenantDao().fullByLocalId("local-21")
+        assertEquals("Editado", stored?.tenant?.name)
+        assertEquals("2028-06-30", stored?.tenant?.endDate)
+        assertEquals(1, stored?.tenant?.renewalCount)
+        assertEquals("2026-12-16T10:00:00Z", stored?.tenant?.lastRenewedAt)
     }
 }

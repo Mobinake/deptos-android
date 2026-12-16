@@ -109,6 +109,7 @@ fun tenantJson(
     terminationDate: String? = null,
     endDate: String = "2026-12-31",
     renewalCount: Int = 0,
+    lastRenewedAt: String? = null,
     depositBalance: String = "1500000.00",
     contactsJson: String =
         """[{"id":1,"name":"Contacto Uno","email":null,"phone1":"0981","phone2":null}]""",
@@ -118,6 +119,7 @@ fun tenantJson(
         """[{"id":3,"kind":"entry","amount":"1500000.00","date":"2026-01-05","payment_type":"transfer","reference":null,"created_at":"2026-01-05T10:00:00Z","updated_at":"2026-01-05T10:00:00Z"}]""",
 ): String {
     val termination = if (terminationDate == null) "null" else "\"$terminationDate\""
+    val lastRenewed = if (lastRenewedAt == null) "null" else "\"$lastRenewedAt\""
     return """
     {
       "id": $id,
@@ -144,7 +146,7 @@ fun tenantJson(
       "discount": "0.00",
       "expected_security_deposit": "1500000.00",
       "renewal_count": $renewalCount,
-      "last_renewed_at": null,
+      "last_renewed_at": $lastRenewed,
       "status": "$status",
       "contacts": $contactsJson,
       "properties": $propertiesJson,

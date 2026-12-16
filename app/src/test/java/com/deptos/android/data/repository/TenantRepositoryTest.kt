@@ -9,6 +9,7 @@ import com.deptos.android.core.datastore.SyncStateStorage
 import com.deptos.android.core.network.ApiFailure
 import com.deptos.android.core.network.SessionTokens
 import com.deptos.android.data.local.DeptosDatabase
+import com.deptos.android.data.local.LocalMetaKeys
 import com.deptos.android.data.local.SecurityDepositEntity
 import com.deptos.android.data.local.TenantContactEntity
 import com.deptos.android.data.local.TenantEntity
@@ -32,6 +33,7 @@ import com.deptos.android.testing.bodyText
 import com.deptos.android.testing.deptosApi
 import com.deptos.android.testing.errorJson
 import com.deptos.android.testing.jsonHeaders
+import com.deptos.android.testing.renewHeaders
 import com.deptos.android.testing.syncPullJson
 import com.deptos.android.testing.tenantJson
 import com.deptos.android.testing.testJson
@@ -363,7 +365,6 @@ class TenantRepositoryTest {
                 headers = jsonHeaders(),
                 body = syncPullJson(
                     tenantsJson = tenantJson(id = 21, name = "Borrar"),
-                    removedTenantIds = listOf(21),
                 ),
             ),
         )
@@ -597,7 +598,7 @@ class TenantRepositoryTest {
         server.enqueue(
             MockResponse(
                 code = 200,
-                headers = jsonHeaders(),
+                headers = renewHeaders(false),
                 body = tenantJson(
                     id = 21,
                     name = "Renovado",
@@ -615,12 +616,14 @@ class TenantRepositoryTest {
         assertEquals("/api/v1/tenants/21/renew", request.target)
         assertNotNull(UUID.fromString(request.headers["Idempotency-Key"]))
         assertEquals(2, renewed.renewalCount)
-        val stored = database.tenantDao().fullByLocalId("local-21")
-        assertEquals("Renovado", stored?.tenant?.name)
-        assertEquals(2, stored?.tenant?.renewalCount)
-        assertEquals(listOf("Contacto Nuevo"), stored?.contacts?.map { it.name })
-        assertEquals(SyncStatus.SYNCED.wire, stored?.tenant?.syncStatus)
+        val refreshed = database.tenantDao().fullByLocalId("local-21")
+        assertEquals("Renovado", refreshed?.tenant?.name)
+        assertEquals(2, refreshed?.tenant?.renewalCount)
+        assertEquals(listOf("Contacto Nuevo"), refreshed?.contacts?.map { it.name })
+        assertEquals(SyncStatus.SYNCED.wire, refreshed?.tenant?.syncStatus)
         assertTrue(database.pendingSyncOpDao().allFifo().isEmpty())
+        assertEquals(1L, database.localMetaDao().current(LocalMetaKeys.TENANT_ONLINE_EPOCH))
+        assertEquals(1L, database.localMetaDao().current(LocalMetaKeys.TENANT_RENEWAL_EPOCH))
     }
 
     @Test
@@ -745,6 +748,43 @@ class TenantRepositoryTest {
         val stored = database.tenantDao().fullByLocalId("local-21")
         assertTrue(stored?.deposits.orEmpty().isEmpty())
         assertEquals("0.00", stored?.tenant?.depositBalance)
+        assertEquals(0L, database.localMetaDao().current(LocalMetaKeys.TENANT_ONLINE_EPOCH))
+    }
+
+    @Test
+    fun `addDeposit escribe deposito y epoch en la misma transaccion Room`() = runBlocking {
+        seedTenant(localId = "local-21", serverId = 21)
+        server.enqueue(
+            MockResponse(
+                code = 201,
+                headers = jsonHeaders(),
+                body = """{"id":31,"kind":"entry","amount":"100000.00","date":"2026-01-05","payment_type":"transfer","reference":null,"created_at":"2026-01-05T10:00:00Z","updated_at":"2026-01-05T10:00:00Z"}""",
+            ),
+        )
+        server.enqueue(
+            MockResponse(
+                code = 500,
+                headers = jsonHeaders(),
+                body = errorJson("UNAVAILABLE", "Servicio no disponible"),
+            ),
+        )
+        val before = database.localMetaDao().current(LocalMetaKeys.TENANT_ONLINE_EPOCH)
+
+        repository.addDeposit(
+            "local-21",
+            SecurityDepositDraft(
+                kind = SecurityDepositKind.ENTRY,
+                amount = "100000.00",
+                date = "2026-01-05",
+                paymentType = PaymentType.TRANSFER,
+            ),
+            "key-deposito",
+        ).getOrThrow()
+
+        val stored = database.tenantDao().fullByLocalId("local-21")
+        assertEquals(listOf(31), stored?.deposits?.map { it.serverId })
+        assertEquals("100000.00", stored?.tenant?.depositBalance)
+        assertEquals(before + 1, database.localMetaDao().current(LocalMetaKeys.TENANT_ONLINE_EPOCH))
     }
 
     @Test
@@ -763,7 +803,7 @@ class TenantRepositoryTest {
                         }
                         MockResponse(
                             code = 200,
-                            headers = jsonHeaders(),
+                            headers = renewHeaders(false),
                             body = tenantJson(id = 21, name = "Renovado", renewalCount = 1),
                         )
                     }
@@ -942,7 +982,7 @@ class TenantRepositoryTest {
                         }
                         MockResponse(
                             code = 200,
-                            headers = jsonHeaders(),
+                            headers = renewHeaders(false),
                             body = tenantJson(
                                 id = 21,
                                 name = "Renovado",
@@ -999,7 +1039,7 @@ class TenantRepositoryTest {
                         }
                         MockResponse(
                             code = 200,
-                            headers = jsonHeaders(),
+                            headers = renewHeaders(false),
                             body = tenantJson(
                                 id = 21,
                                 name = "Renovado",
@@ -1053,7 +1093,7 @@ class TenantRepositoryTest {
                         }
                         MockResponse(
                             code = 200,
-                            headers = jsonHeaders(),
+                            headers = renewHeaders(false),
                             body = tenantJson(
                                 id = 21,
                                 name = "Renovado",
@@ -1255,7 +1295,7 @@ class TenantRepositoryTest {
         server.enqueue(
             MockResponse(
                 code = 200,
-                headers = jsonHeaders(),
+                headers = renewHeaders(false),
                 body = tenantJson(id = 21, name = "Renovado", renewalCount = 1),
             ),
         )
@@ -1267,7 +1307,7 @@ class TenantRepositoryTest {
         server.enqueue(
             MockResponse(
                 code = 200,
-                headers = jsonHeaders(),
+                headers = renewHeaders(false),
                 body = tenantJson(id = 21, name = "Renovado", renewalCount = 2),
             ),
         )
@@ -1340,7 +1380,7 @@ class TenantRepositoryTest {
         server.enqueue(
             MockResponse(
                 code = 200,
-                headers = jsonHeaders(),
+                headers = renewHeaders(false),
                 body = tenantJson(
                     id = 21,
                     name = "Snapshot Viejo",
@@ -1384,7 +1424,7 @@ class TenantRepositoryTest {
         server.enqueue(
             MockResponse(
                 code = 200,
-                headers = jsonHeaders(),
+                headers = renewHeaders(false),
                 body = tenantJson(id = 21, name = "Renovado", endDate = "2027-12-31", renewalCount = 1),
             ),
         )
@@ -1414,7 +1454,7 @@ class TenantRepositoryTest {
         server.enqueue(
             MockResponse(
                 code = 200,
-                headers = jsonHeaders(),
+                headers = renewHeaders(false),
                 body = tenantJson(
                     id = 21,
                     name = "Renovado",
@@ -1447,7 +1487,6 @@ class TenantRepositoryTest {
                     endDate = "2026-12-31",
                     updatedAt = "2026-12-01T10:00:00Z",
                 ),
-                attempts = 1,
             ),
         )
         val current = database.tenantDao().byLocalId("local-21")!!
@@ -1457,7 +1496,7 @@ class TenantRepositoryTest {
         server.enqueue(
             MockResponse(
                 code = 200,
-                headers = jsonHeaders(),
+                headers = renewHeaders(true),
                 body = tenantJson(
                     id = 21,
                     name = "Renovado",
@@ -1490,13 +1529,12 @@ class TenantRepositoryTest {
                     endDate = "2026-12-31",
                     updatedAt = "2026-12-01T10:00:00Z",
                 ),
-                attempts = 1,
             ),
         )
         server.enqueue(
             MockResponse(
                 code = 200,
-                headers = jsonHeaders(),
+                headers = renewHeaders(true),
                 body = tenantJson(
                     id = 21,
                     name = "Renovado",

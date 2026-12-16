@@ -361,7 +361,6 @@ class PropertyRepositoryTest {
                 headers = jsonHeaders(),
                 body = syncPullJson(
                     propertiesJson = propertyJson(id = 8),
-                    removedPropertyIds = listOf(8),
                 ),
             ),
         )

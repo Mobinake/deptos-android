@@ -1091,6 +1091,44 @@ def test_renew_tenant_is_idempotent_with_header(client) -> None:
     assert no_key.json()["renewal_count"] == 2
 
 
+def test_renew_tenant_reports_idempotent_replayed_header(client) -> None:
+    owner = signup_owner(client)
+    auth = bearer(owner["access_token"])
+    lease = create_lease(client, auth, number_of_terms=12, time_range="months")
+    property_ = create_property(client, auth)
+    tenant = create_tenant(
+        client,
+        auth,
+        lease["id"],
+        property_["id"],
+        begin_date="2026-01-01",
+        end_date="2026-12-31",
+    )
+    url = f"/api/v1/tenants/{tenant['id']}/renew"
+    headers = {**auth, "Idempotency-Key": secrets.token_hex(16)}
+
+    first = client.post(url, headers=headers)
+    assert first.status_code == 200, first.text
+    assert first.headers["Idempotent-Replayed"] == "false"
+    assert first.json()["end_date"] == "2027-12-31"
+    assert first.json()["renewal_count"] == 1
+
+    replayed = client.post(url, headers=headers)
+    assert replayed.status_code == 200, replayed.text
+    assert replayed.headers["Idempotent-Replayed"] == "true"
+    assert replayed.json() == first.json()
+
+    detail = client.get(f"/api/v1/tenants/{tenant['id']}", headers=auth).json()
+    assert detail["end_date"] == "2027-12-31"
+    assert detail["renewal_count"] == 1
+
+    no_key = client.post(url, headers=auth)
+    assert no_key.status_code == 200, no_key.text
+    assert no_key.headers["Idempotent-Replayed"] == "false"
+    assert no_key.json()["end_date"] == "2028-12-31"
+    assert no_key.json()["renewal_count"] == 2
+
+
 def test_tenant_row_lock_is_requested_on_mutations(
     client,
     db_session: Session,

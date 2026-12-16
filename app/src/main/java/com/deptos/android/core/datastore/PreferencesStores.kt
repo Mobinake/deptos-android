@@ -41,7 +41,6 @@ data class RenewalBaseline(
 data class RenewalRecord(
     val key: String,
     val baseline: RenewalBaseline? = null,
-    val attempts: Int = 0,
 )
 
 interface SyncStateStorage {
@@ -71,7 +70,6 @@ interface SyncStateStorage {
             RenewalRecord(
                 key = key,
                 baseline = current?.baseline,
-                attempts = current?.attempts ?: 0,
             ),
         )
     }
@@ -154,8 +152,6 @@ class SyncStateStore @Inject constructor(
 
         fun renewalUpdatedAtFor(localId: String) = stringPreferencesKey(RENEWAL_PREFIX + "updated_at_" + localId)
 
-        fun renewalAttemptsFor(localId: String) = intPreferencesKey(RENEWAL_PREFIX + "attempts_" + localId)
-
         fun epochKeyFor(entityType: SyncEntityType) = when (entityType) {
             SyncEntityType.PROPERTY -> PROPERTIES_EPOCH_KEY
             SyncEntityType.LEASE -> LEASES_EPOCH_KEY
@@ -217,8 +213,7 @@ class SyncStateStore @Inject constructor(
         } else {
             null
         }
-        val attempts = prefs[renewalAttemptsFor(tenantLocalId)] ?: 0
-        return RenewalRecord(key = key, baseline = baseline, attempts = attempts)
+        return RenewalRecord(key = key, baseline = baseline)
     }
 
     override suspend fun saveRenewalRecord(tenantLocalId: String, record: RenewalRecord) {
@@ -232,7 +227,6 @@ class SyncStateStore @Inject constructor(
                 prefs.remove(renewalEndDateFor(tenantLocalId))
                 prefs.remove(renewalUpdatedAtFor(tenantLocalId))
             }
-            prefs[renewalAttemptsFor(tenantLocalId)] = record.attempts
         }
     }
 
@@ -261,7 +255,6 @@ class SyncStateStore @Inject constructor(
             prefs.remove(renewalKeyFor(tenantLocalId))
             prefs.remove(renewalEndDateFor(tenantLocalId))
             prefs.remove(renewalUpdatedAtFor(tenantLocalId))
-            prefs.remove(renewalAttemptsFor(tenantLocalId))
         }
     }
 
