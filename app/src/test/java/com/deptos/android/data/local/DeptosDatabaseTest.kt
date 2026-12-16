@@ -6,6 +6,8 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.deptos.android.core.network.SessionTokens
 import com.deptos.android.domain.model.RealmRole
+import com.deptos.android.domain.model.SyncEntityType
+import com.deptos.android.testing.MemorySyncStateStorage
 import com.deptos.android.testing.TestData
 import com.deptos.android.testing.ownerUser
 import java.util.UUID
@@ -90,7 +92,7 @@ class DeptosDatabaseTest {
 
     @Test
     fun `RoomSessionLocalStore cachea y borra los datos locales`() = runTest {
-        val store = RoomSessionLocalStore(database)
+        val store = RoomSessionLocalStore(database, syncState = MemorySyncStateStorage())
         val user = ownerUser(id = 1, realmId = 10)
         val realm = RealmEntity(
             id = 10,
@@ -114,7 +116,8 @@ class DeptosDatabaseTest {
     @Test
     fun `clearLocalData limpia tablas de trabajo y avanza la generacion de sesion`() = runTest {
         val tokens = SessionTokens()
-        val store = RoomSessionLocalStore(database, tokens)
+        val syncState = MemorySyncStateStorage()
+        val store = RoomSessionLocalStore(database, tokens, syncState)
         database.propertyDao().upsert(
             PropertyEntity(
                 localId = "p1",
@@ -159,10 +162,16 @@ class DeptosDatabaseTest {
             ),
         )
         val before = tokens.sessionId
+        syncState.setLastSyncAt(SyncEntityType.PROPERTY, "2026-12-02T10:00:00Z")
+        syncState.setLastSyncAt(SyncEntityType.LEASE, "2026-12-02T10:00:00Z")
+        syncState.setLastSyncAt(SyncEntityType.TENANT, "2026-12-02T10:00:00Z")
 
         store.clearLocalData()
 
         assertTrue(tokens.sessionId > before)
+        assertNull(syncState.lastSyncAt(SyncEntityType.PROPERTY))
+        assertNull(syncState.lastSyncAt(SyncEntityType.LEASE))
+        assertNull(syncState.lastSyncAt(SyncEntityType.TENANT))
         assertTrue(database.propertyDao().all().isEmpty())
         assertTrue(database.leaseDao().all().isEmpty())
         assertTrue(database.pendingSyncOpDao().allFifo().isEmpty())

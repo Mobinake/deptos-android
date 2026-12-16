@@ -228,6 +228,10 @@ class FakeAuthGateway(
     private val _state = MutableStateFlow(initialState)
     override val state: StateFlow<SessionState> = _state.asStateFlow()
 
+    fun setState(state: SessionState) {
+        _state.value = state
+    }
+
     var lastLogin: Pair<String, String>? = null
     var lastSignup: SignupRequest? = null
     var lastPasswordChange: Pair<String, String>? = null
@@ -354,6 +358,10 @@ class MemorySyncStateStorage : SyncStateStorage {
 
     override suspend fun setLastSyncAt(entityType: SyncEntityType, value: String) {
         values[entityType] = value
+    }
+
+    override suspend fun clear(entityType: SyncEntityType) {
+        values.remove(entityType)
     }
 
     override suspend fun clear() {

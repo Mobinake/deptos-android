@@ -58,10 +58,11 @@ class DashboardViewModelTest {
         searchRepository: FakeSearchRepository,
         tenantRepository: FakeTenantRepository,
         state: SessionState = SessionState.LoggedIn(ownerUser()),
+        gateway: FakeAuthGateway? = null,
     ) = DashboardViewModel(
         searchRepository = searchRepository,
         tenantRepository = tenantRepository,
-        auth = FakeAuthGateway(initialState = state),
+        auth = gateway ?: FakeAuthGateway(initialState = state),
     )
 
     @Test
@@ -226,5 +227,20 @@ class DashboardViewModelTest {
         assertTrue(request != null)
         assertNull(request?.localId)
         assertEquals(21, request?.serverId)
+    }
+
+    @Test
+    fun `canWrite se actualiza cuando cambia el estado de auth`() = runTest {
+        val search = FakeSearchRepository(initialNear = listOf(contract()))
+        val tenants = FakeTenantRepository(listOf(sampleTenant(localId = "local-21", serverId = 21)))
+        val gateway = FakeAuthGateway(initialState = SessionState.LoggedIn(collaboratorUser()))
+        val vm = viewModel(search, tenants, gateway = gateway)
+        assertFalse(vm.uiState.value.canWrite)
+
+        gateway.setState(SessionState.LoggedIn(ownerUser()))
+        assertTrue(vm.uiState.value.canWrite)
+
+        gateway.setState(SessionState.LoggedOut)
+        assertFalse(vm.uiState.value.canWrite)
     }
 }

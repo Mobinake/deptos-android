@@ -158,6 +158,31 @@ fun tenantJson(
 fun tenantPageJson(items: String, total: Int = if (items.isBlank()) 0 else 1): String =
     """{"items":[$items],"total":$total,"limit":200,"offset":0}"""
 
+fun syncPullJson(
+    serverTime: String = "2026-12-02T10:00:00Z",
+    propertiesJson: String = "",
+    leasesJson: String = "",
+    tenantsJson: String = "",
+    removedPropertyIds: List<Int> = emptyList(),
+    removedLeaseIds: List<Int> = emptyList(),
+    removedTenantIds: List<Int> = emptyList(),
+): String {
+    val removedProperties = removedPropertyIds.joinToString(",")
+    val removedLeases = removedLeaseIds.joinToString(",")
+    val removedTenants = removedTenantIds.joinToString(",")
+    return """
+    {
+      "server_time": "$serverTime",
+      "properties": [$propertiesJson],
+      "leases": [$leasesJson],
+      "tenants": [$tenantsJson],
+      "removed_property_ids": [$removedProperties],
+      "removed_lease_ids": [$removedLeases],
+      "removed_tenant_ids": [$removedTenants]
+    }
+    """.trimIndent()
+}
+
 fun propertyJson(
     id: Int = 5,
     name: String = "Depto Centro",

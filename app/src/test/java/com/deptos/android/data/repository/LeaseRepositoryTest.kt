@@ -15,8 +15,10 @@ import com.deptos.android.domain.model.SyncEntityType
 import com.deptos.android.domain.model.SyncStatus
 import com.deptos.android.testing.MemorySyncStateStorage
 import com.deptos.android.testing.RecordingSyncTrigger
+import com.deptos.android.testing.bodyText
 import com.deptos.android.testing.deptosApi
 import com.deptos.android.testing.jsonHeaders
+import com.deptos.android.testing.syncPullJson
 import com.deptos.android.testing.testJson
 import java.io.IOException
 import java.util.UUID
@@ -97,7 +99,7 @@ class LeaseRepositoryTest {
     """.trimIndent()
 
     @Test
-    fun `crear y editar plantilla offline encola operacion y mantiene decimales string`() = runBlocking {
+    fun `crear y editar plantilla offline conserva el CREATE original y encola UPDATE detras`() = runBlocking {
         val created = repository.create(
             LeaseDraft(
                 name = "Mensual 12",
@@ -132,9 +134,14 @@ class LeaseRepositoryTest {
 
         assertEquals(SyncStatus.PENDING_CREATE, edited.syncStatus)
         val ops = database.pendingSyncOpDao().allFifo()
-        assertEquals(1, ops.size)
-        assertTrue(ops.single().payloadJson.contains("\"number_of_terms\":24"))
-        assertTrue(ops.single().payloadJson.contains("\"active\":false"))
+        assertEquals(2, ops.size)
+        assertEquals(createOp.id, ops[0].id)
+        assertEquals(createOp.idempotencyKey, ops[0].idempotencyKey)
+        assertEquals(createOp.payloadJson, ops[0].payloadJson)
+        assertEquals("UPDATE", ops[1].operation)
+        assertTrue(ops[1].idempotencyKey != createOp.idempotencyKey)
+        assertTrue(ops[1].payloadJson.contains("\"number_of_terms\":24"))
+        assertTrue(ops[1].payloadJson.contains("\"active\":false"))
     }
 
     @Test
@@ -175,21 +182,54 @@ class LeaseRepositoryTest {
     }
 
     @Test
-    fun `pull delta de plantillas envia updated_since y mapea server_id`() = runBlocking {
+    fun `pull sync de plantillas envia since, aplica borrados remotos y preserva pendientes`() = runBlocking {
         syncState.setLastSyncAt(SyncEntityType.LEASE, "2026-12-01T00:00:00Z")
+        database.leaseDao().upsert(
+            LeaseEntity(
+                localId = "lease-8",
+                serverId = 8,
+                name = "Borrar",
+                numberOfTerms = 12,
+                timeRange = "months",
+                active = true,
+                autoRenew = false,
+                syncStatus = SyncStatus.SYNCED.wire,
+                createdAt = "2026-12-01T10:00:00Z",
+                updatedAt = "2026-12-01T10:00:00Z",
+            ),
+        )
+        database.leaseDao().upsert(
+            LeaseEntity(
+                localId = "lease-9",
+                serverId = 9,
+                name = "Pendiente",
+                numberOfTerms = 12,
+                timeRange = "months",
+                active = true,
+                autoRenew = false,
+                syncStatus = SyncStatus.PENDING_UPDATE.wire,
+                createdAt = "2026-12-01T10:00:00Z",
+                updatedAt = "2026-12-01T10:00:00Z",
+            ),
+        )
         server.enqueue(
             MockResponse(
                 code = 200,
                 headers = jsonHeaders(),
-                body = """{"items":[${leaseJson()}],"total":1,"limit":200,"offset":0}""",
+                body = syncPullJson(
+                    serverTime = "2026-12-04T08:15:00Z",
+                    leasesJson = leaseJson(),
+                    removedLeaseIds = listOf(8, 9),
+                ),
             ),
         )
 
         repository.pullDelta().getOrThrow()
 
         val request = server.takeRequest()
-        assertTrue(request.target.orEmpty().startsWith("/api/v1/leases?"))
-        assertTrue(request.target.orEmpty().contains("updated_since=2026-12-01"))
+        assertEquals("POST", request.method)
+        assertEquals("/api/v1/sync/pull", request.target)
+        assertTrue(request.bodyText().contains("\"since\":\"2026-12-01T00:00:00Z\""))
 
         val stored = database.leaseDao().byServerId(3)
         assertNotNull(stored)
@@ -198,7 +238,40 @@ class LeaseRepositoryTest {
         assertEquals("months", stored?.timeRange)
         assertEquals(SyncStatus.SYNCED.wire, stored?.syncStatus)
         assertNotNull(UUID.fromString(stored?.localId))
-        assertEquals("2026-12-03T12:00:00Z", syncState.lastSyncAt(SyncEntityType.LEASE))
+        assertNull(database.leaseDao().byServerId(8))
+        assertNotNull(database.leaseDao().byServerId(9))
+        assertEquals("2026-12-04T08:15:00Z", syncState.lastSyncAt(SyncEntityType.LEASE))
+    }
+
+    @Test
+    fun `pull no resucita una plantilla con DELETE pendiente`() = runBlocking {
+        database.leaseDao().upsert(
+            LeaseEntity(
+                localId = "lease-3",
+                serverId = 3,
+                name = "Borrar",
+                numberOfTerms = 12,
+                timeRange = "months",
+                active = true,
+                autoRenew = false,
+                syncStatus = SyncStatus.SYNCED.wire,
+                createdAt = "2026-12-01T10:00:00Z",
+                updatedAt = "2026-12-01T10:00:00Z",
+            ),
+        )
+        repository.delete("lease-3").getOrThrow()
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = syncPullJson(leasesJson = leaseJson(id = 3), removedLeaseIds = listOf(3)),
+            ),
+        )
+
+        repository.pullDelta().getOrThrow()
+
+        assertNull(database.leaseDao().byServerId(3))
+        assertEquals("DELETE", database.pendingSyncOpDao().allFifo().single().operation)
     }
 
     @Test
@@ -242,7 +315,7 @@ class LeaseRepositoryTest {
             MockResponse(
                 code = 200,
                 headers = jsonHeaders(),
-                body = """{"items":[${leaseJson(id = 3, name = "Servidor")}],"total":1,"limit":200,"offset":0}""",
+                body = syncPullJson(leasesJson = leaseJson(id = 3, name = "Servidor")),
             ),
         )
 

@@ -3,6 +3,7 @@ package com.deptos.android.data.local
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.deptos.android.testing.MemorySyncStateStorage
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -93,7 +94,7 @@ class PropertyLeaseDaoTest {
 
     @Test
     fun `actualiza sync_status y busca por server_id`() = runTest {
-        val store = RoomSessionLocalStore(database)
+        val store = RoomSessionLocalStore(database, syncState = MemorySyncStateStorage())
         assertTrue(database.propertyDao().all().isEmpty())
 
         database.propertyDao().upsert(

@@ -1,11 +1,14 @@
 import secrets
 from datetime import UTC, datetime, timedelta
+from typing import cast
 
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import Session
 
 from app.models.lease import Lease
 from app.models.property import Property
 from app.models.tenant import Tenant
+from app.services.querying import lock_realm
 from tests.helpers import add_collaborator, bearer, create_owner_realm, signup_owner
 
 
@@ -645,3 +648,225 @@ def test_sync_push_tenant_delete_emits_tombstone(client) -> None:
     ).json()
     assert pull["tenants"] == []
     assert pull["removed_tenant_ids"] == [tenant["id"]]
+
+
+def test_sync_pull_reflects_push_after_previous_server_time(client) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+    lease = create_lease(client, headers)
+    property_ = create_property(client, headers, name="Inicial")
+
+    initial = client.post("/api/v1/sync/pull", headers=headers, json={}).json()
+    since = initial["server_time"]
+
+    push = client.post(
+        "/api/v1/sync/push",
+        headers=headers,
+        json={
+            "operations": [
+                {
+                    "idempotency_key": secrets.token_hex(16),
+                    "entity_type": "property",
+                    "operation": "update",
+                    "entity_id": property_["id"],
+                    "payload": {"name": "Editada en medio"},
+                },
+                {
+                    "idempotency_key": secrets.token_hex(16),
+                    "entity_type": "property",
+                    "operation": "create",
+                    "payload": property_payload(name="Creada en medio"),
+                },
+                {
+                    "idempotency_key": secrets.token_hex(16),
+                    "entity_type": "lease",
+                    "operation": "update",
+                    "entity_id": lease["id"],
+                    "payload": {"name": "Plantilla en medio"},
+                },
+            ]
+        },
+    )
+    assert push.status_code == 200, push.text
+    assert [result["status"] for result in push.json()["results"]] == [
+        "synced",
+        "synced",
+        "synced",
+    ]
+
+    delta = client.post(
+        "/api/v1/sync/pull",
+        headers=headers,
+        json={"since": since},
+    ).json()
+    property_names = [item["name"] for item in delta["properties"]]
+    assert "Editada en medio" in property_names
+    assert "Creada en medio" in property_names
+    assert [item["name"] for item in delta["leases"]] == ["Plantilla en medio"]
+
+
+def test_sync_pull_reports_removed_properties_and_leases_after_api_delete(client) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+    lease = create_lease(client, headers)
+    property_ = create_property(client, headers)
+
+    initial = client.post("/api/v1/sync/pull", headers=headers, json={}).json()
+    assert [item["id"] for item in initial["properties"]] == [property_["id"]]
+    assert [item["id"] for item in initial["leases"]] == [lease["id"]]
+    assert initial["removed_property_ids"] == []
+    assert initial["removed_lease_ids"] == []
+
+    before_delete = (datetime.now(UTC) - timedelta(minutes=5)).isoformat().replace(
+        "+00:00",
+        "Z",
+    )
+    deleted_property = client.delete(
+        f"/api/v1/properties/{property_['id']}",
+        headers=headers,
+    )
+    assert deleted_property.status_code == 204, deleted_property.text
+    deleted_lease = client.delete(f"/api/v1/leases/{lease['id']}", headers=headers)
+    assert deleted_lease.status_code == 204, deleted_lease.text
+
+    delta = client.post(
+        "/api/v1/sync/pull",
+        headers=headers,
+        json={"since": before_delete},
+    ).json()
+    assert delta["properties"] == []
+    assert delta["leases"] == []
+    assert delta["removed_property_ids"] == [property_["id"]]
+    assert delta["removed_lease_ids"] == [lease["id"]]
+
+    full = client.post("/api/v1/sync/pull", headers=headers, json={}).json()
+    assert full["properties"] == []
+    assert full["leases"] == []
+    assert full["removed_property_ids"] == [property_["id"]]
+    assert full["removed_lease_ids"] == [lease["id"]]
+
+    future = (datetime.now(UTC) + timedelta(days=1)).isoformat().replace("+00:00", "Z")
+    empty = client.post(
+        "/api/v1/sync/pull",
+        headers=headers,
+        json={"since": future},
+    ).json()
+    assert empty["removed_property_ids"] == []
+    assert empty["removed_lease_ids"] == []
+
+
+def test_sync_push_property_and_lease_delete_emits_tombstones(client) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+    lease = create_lease(client, headers)
+    property_ = create_property(client, headers)
+
+    before_delete = (datetime.now(UTC) - timedelta(minutes=5)).isoformat().replace(
+        "+00:00",
+        "Z",
+    )
+    remove = client.post(
+        "/api/v1/sync/push",
+        headers=headers,
+        json={
+            "operations": [
+                {
+                    "idempotency_key": secrets.token_hex(16),
+                    "entity_type": "property",
+                    "operation": "delete",
+                    "entity_id": property_["id"],
+                },
+                {
+                    "idempotency_key": secrets.token_hex(16),
+                    "entity_type": "lease",
+                    "operation": "delete",
+                    "entity_id": lease["id"],
+                },
+            ]
+        },
+    )
+    assert remove.status_code == 200, remove.text
+    assert [result["status"] for result in remove.json()["results"]] == [
+        "synced",
+        "synced",
+    ]
+
+    pull = client.post(
+        "/api/v1/sync/pull",
+        headers=headers,
+        json={"since": before_delete},
+    ).json()
+    assert pull["properties"] == []
+    assert pull["leases"] == []
+    assert pull["removed_property_ids"] == [property_["id"]]
+    assert pull["removed_lease_ids"] == [lease["id"]]
+
+
+def test_sync_push_chained_create_and_update_are_idempotent(client) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+    create_key = secrets.token_hex(16)
+    create_op = {
+        "idempotency_key": create_key,
+        "entity_type": "property",
+        "operation": "create",
+        "payload": property_payload(name="Cadena"),
+    }
+    created = client.post(
+        "/api/v1/sync/push",
+        headers=headers,
+        json={"operations": [create_op]},
+    )
+    assert created.status_code == 200, created.text
+    entity_id = created.json()["results"][0]["entity_id"]
+    assert entity_id is not None
+
+    update_key = secrets.token_hex(16)
+    update_op = {
+        "idempotency_key": update_key,
+        "entity_type": "property",
+        "operation": "update",
+        "entity_id": entity_id,
+        "payload": {"name": "Cadena editada"},
+    }
+    updated = client.post(
+        "/api/v1/sync/push",
+        headers=headers,
+        json={"operations": [update_op]},
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["results"][0]["status"] == "synced"
+    assert updated.json()["results"][0]["entity_id"] == entity_id
+
+    replay = client.post(
+        "/api/v1/sync/push",
+        headers=headers,
+        json={"operations": [create_op, update_op]},
+    )
+    assert replay.status_code == 200, replay.text
+    assert [result["status"] for result in replay.json()["results"]] == [
+        "synced",
+        "synced",
+    ]
+    assert [result["entity_id"] for result in replay.json()["results"]] == [
+        entity_id,
+        entity_id,
+    ]
+    detail = client.get(f"/api/v1/properties/{entity_id}", headers=headers).json()
+    assert detail["name"] == "Cadena editada"
+    listing = client.get("/api/v1/properties", headers=headers).json()
+    assert listing["total"] == 1
+
+
+def test_lock_realm_uses_for_update_on_postgresql() -> None:
+    class _Recorder:
+        statement = None
+
+        def execute(self, statement):
+            self.statement = statement
+
+    recorder = _Recorder()
+    lock_realm(cast(Session, recorder), 7)
+    assert recorder.statement is not None
+    sql = str(recorder.statement.compile(dialect=postgresql.dialect()))
+    assert "FOR UPDATE" in sql

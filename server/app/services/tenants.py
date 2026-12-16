@@ -11,7 +11,6 @@ from app.core.errors import BadRequestError, ConflictError, NotFoundError
 from app.models.lease import Lease, LeaseTimeRange
 from app.models.property import Property
 from app.models.realm import Realm
-from app.models.sync_tombstone import SyncTombstone
 from app.models.tenant import (
     SecurityDepositEntry,
     SecurityDepositKind,
@@ -32,7 +31,8 @@ from app.schemas.tenant import (
     TenantPropertyOut,
 )
 from app.services import idempotency
-from app.services.querying import like_pattern, overlap_cutoff
+from app.services.querying import like_pattern, lock_realm, overlap_cutoff
+from app.services.tombstones import record_tombstone
 
 _LIKE_ESCAPE = "\\"
 
@@ -217,33 +217,6 @@ def _get_tenant_for_update(db: Session, realm: Realm, tenant_id: int) -> Tenant:
     return tenant
 
 
-def _record_tenant_tombstone(
-    db: Session,
-    realm_id: int,
-    tenant_id: int,
-    deleted_at: datetime | None = None,
-) -> None:
-    timestamp = deleted_at or datetime.now(UTC)
-    existing = db.scalar(
-        select(SyncTombstone).where(
-            SyncTombstone.realm_id == realm_id,
-            SyncTombstone.entity_type == "tenant",
-            SyncTombstone.entity_id == tenant_id,
-        )
-    )
-    if existing is not None:
-        existing.deleted_at = timestamp
-        return
-    db.add(
-        SyncTombstone(
-            realm_id=realm_id,
-            entity_type="tenant",
-            entity_id=tenant_id,
-            deleted_at=timestamp,
-        )
-    )
-
-
 def _get_realm_lease(db: Session, realm: Realm, lease_id: int) -> Lease:
     lease = db.get(Lease, lease_id)
     if lease is None or lease.realm_id != realm.id:
@@ -371,6 +344,7 @@ def create_tenant(
     idempotency_request: idempotency.IdempotencyRequest | None = None,
     commit: bool = True,
 ) -> idempotency.IdempotentOutcome:
+    lock_realm(db, realm.id)
     if idempotency_request is not None:
         replayed = idempotency.replay(db, realm.id, idempotency_request)
         if replayed is not None:
@@ -437,6 +411,7 @@ def update_tenant(
     *,
     commit: bool = True,
 ) -> TenantOut:
+    lock_realm(db, realm.id)
     tenant = _get_tenant_for_update(db, realm, tenant_id)
     updates = payload.model_dump(exclude_unset=True)
 
@@ -514,6 +489,7 @@ def delete_tenant(
     *,
     commit: bool = True,
 ) -> None:
+    lock_realm(db, realm.id)
     tenant = _get_tenant_for_update(db, realm, tenant_id)
     has_deposits = (
         db.scalar(
@@ -528,7 +504,7 @@ def delete_tenant(
             "El inquilino tiene movimientos de depósito registrados.",
             code="CONFLICT_TENANT_HAS_DEPOSITS",
         )
-    _record_tenant_tombstone(db, realm.id, tenant.id)
+    record_tombstone(db, realm.id, "tenant", tenant.id)
     db.execute(delete(TenantContact).where(TenantContact.tenant_id == tenant.id))
     db.execute(delete(TenantProperty).where(TenantProperty.tenant_id == tenant.id))
     db.delete(tenant)
@@ -546,6 +522,7 @@ def create_deposit(
     *,
     idempotency_request: idempotency.IdempotencyRequest | None = None,
 ) -> SecurityDepositOut:
+    lock_realm(db, realm.id)
     tenant = _get_tenant_for_update(db, realm, tenant_id)
     if idempotency_request is not None:
         replayed = idempotency.replay(db, realm.id, idempotency_request)
@@ -605,6 +582,7 @@ def _extend_end_date(current: date, number_of_terms: int, time_range: LeaseTimeR
 
 
 def renew_tenant(db: Session, realm: Realm, tenant_id: int) -> TenantOut:
+    lock_realm(db, realm.id)
     tenant = _get_tenant_for_update(db, realm, tenant_id)
     if tenant.termination_date is not None:
         raise ConflictError(

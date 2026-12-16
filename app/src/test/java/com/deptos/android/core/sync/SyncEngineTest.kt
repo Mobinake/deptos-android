@@ -26,6 +26,7 @@ import com.deptos.android.testing.deptosApi
 import com.deptos.android.testing.errorJson
 import com.deptos.android.testing.jsonHeaders
 import com.deptos.android.testing.sampleTenantDraft
+import com.deptos.android.testing.syncPullJson
 import com.deptos.android.testing.tenantJson
 import com.deptos.android.testing.testJson
 import java.util.concurrent.CountDownLatch
@@ -173,21 +174,21 @@ class SyncEngineTest {
             MockResponse(
                 code = 200,
                 headers = jsonHeaders(),
-                body = """{"items":[$propertyItems],"total":${if (propertyItems.isBlank()) 0 else 1},"limit":200,"offset":0}""",
+                body = syncPullJson(propertiesJson = propertyItems),
             ),
         )
         server.enqueue(
             MockResponse(
                 code = 200,
                 headers = jsonHeaders(),
-                body = """{"items":[$leaseItems],"total":${if (leaseItems.isBlank()) 0 else 1},"limit":200,"offset":0}""",
+                body = syncPullJson(leasesJson = leaseItems),
             ),
         )
         server.enqueue(
             MockResponse(
                 code = 200,
                 headers = jsonHeaders(),
-                body = """{"items":[$tenantItems],"total":${if (tenantItems.isBlank()) 0 else 1},"limit":200,"offset":0}""",
+                body = syncPullJson(tenantsJson = tenantItems),
             ),
         )
     }
@@ -236,9 +237,9 @@ class SyncEngineTest {
         assertEquals(queued.idempotencyKey, post.headers["Idempotency-Key"])
         assertTrue(post.bodyText().contains("\"surface\":\"55.50\""))
         assertTrue(post.bodyText().contains("\"price\":\"1500000.00\""))
-        takeRequest("GET", "/api/v1/properties")
-        takeRequest("GET", "/api/v1/leases")
-        takeRequest("GET", "/api/v1/tenants")
+        takeRequest("POST", "/api/v1/sync/pull")
+        takeRequest("POST", "/api/v1/sync/pull")
+        takeRequest("POST", "/api/v1/sync/pull")
 
         assertNotNull(database.propertyDao().byServerId(100))
         assertEquals("2026-12-02T10:00:00Z", syncState.lastSyncAt(com.deptos.android.domain.model.SyncEntityType.PROPERTY))
@@ -332,16 +333,16 @@ class SyncEngineTest {
         assertNotNull(op.lastError)
         assertEquals(0, op.retryCount)
         takeRequest("POST", "/api/v1/properties")
-        takeRequest("GET", "/api/v1/properties")
-        takeRequest("GET", "/api/v1/leases")
-        takeRequest("GET", "/api/v1/tenants")
+        takeRequest("POST", "/api/v1/sync/pull")
+        takeRequest("POST", "/api/v1/sync/pull")
+        takeRequest("POST", "/api/v1/sync/pull")
 
         enqueuePullResponses()
         assertFalse(engine.sync())
-        val secondRunFirst = takeRequest("GET", "/api/v1/properties")
-        assertEquals("GET", secondRunFirst.method)
-        takeRequest("GET", "/api/v1/leases")
-        takeRequest("GET", "/api/v1/tenants")
+        val secondRunFirst = takeRequest("POST", "/api/v1/sync/pull")
+        assertEquals("POST", secondRunFirst.method)
+        takeRequest("POST", "/api/v1/sync/pull")
+        takeRequest("POST", "/api/v1/sync/pull")
         assertEquals(SyncStatus.FAILED_CONFLICT.wire, database.propertyDao().byLocalId(created.localId)?.syncStatus)
 
         propertyRepository.retryConflict(created.localId).getOrThrow()
@@ -392,9 +393,9 @@ class SyncEngineTest {
         )
         assertNotNull(database.pendingSyncOpDao().latestForLocal(created.localId)?.lastError)
         takeRequest("POST", "/api/v1/leases")
-        takeRequest("GET", "/api/v1/properties")
-        takeRequest("GET", "/api/v1/leases")
-        takeRequest("GET", "/api/v1/tenants")
+        takeRequest("POST", "/api/v1/sync/pull")
+        takeRequest("POST", "/api/v1/sync/pull")
+        takeRequest("POST", "/api/v1/sync/pull")
         Unit
     }
 
@@ -556,9 +557,9 @@ class SyncEngineTest {
         assertTrue(post.bodyText().contains("\"lease_id\":3"))
         assertTrue(post.bodyText().contains("\"property_id\":5"))
         assertTrue(post.bodyText().contains("\"contacts\""))
-        takeRequest("GET", "/api/v1/properties")
-        takeRequest("GET", "/api/v1/leases")
-        takeRequest("GET", "/api/v1/tenants")
+        takeRequest("POST", "/api/v1/sync/pull")
+        takeRequest("POST", "/api/v1/sync/pull")
+        takeRequest("POST", "/api/v1/sync/pull")
 
         val stored = database.tenantDao().fullByLocalId(created.localId)
         assertEquals(77, stored?.tenant?.serverId)
@@ -591,15 +592,15 @@ class SyncEngineTest {
         assertTrue(op.lastError.orEmpty().contains("ocupada"))
         assertEquals(0, op.retryCount)
         takeRequest("POST", "/api/v1/tenants")
-        takeRequest("GET", "/api/v1/properties")
-        takeRequest("GET", "/api/v1/leases")
-        takeRequest("GET", "/api/v1/tenants")
+        takeRequest("POST", "/api/v1/sync/pull")
+        takeRequest("POST", "/api/v1/sync/pull")
+        takeRequest("POST", "/api/v1/sync/pull")
 
         enqueuePullResponses()
         assertFalse(engine.sync())
-        takeRequest("GET", "/api/v1/properties")
-        takeRequest("GET", "/api/v1/leases")
-        takeRequest("GET", "/api/v1/tenants")
+        takeRequest("POST", "/api/v1/sync/pull")
+        takeRequest("POST", "/api/v1/sync/pull")
+        takeRequest("POST", "/api/v1/sync/pull")
         assertEquals(SyncStatus.FAILED_CONFLICT.wire, database.tenantDao().byLocalId(created.localId)?.syncStatus)
     }
 
@@ -616,9 +617,9 @@ class SyncEngineTest {
         enqueuePullResponses()
         assertFalse(engine.sync())
         takeRequest("POST", "/api/v1/tenants")
-        takeRequest("GET", "/api/v1/properties")
-        takeRequest("GET", "/api/v1/leases")
-        takeRequest("GET", "/api/v1/tenants")
+        takeRequest("POST", "/api/v1/sync/pull")
+        takeRequest("POST", "/api/v1/sync/pull")
+        takeRequest("POST", "/api/v1/sync/pull")
 
         tenantRepository.update(created.localId, sampleTenantDraft(name = "Inválido")).getOrThrow()
         server.enqueue(
@@ -631,9 +632,9 @@ class SyncEngineTest {
         enqueuePullResponses()
         assertFalse(engine.sync())
         takeRequest("PATCH", "/api/v1/tenants/40")
-        takeRequest("GET", "/api/v1/properties")
-        takeRequest("GET", "/api/v1/leases")
-        takeRequest("GET", "/api/v1/tenants")
+        takeRequest("POST", "/api/v1/sync/pull")
+        takeRequest("POST", "/api/v1/sync/pull")
+        takeRequest("POST", "/api/v1/sync/pull")
         assertEquals(
             SyncStatus.FAILED_CONFLICT.wire,
             database.tenantDao().byLocalId(created.localId)?.syncStatus,
@@ -659,9 +660,9 @@ class SyncEngineTest {
         enqueuePullResponses()
         assertFalse(engine.sync())
         takeRequest("POST", "/api/v1/tenants")
-        takeRequest("GET", "/api/v1/properties")
-        takeRequest("GET", "/api/v1/leases")
-        takeRequest("GET", "/api/v1/tenants")
+        takeRequest("POST", "/api/v1/sync/pull")
+        takeRequest("POST", "/api/v1/sync/pull")
+        takeRequest("POST", "/api/v1/sync/pull")
 
         tenantRepository.delete(created.localId).getOrThrow()
         assertNull(database.tenantDao().byLocalId(created.localId))
@@ -676,9 +677,9 @@ class SyncEngineTest {
         enqueuePullResponses()
         assertFalse(engine.sync())
         takeRequest("DELETE", "/api/v1/tenants/55")
-        takeRequest("GET", "/api/v1/properties")
-        takeRequest("GET", "/api/v1/leases")
-        takeRequest("GET", "/api/v1/tenants")
+        takeRequest("POST", "/api/v1/sync/pull")
+        takeRequest("POST", "/api/v1/sync/pull")
+        takeRequest("POST", "/api/v1/sync/pull")
 
         val restored = database.tenantDao().fullByLocalId(created.localId)
         assertEquals(SyncStatus.FAILED_CONFLICT.wire, restored?.tenant?.syncStatus)
@@ -693,7 +694,7 @@ class SyncEngineTest {
     private fun emptyPage(): MockResponse = MockResponse(
         code = 200,
         headers = jsonHeaders(),
-        body = """{"items":[],"total":0,"limit":200,"offset":0}""",
+        body = syncPullJson(),
     )
 
     private fun seedSyncedTenant(localId: String, serverId: Int, name: String = "Original") {
@@ -768,7 +769,7 @@ class SyncEngineTest {
                             )
                         }
                     }
-                    request.method == "GET" -> emptyPage()
+                    target.startsWith("/api/v1/sync/pull") && request.method == "POST" -> emptyPage()
                     else -> MockResponse(code = 404)
                 }
             }
@@ -833,7 +834,7 @@ class SyncEngineTest {
                             body = propertyJson(id = 77, name = "Editada en vuelo"),
                         )
                     }
-                    request.method == "GET" -> emptyPage()
+                    target.startsWith("/api/v1/sync/pull") && request.method == "POST" -> emptyPage()
                     else -> MockResponse(code = 404)
                 }
             }
@@ -941,7 +942,7 @@ class SyncEngineTest {
         val syncJob = async(Dispatchers.IO) { engine.sync() }
         assertTrue(postEntered.await(5, TimeUnit.SECONDS))
         val before = tokens.sessionId
-        RoomSessionLocalStore(database, tokens).clearLocalData()
+        RoomSessionLocalStore(database, tokens, syncState).clearLocalData()
         assertTrue(tokens.sessionId > before)
         releasePost.countDown()
         assertFalse(syncJob.await())
@@ -955,22 +956,23 @@ class SyncEngineTest {
     fun `respuesta de pull tras logout no repuebla inquilinos`() = runBlocking {
         val tenantsEntered = CountDownLatch(1)
         val releaseTenants = CountDownLatch(1)
+        val pulls = AtomicInteger(0)
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val target = request.target.orEmpty()
                 return when {
-                    target.startsWith("/api/v1/tenants") && request.method == "GET" -> {
+                    target == "/api/v1/sync/pull" && request.method == "POST" -> {
+                        if (pulls.incrementAndGet() < 3) return emptyPage()
                         tenantsEntered.countDown()
                         if (!releaseTenants.await(5, TimeUnit.SECONDS)) {
-                            throw AssertionError("No se liberó el GET de inquilinos")
+                            throw AssertionError("No se liberó el pull de inquilinos")
                         }
                         MockResponse(
                             code = 200,
                             headers = jsonHeaders(),
-                            body = """{"items":[${tenantJson(id = 31, name = "Remoto")}],"total":1,"limit":200,"offset":0}""",
+                            body = syncPullJson(tenantsJson = tenantJson(id = 31, name = "Remoto")),
                         )
                     }
-                    request.method == "GET" -> emptyPage()
                     else -> MockResponse(code = 404)
                 }
             }
@@ -978,12 +980,172 @@ class SyncEngineTest {
 
         val syncJob = async(Dispatchers.IO) { engine.sync() }
         assertTrue(tenantsEntered.await(5, TimeUnit.SECONDS))
-        RoomSessionLocalStore(database, tokens).clearLocalData()
+        RoomSessionLocalStore(database, tokens, syncState).clearLocalData()
         releaseTenants.countDown()
         assertFalse(syncJob.await())
 
         assertTrue(database.tenantDao().all().isEmpty())
         assertNull(database.tenantDao().byServerId(31))
+    }
+
+    @Test
+    fun `create con respuesta perdida y edicion envia create original y luego update con B`() = runBlocking {
+        val created = propertyRepository.create(
+            PropertyDraft(name = "Versión A", type = PropertyKind.APARTMENT),
+        ).getOrThrow()
+        val createOp = database.pendingSyncOpDao().allFifo().single()
+        propertyRepository.update(
+            created.localId,
+            PropertyDraft(name = "Versión B", type = PropertyKind.OFFICE),
+        ).getOrThrow()
+        val queued = database.pendingSyncOpDao().allFifo()
+        assertEquals(2, queued.size)
+        assertEquals(createOp.idempotencyKey, queued[0].idempotencyKey)
+        assertTrue(queued[1].idempotencyKey != createOp.idempotencyKey)
+        assertTrue(queued[0].payloadJson.contains("Versión A"))
+        assertTrue(queued[1].payloadJson.contains("Versión B"))
+        assertEquals(SyncStatus.PENDING_CREATE.wire, database.propertyDao().byLocalId(created.localId)?.syncStatus)
+
+        server.enqueue(
+            MockResponse(
+                code = 503,
+                headers = jsonHeaders(),
+                body = errorJson("UNAVAILABLE", "Servicio no disponible"),
+            ),
+        )
+        assertTrue(engine.sync())
+        val failedPost = takeRequest("POST", "/api/v1/properties")
+        assertEquals(createOp.idempotencyKey, failedPost.headers["Idempotency-Key"])
+        assertTrue(failedPost.bodyText().contains("Versión A"))
+        assertEquals(SyncStatus.PENDING_CREATE.wire, database.propertyDao().byLocalId(created.localId)?.syncStatus)
+        assertEquals(2, database.pendingSyncOpDao().allFifo().size)
+
+        server.enqueue(
+            MockResponse(
+                code = 201,
+                headers = jsonHeaders(),
+                body = propertyJson(id = 77, name = "Versión A"),
+            ),
+        )
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = propertyJson(id = 77, name = "Versión B"),
+            ),
+        )
+        enqueuePullResponses()
+
+        assertFalse(engine.sync())
+
+        val post = takeRequest("POST", "/api/v1/properties")
+        assertEquals(createOp.idempotencyKey, post.headers["Idempotency-Key"])
+        assertTrue(post.bodyText().contains("Versión A"))
+        val patch = takeRequest("PATCH", "/api/v1/properties/77")
+        assertTrue(patch.bodyText().contains("Versión B"))
+        takeRequest("POST", "/api/v1/sync/pull")
+        takeRequest("POST", "/api/v1/sync/pull")
+        takeRequest("POST", "/api/v1/sync/pull")
+
+        val final = database.propertyDao().byLocalId(created.localId)
+        assertEquals("Versión B", final?.name)
+        assertEquals(77, final?.serverId)
+        assertEquals(SyncStatus.SYNCED.wire, final?.syncStatus)
+        assertTrue(database.pendingSyncOpDao().allFifo().isEmpty())
+    }
+
+    @Test
+    fun `borrar propiedad durante create en vuelo encola DELETE con el snapshot del server`() = runBlocking {
+        val created = propertyRepository.create(
+            PropertyDraft(name = "Se borra", type = PropertyKind.GARAGE),
+        ).getOrThrow()
+        val postEntered = CountDownLatch(1)
+        val releasePost = CountDownLatch(1)
+        val deleteSeen = CountDownLatch(1)
+        val deleteTarget = java.util.concurrent.atomic.AtomicReference<String>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val target = request.target.orEmpty()
+                return when {
+                    target.startsWith("/api/v1/properties") && request.method == "POST" -> {
+                        postEntered.countDown()
+                        if (!releasePost.await(5, TimeUnit.SECONDS)) {
+                            throw AssertionError("No se liberó el POST de propiedades")
+                        }
+                        MockResponse(
+                            code = 201,
+                            headers = jsonHeaders(),
+                            body = propertyJson(id = 77, name = "Se borra"),
+                        )
+                    }
+                    target.startsWith("/api/v1/properties/77") && request.method == "DELETE" -> {
+                        deleteTarget.set(target)
+                        deleteSeen.countDown()
+                        MockResponse(code = 204)
+                    }
+                    target == "/api/v1/sync/pull" && request.method == "POST" -> emptyPage()
+                    else -> MockResponse(code = 404)
+                }
+            }
+        }
+
+        val syncJob = async(Dispatchers.IO) { engine.sync() }
+        assertTrue(postEntered.await(5, TimeUnit.SECONDS))
+        propertyRepository.delete(created.localId).getOrThrow()
+        assertNull(database.propertyDao().byLocalId(created.localId))
+        releasePost.countDown()
+        assertFalse(syncJob.await())
+
+        assertTrue(deleteSeen.await(5, TimeUnit.SECONDS))
+        assertEquals("/api/v1/properties/77", deleteTarget.get())
+        assertNull(database.propertyDao().byServerId(77))
+        assertTrue(database.pendingSyncOpDao().allFifo().isEmpty())
+    }
+
+    @Test
+    fun `borrar inquilino durante create en vuelo encola DELETE con el snapshot del server`() = runBlocking {
+        val created = tenantRepository.create(sampleTenantDraft(name = "Se borra")).getOrThrow()
+        val postEntered = CountDownLatch(1)
+        val releasePost = CountDownLatch(1)
+        val deleteSeen = CountDownLatch(1)
+        val deleteTarget = java.util.concurrent.atomic.AtomicReference<String>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val target = request.target.orEmpty()
+                return when {
+                    target.startsWith("/api/v1/tenants") && request.method == "POST" -> {
+                        postEntered.countDown()
+                        if (!releasePost.await(5, TimeUnit.SECONDS)) {
+                            throw AssertionError("No se liberó el POST de inquilinos")
+                        }
+                        MockResponse(
+                            code = 201,
+                            headers = jsonHeaders(),
+                            body = tenantJson(id = 77, name = "Se borra"),
+                        )
+                    }
+                    target.startsWith("/api/v1/tenants/77") && request.method == "DELETE" -> {
+                        deleteTarget.set(target)
+                        deleteSeen.countDown()
+                        MockResponse(code = 204)
+                    }
+                    target == "/api/v1/sync/pull" && request.method == "POST" -> emptyPage()
+                    else -> MockResponse(code = 404)
+                }
+            }
+        }
+
+        val syncJob = async(Dispatchers.IO) { engine.sync() }
+        assertTrue(postEntered.await(5, TimeUnit.SECONDS))
+        tenantRepository.delete(created.localId).getOrThrow()
+        assertNull(database.tenantDao().byLocalId(created.localId))
+        releasePost.countDown()
+        assertFalse(syncJob.await())
+
+        assertTrue(deleteSeen.await(5, TimeUnit.SECONDS))
+        assertEquals("/api/v1/tenants/77", deleteTarget.get())
+        assertNull(database.tenantDao().byServerId(77))
+        assertTrue(database.pendingSyncOpDao().allFifo().isEmpty())
     }
 
     @Test
@@ -1004,20 +1166,10 @@ class SyncEngineTest {
                     }
                     MockResponse(code = 201, headers = jsonHeaders(), body = propertyJson(id = 77))
                 }
-                request.target.startsWith("/api/v1/properties") -> MockResponse(
+                request.target.startsWith("/api/v1/sync/pull") && request.method == "POST" -> MockResponse(
                     code = 200,
                     headers = jsonHeaders(),
-                    body = """{"items":[],"total":0,"limit":200,"offset":0}""",
-                )
-                request.target.startsWith("/api/v1/leases") -> MockResponse(
-                    code = 200,
-                    headers = jsonHeaders(),
-                    body = """{"items":[],"total":0,"limit":200,"offset":0}""",
-                )
-                request.target.startsWith("/api/v1/tenants") -> MockResponse(
-                    code = 200,
-                    headers = jsonHeaders(),
-                    body = """{"items":[],"total":0,"limit":200,"offset":0}""",
+                    body = syncPullJson(),
                 )
                 else -> MockResponse(code = 404)
             }

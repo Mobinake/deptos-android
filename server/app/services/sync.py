@@ -28,7 +28,7 @@ from app.services import idempotency
 from app.services import leases as lease_service
 from app.services import properties as property_service
 from app.services import tenants as tenant_service
-from app.services.querying import overlap_cutoff
+from app.services.querying import lock_realm, overlap_cutoff
 
 _SYNC_PUSH_PATH = "/api/v1/sync/push"
 
@@ -67,40 +67,58 @@ def _apply_update(
     return _OperationResult(entity_id=entity_id)
 
 
-def pull_sync(db: Session, realm: Realm, since: datetime | None) -> SyncPullOut:
-    now = datetime.now(UTC)
-
-    property_query = select(Property).where(Property.realm_id == realm.id)
-    lease_query = select(Lease).where(Lease.realm_id == realm.id)
-    tenant_query = select(Tenant).where(Tenant.realm_id == realm.id)
-    tombstone_query = (
+def _removed_ids(
+    db: Session,
+    realm_id: int,
+    entity_type: str,
+    cutoff: datetime | None,
+) -> list[int]:
+    query = (
         select(SyncTombstone.entity_id)
         .distinct()
         .where(
-            SyncTombstone.realm_id == realm.id,
-            SyncTombstone.entity_type == "tenant",
+            SyncTombstone.realm_id == realm_id,
+            SyncTombstone.entity_type == entity_type,
         )
     )
+    if cutoff is not None:
+        query = query.where(SyncTombstone.deleted_at > cutoff)
+    return list(db.scalars(query.order_by(SyncTombstone.entity_id)).all())
+
+
+def pull_sync(db: Session, realm: Realm, since: datetime | None) -> SyncPullOut:
+    lock_realm(db, realm.id)
+
+    # why: el pull devuelve todo lo cambiado del realm sin paginar; paginar con
+    # offsets perdería filas entre páginas mientras hay mutaciones concurrentes
+    property_query = select(Property).where(Property.realm_id == realm.id)
+    lease_query = select(Lease).where(Lease.realm_id == realm.id)
+    tenant_query = select(Tenant).where(Tenant.realm_id == realm.id)
+    cutoff: datetime | None = None
     if since is not None:
         # why: el corte exacto puede saltear filas que commitean tarde — #11
         cutoff = overlap_cutoff(since)
         property_query = property_query.where(Property.updated_at > cutoff)
         lease_query = lease_query.where(Lease.updated_at > cutoff)
         tenant_query = tenant_query.where(Tenant.updated_at > cutoff)
-        tombstone_query = tombstone_query.where(SyncTombstone.deleted_at > cutoff)
 
     properties = list(db.scalars(property_query.order_by(Property.id)).all())
     leases = list(db.scalars(lease_query.order_by(Lease.id)).all())
     tenants = list(db.scalars(tenant_query.order_by(Tenant.id)).all())
-    removed_tenant_ids = list(
-        db.scalars(tombstone_query.order_by(SyncTombstone.entity_id)).all()
-    )
+    removed_property_ids = _removed_ids(db, realm.id, "property", cutoff)
+    removed_lease_ids = _removed_ids(db, realm.id, "lease", cutoff)
+    removed_tenant_ids = _removed_ids(db, realm.id, "tenant", cutoff)
+    # why: server_time se calcula con el lock del realm tomado, así toda
+    # mutación que commitee después tendrá updated_at >= server_time — #11
+    now = datetime.now(UTC)
 
     return SyncPullOut(
         server_time=utc_isoformat(now),
         properties=[property_service.to_property_out(item) for item in properties],
         leases=[lease_service.to_lease_out(item) for item in leases],
         tenants=tenant_service._serialize_tenants(db, tenants),
+        removed_property_ids=removed_property_ids,
+        removed_lease_ids=removed_lease_ids,
         removed_tenant_ids=removed_tenant_ids,
     )
 
@@ -213,6 +231,7 @@ def _error_message(exc: ValidationError) -> str:
 
 
 def push_sync(db: Session, realm: Realm, payload: SyncPushIn) -> SyncPushOut:
+    lock_realm(db, realm.id)
     results: list[SyncPushResultOut] = []
     for op in payload.operations:
         try:

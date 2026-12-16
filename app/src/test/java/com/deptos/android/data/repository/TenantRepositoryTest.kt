@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.deptos.android.core.network.ApiFailure
+import com.deptos.android.core.network.SessionTokens
 import com.deptos.android.data.local.DeptosDatabase
 import com.deptos.android.data.local.SecurityDepositEntity
 import com.deptos.android.data.local.TenantContactEntity
@@ -25,8 +26,8 @@ import com.deptos.android.testing.bodyText
 import com.deptos.android.testing.deptosApi
 import com.deptos.android.testing.errorJson
 import com.deptos.android.testing.jsonHeaders
+import com.deptos.android.testing.syncPullJson
 import com.deptos.android.testing.tenantJson
-import com.deptos.android.testing.tenantPageJson
 import com.deptos.android.testing.testJson
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
@@ -59,6 +60,7 @@ class TenantRepositoryTest {
     private lateinit var repository: DefaultTenantRepository
     private val trigger = RecordingSyncTrigger()
     private val syncState = MemorySyncStateStorage()
+    private val tokens = SessionTokens()
 
     @Before
     fun setUp() {
@@ -76,6 +78,7 @@ class TenantRepositoryTest {
             syncState = syncState,
             syncTrigger = trigger,
             json = testJson,
+            sessionTokens = tokens,
         )
     }
 
@@ -259,7 +262,7 @@ class TenantRepositoryTest {
     }
 
     @Test
-    fun `pull delta usa updated_since reemplaza hijos y preserva pendientes`() = runBlocking {
+    fun `pull sync usa since reemplaza hijos, aplica borrados remotos y preserva pendientes`() = runBlocking {
         syncState.setLastSyncAt(SyncEntityType.TENANT, "2026-12-01T00:00:00Z")
         seedTenant(
             localId = "local-22",
@@ -274,14 +277,21 @@ class TenantRepositoryTest {
             syncStatus = SyncStatus.PENDING_UPDATE.wire,
             contacts = listOf(TenantContactEntity(tenantLocalId = "local-33", name = "Pendiente")),
         )
+        seedTenant(
+            localId = "local-44",
+            serverId = 44,
+            name = "Borrar remoto",
+            contacts = listOf(TenantContactEntity(tenantLocalId = "local-44", name = "Hijo")),
+        )
         val twoContacts =
             """[{"id":1,"name":"Contacto A","email":null,"phone1":null,"phone2":null},{"id":2,"name":"Contacto B","email":null,"phone1":null,"phone2":null}]"""
         server.enqueue(
             MockResponse(
                 code = 200,
                 headers = jsonHeaders(),
-                body = tenantPageJson(
-                    tenantJson(
+                body = syncPullJson(
+                    serverTime = "2026-12-03T09:00:00Z",
+                    tenantsJson = tenantJson(
                         id = 22,
                         name = "Servidor 22",
                         contactsJson = twoContacts,
@@ -289,7 +299,7 @@ class TenantRepositoryTest {
                     ) + "," +
                         tenantJson(id = 33, name = "Servidor 33", contactsJson = "[]") + "," +
                         tenantJson(id = 11, name = "Nuevo servidor"),
-                    total = 3,
+                    removedTenantIds = listOf(33, 44),
                 ),
             ),
         )
@@ -297,10 +307,9 @@ class TenantRepositoryTest {
         repository.pullDelta().getOrThrow()
 
         val request = server.takeRequest()
-        assertEquals("GET", request.method)
-        assertTrue(request.target.orEmpty().startsWith("/api/v1/tenants?"))
-        assertTrue(request.target.orEmpty().contains("updated_since=2026-12-01"))
-        assertTrue(request.target.orEmpty().contains("limit=200"))
+        assertEquals("POST", request.method)
+        assertEquals("/api/v1/sync/pull", request.target)
+        assertTrue(request.bodyText().contains("\"since\":\"2026-12-01T00:00:00Z\""))
 
         val updated = database.tenantDao().fullByLocalId("local-22")
         assertEquals("Servidor 22", updated?.tenant?.name)
@@ -312,13 +321,76 @@ class TenantRepositoryTest {
         assertEquals("Local pendiente", pending?.tenant?.name)
         assertEquals(listOf("Pendiente"), pending?.contacts?.map { it.name })
         assertEquals(SyncStatus.PENDING_UPDATE.wire, pending?.tenant?.syncStatus)
+        assertNull(database.tenantDao().byLocalId("local-44"))
+        assertTrue(database.tenantDao().contactsFor("local-44").isEmpty())
 
         val pulled = database.tenantDao().byServerId(11)
         assertNotNull(pulled)
         assertEquals("Nuevo servidor", pulled?.name)
         assertNotNull(UUID.fromString(pulled?.localId))
         assertEquals("local-22", repository.findLocalIdByServerId(22))
-        assertEquals("2026-12-02T10:00:00Z", syncState.lastSyncAt(SyncEntityType.TENANT))
+        assertEquals("2026-12-03T09:00:00Z", syncState.lastSyncAt(SyncEntityType.TENANT))
+    }
+
+    @Test
+    fun `pull no resucita un inquilino con DELETE pendiente`() = runBlocking {
+        seedTenant(localId = "local-21", serverId = 21, name = "Borrar")
+        repository.delete("local-21").getOrThrow()
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = syncPullJson(
+                    tenantsJson = tenantJson(id = 21, name = "Borrar"),
+                    removedTenantIds = listOf(21),
+                ),
+            ),
+        )
+
+        repository.pullDelta().getOrThrow()
+
+        assertNull(database.tenantDao().byServerId(21))
+        assertEquals("DELETE", database.pendingSyncOpDao().allFifo().single().operation)
+    }
+
+    @Test
+    fun `editar inquilino con CREATE pendiente conserva el CREATE original y encola UPDATE`() = runBlocking {
+        val created = repository.create(
+            TenantDraft(
+                leaseId = 3,
+                name = "Original",
+                beginDate = "2026-01-01",
+                endDate = "2026-12-31",
+                properties = listOf(TenantPropertyDraft(propertyId = 5, rent = "100.00")),
+            ),
+        ).getOrThrow()
+        val createOp = database.pendingSyncOpDao().allFifo().single()
+
+        repository.update(
+            created.localId,
+            TenantDraft(
+                leaseId = 3,
+                name = "Editado",
+                beginDate = "2026-01-01",
+                endDate = "2026-12-31",
+                contacts = listOf(TenantContactDraft(name = "Contacto Nuevo")),
+                properties = listOf(TenantPropertyDraft(propertyId = 7, rent = "200.00")),
+            ),
+        ).getOrThrow()
+
+        val ops = database.pendingSyncOpDao().allFifo()
+        assertEquals(2, ops.size)
+        assertEquals("CREATE", ops[0].operation)
+        assertEquals(createOp.id, ops[0].id)
+        assertEquals(createOp.idempotencyKey, ops[0].idempotencyKey)
+        assertEquals(createOp.payloadJson, ops[0].payloadJson)
+        assertEquals("UPDATE", ops[1].operation)
+        assertTrue(ops[1].idempotencyKey != createOp.idempotencyKey)
+        assertTrue(ops[1].payloadJson.contains("Editado"))
+        assertTrue(ops[1].payloadJson.contains("\"property_id\":7"))
+        val stored = database.tenantDao().fullByLocalId(created.localId)
+        assertEquals(SyncStatus.PENDING_CREATE.wire, stored?.tenant?.syncStatus)
+        assertEquals(listOf("Contacto Nuevo"), stored?.contacts?.map { it.name })
     }
 
     @Test
@@ -542,6 +614,50 @@ class TenantRepositoryTest {
         assertEquals(key, retryRequest.headers["Idempotency-Key"])
         assertEquals(31, retry.id)
         assertEquals(1, database.tenantDao().fullByLocalId("local-21")?.deposits?.size)
+    }
+
+    @Test
+    fun `addDeposit descarta la escritura si cambio la generacion de sesion durante el request`() = runBlocking {
+        seedTenant(localId = "local-21", serverId = 21)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.target == "/api/v1/tenants/21/deposits") {
+                    entered.countDown()
+                    if (!release.await(5, TimeUnit.SECONDS)) {
+                        throw AssertionError("No se liberó el depósito")
+                    }
+                    return MockResponse(
+                        code = 201,
+                        headers = jsonHeaders(),
+                        body = """{"id":31,"kind":"entry","amount":"100000.00","date":"2026-01-05","payment_type":"transfer","reference":null,"created_at":"2026-01-05T10:00:00Z","updated_at":"2026-01-05T10:00:00Z"}""",
+                    )
+                }
+                return MockResponse(code = 404)
+            }
+        }
+
+        val job = async(Dispatchers.IO) {
+            repository.addDeposit(
+                "local-21",
+                SecurityDepositDraft(
+                    kind = SecurityDepositKind.ENTRY,
+                    amount = "100000.00",
+                    date = "2026-01-05",
+                    paymentType = PaymentType.TRANSFER,
+                ),
+                "key-deposito",
+            )
+        }
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        tokens.advanceSession()
+        release.countDown()
+        job.await()
+
+        val stored = database.tenantDao().fullByLocalId("local-21")
+        assertTrue(stored?.deposits.orEmpty().isEmpty())
+        assertEquals("0.00", stored?.tenant?.depositBalance)
     }
 
     @Test

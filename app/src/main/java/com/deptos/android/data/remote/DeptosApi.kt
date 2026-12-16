@@ -21,6 +21,8 @@ import com.deptos.android.data.remote.dto.RefreshRequestDto
 import com.deptos.android.data.remote.dto.SearchResultDto
 import com.deptos.android.data.remote.dto.SignupRequestDto
 import com.deptos.android.data.remote.dto.SignupStatusDto
+import com.deptos.android.data.remote.dto.SyncPullRequestDto
+import com.deptos.android.data.remote.dto.SyncPullResponseDto
 import com.deptos.android.data.remote.dto.TokenResponseDto
 import retrofit2.http.Body
 import retrofit2.http.DELETE
@@ -161,4 +163,7 @@ interface DeptosApi {
 
     @GET("api/v1/dashboard/contracts-near-renewal")
     suspend fun contractsNearRenewal(@Query("days") days: Int = 7): List<ContractNearRenewalDto>
+
+    @POST("api/v1/sync/pull")
+    suspend fun syncPull(@Body body: SyncPullRequestDto): SyncPullResponseDto
 }

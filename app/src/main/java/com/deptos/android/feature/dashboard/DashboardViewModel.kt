@@ -40,13 +40,19 @@ class DashboardViewModel @Inject constructor(
     private val tenantRepository: TenantRepository,
     private val auth: AuthGateway,
 ) : ViewModel() {
-    private val _uiState = MutableStateFlow(DashboardUiState(canWrite = canWrite()))
+    private val _uiState = MutableStateFlow(DashboardUiState(canWrite = canWrite(auth.state.value)))
     val uiState: StateFlow<DashboardUiState> = _uiState.asStateFlow()
 
     init {
         viewModelScope.launch {
             searchRepository.observeNearRenewal(DAYS).collect { contracts ->
                 _uiState.update { it.copy(contracts = contracts, loading = false) }
+            }
+        }
+        viewModelScope.launch {
+            auth.state.collect { state ->
+                val allowed = canWrite(state)
+                _uiState.update { it.copy(canWrite = allowed) }
             }
         }
     }
@@ -154,8 +160,8 @@ class DashboardViewModel @Inject constructor(
         _uiState.update { it.copy(renewedTenantName = null) }
     }
 
-    private fun canWrite(): Boolean {
-        val user = (auth.state.value as? SessionState.LoggedIn)?.user ?: return false
+    private fun canWrite(state: SessionState): Boolean {
+        val user = (state as? SessionState.LoggedIn)?.user ?: return false
         return user.hasPermission(Permissions.TENANT_WRITE)
     }
 

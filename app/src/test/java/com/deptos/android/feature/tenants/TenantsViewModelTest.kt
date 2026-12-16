@@ -51,11 +51,12 @@ class TenantsViewModelTest {
         repository: FakeTenantRepository,
         state: SessionState = SessionState.LoggedIn(ownerUser()),
         handle: SavedStateHandle = SavedStateHandle(),
+        gateway: FakeAuthGateway? = null,
     ) = TenantsViewModel(
         repository = repository,
         leaseRepository = FakeLeaseRepository(listOf(sampleLease(serverId = 3, name = "Mensual"))),
         propertyRepository = FakePropertyRepository(listOf(sampleProperty(serverId = 5, name = "Depto Centro"))),
-        auth = FakeAuthGateway(initialState = state),
+        auth = gateway ?: FakeAuthGateway(initialState = state),
         savedStateHandle = handle,
         json = testJson,
     )
@@ -350,5 +351,110 @@ class TenantsViewModelTest {
 
         viewModel.addDeposit("t1", draft.copy(amount = "200000.00"))
         assertTrue(repository.depositKeys[3] != firstKey)
+    }
+
+    @Test
+    fun `key de deposito sobrevive process death y usa monto canonico`() = runTest {
+        val repository = FakeTenantRepository(listOf(sampleTenant(localId = "t1", serverId = 21)))
+        repository.addDepositResult = Result.failure(
+            ApiFailure.Network(java.io.IOException("sin red")),
+        )
+        val handle = SavedStateHandle(mapOf("tenant_detail_local_id" to "t1"))
+        val first = viewModel(repository, handle = handle)
+        val draft = SecurityDepositDraft(
+            kind = SecurityDepositKind.ENTRY,
+            amount = "50.0",
+            date = "2026-01-05",
+            paymentType = PaymentType.CASH,
+        )
+
+        first.addDeposit("t1", draft)
+        val firstKey = repository.depositKeys[0]
+        assertTrue(!firstKey.isNullOrBlank())
+
+        val recreated = viewModel(repository, handle = handle)
+        recreated.addDeposit("t1", draft.copy(amount = "50.00"))
+        assertEquals(2, repository.depositKeys.size)
+        assertEquals(firstKey, repository.depositKeys[1])
+
+        repository.addDepositResult = null
+        recreated.addDeposit("t1", draft.copy(amount = "50.00"))
+        assertEquals(firstKey, repository.depositKeys[2])
+
+        recreated.addDeposit("t1", draft.copy(amount = "50.00"))
+        assertTrue(repository.depositKeys[3] != firstKey)
+    }
+
+    @Test
+    fun `cambiar de inquilino limpia la key de deposito guardada`() = runTest {
+        val repository = FakeTenantRepository(
+            listOf(
+                sampleTenant(localId = "t1", serverId = 21),
+                sampleTenant(localId = "t2", serverId = 22),
+            ),
+        )
+        repository.addDepositResult = Result.failure(
+            ApiFailure.Network(java.io.IOException("sin red")),
+        )
+        val viewModel = viewModel(repository)
+        viewModel.openDetail("t1")
+        val draft = SecurityDepositDraft(
+            kind = SecurityDepositKind.ENTRY,
+            amount = "50.00",
+            date = "2026-01-05",
+            paymentType = PaymentType.CASH,
+        )
+
+        viewModel.addDeposit("t1", draft)
+        val firstKey = repository.depositKeys[0]
+        viewModel.openDetail("t2")
+        viewModel.addDeposit("t2", draft)
+        assertEquals(2, repository.depositKeys.size)
+        assertTrue(repository.depositKeys[1] != firstKey)
+    }
+
+    @Test
+    fun `fechas anidadas invalidas impiden guardar el inquilino`() = runTest {
+        val repository = FakeTenantRepository()
+        val viewModel = viewModel(repository)
+        viewModel.openCreateForm()
+        viewModel.onFormChange(
+            validForm().copy(
+                properties = listOf(
+                    TenantPropertyForm(
+                        propertyId = "5",
+                        rent = "1500000.00",
+                        entryDate = "2026-02-30",
+                        exitDate = "2026-12-31",
+                        expenses = listOf(
+                            ExpenseForm(
+                                title = "Expensas",
+                                amount = "100000.00",
+                                beginDate = "2026-13-01",
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        viewModel.submit()
+
+        assertTrue(viewModel.uiState.value.propertyRentError)
+        assertTrue(repository.created.isEmpty())
+    }
+
+    @Test
+    fun `canWrite se actualiza cuando cambia el estado de auth`() = runTest {
+        val repository = FakeTenantRepository()
+        val gateway = FakeAuthGateway(initialState = SessionState.LoggedIn(collaboratorUser()))
+        val viewModel = viewModel(repository, gateway = gateway)
+        assertFalse(viewModel.uiState.value.canWrite)
+
+        gateway.setState(SessionState.LoggedIn(ownerUser()))
+        assertTrue(viewModel.uiState.value.canWrite)
+
+        gateway.setState(SessionState.LoggedOut)
+        assertFalse(viewModel.uiState.value.canWrite)
     }
 }

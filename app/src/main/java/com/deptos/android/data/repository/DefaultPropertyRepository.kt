@@ -11,6 +11,7 @@ import com.deptos.android.data.local.PendingSyncOpEntity
 import com.deptos.android.data.local.PropertyDao
 import com.deptos.android.data.remote.DeptosApi
 import com.deptos.android.data.remote.dto.PropertyDto
+import com.deptos.android.data.remote.dto.SyncPullRequestDto
 import com.deptos.android.domain.model.Property
 import com.deptos.android.domain.model.PropertyDraft
 import com.deptos.android.domain.model.PropertyKind
@@ -25,6 +26,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 @Singleton
 class DefaultPropertyRepository @Inject constructor(
@@ -77,13 +81,21 @@ class DefaultPropertyRepository @Inject constructor(
             )
             dao.upsert(changed)
             val payload = json.encodeToString(draft.toWriteDto())
-            val pending = opDao.latestForLocal(localId)
-            val operation = if (existing.serverId == null) SyncOperation.CREATE else SyncOperation.UPDATE
-            if (pending != null && pending.operation != SyncOperation.DELETE.wire) {
+            val ops = opDao.opsForLocal(localId)
+            val createOp = ops.firstOrNull { it.operation == SyncOperation.CREATE.wire }
+            val pending = ops.lastOrNull()
+            if (createOp != null) {
+                ops.lastOrNull { it.operation == SyncOperation.UPDATE.wire }?.let { stale ->
+                    opDao.deleteById(stale.id)
+                }
+                enqueue(localId, SyncOperation.UPDATE, payload, UUID.randomUUID().toString())
+            } else if (pending != null && pending.operation != SyncOperation.DELETE.wire) {
                 opDao.deleteById(pending.id)
+                val operation = if (existing.serverId == null) SyncOperation.CREATE else SyncOperation.UPDATE
                 enqueue(localId, operation, payload, pending.idempotencyKey)
             } else {
                 if (pending != null) opDao.deleteForLocal(localId)
+                val operation = if (existing.serverId == null) SyncOperation.CREATE else SyncOperation.UPDATE
                 enqueue(localId, operation, payload, UUID.randomUUID().toString())
             }
             changed
@@ -140,28 +152,28 @@ class DefaultPropertyRepository @Inject constructor(
     override suspend fun pullDelta(): Result<Unit> = localCall {
         val sessionId = sessionTokens.sessionId
         val since = syncState.lastSyncAt(SyncEntityType.PROPERTY)
-        var offset = 0
-        var maxUpdated: String? = null
-        while (true) {
+        val response = api.syncPull(SyncPullRequestDto(since = since))
+        if (sessionTokens.sessionId != sessionId) return@localCall
+        response.properties.forEach { dto ->
             if (sessionTokens.sessionId != sessionId) return@localCall
-            val page = api.properties(limit = PAGE_LIMIT, offset = offset, updatedSince = since)
-            if (sessionTokens.sessionId != sessionId) return@localCall
-            page.items.forEach { dto ->
-                if (sessionTokens.sessionId == sessionId) {
-                    maxUpdated = maxIso(maxUpdated, dto.updatedAt)
-                    upsertFromServer(dto)
-                }
-            }
-            offset += page.items.size
-            if (page.items.isEmpty() || offset >= page.total) break
+            upsertFromServer(dto, sessionId)
         }
-        if (sessionTokens.sessionId == sessionId) {
-            maxUpdated?.let { syncState.setLastSyncAt(SyncEntityType.PROPERTY, it) }
+        if (response.removedPropertyIds.isNotEmpty()) {
+            if (sessionTokens.sessionId != sessionId) return@localCall
+            db.withTransaction {
+                if (sessionTokens.sessionId != sessionId) return@withTransaction
+                response.removedPropertyIds.forEach { serverId -> removePulled(serverId) }
+            }
+        }
+        if (sessionTokens.sessionId == sessionId && response.serverTime.isNotBlank()) {
+            syncState.setLastSyncAt(SyncEntityType.PROPERTY, response.serverTime)
         }
     }
 
-    private suspend fun upsertFromServer(dto: PropertyDto) {
+    private suspend fun upsertFromServer(dto: PropertyDto, sessionId: Long) {
         db.withTransaction {
+            if (sessionTokens.sessionId != sessionId) return@withTransaction
+            if (hasPendingDelete(dto.id)) return@withTransaction
             val existing = dao.byServerId(dto.id)
             when {
                 existing == null -> dao.upsert(
@@ -170,11 +182,25 @@ class DefaultPropertyRepository @Inject constructor(
                 SyncStatus.fromWire(existing.syncStatus) == SyncStatus.SYNCED -> dao.upsert(
                     dto.toEntity(localId = existing.localId, syncStatus = SyncStatus.SYNCED),
                 )
-                // why: un registro con cambios locales pendientes o en conflicto no se pisa con el pull — #8
                 else -> Unit
             }
         }
     }
+
+    private suspend fun removePulled(serverId: Int) {
+        val existing = dao.byServerId(serverId) ?: return
+        if (SyncStatus.fromWire(existing.syncStatus) != SyncStatus.SYNCED) return
+        if (opDao.latestForLocal(existing.localId) != null) return
+        if (hasPendingDelete(serverId)) return
+        dao.deleteByLocalId(existing.localId)
+    }
+
+    private suspend fun hasPendingDelete(serverId: Int): Boolean =
+        opDao.pendingDeletes(SyncEntityType.PROPERTY.wire).any { op -> payloadId(op.payloadJson) == serverId }
+
+    private fun payloadId(payloadJson: String): Int? = runCatching {
+        json.parseToJsonElement(payloadJson).jsonObject["id"]?.jsonPrimitive?.intOrNull
+    }.getOrNull()
 
     private suspend fun enqueue(
         localId: String,

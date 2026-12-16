@@ -17,6 +17,7 @@ import com.deptos.android.domain.repository.PropertyRepository
 import com.deptos.android.domain.repository.TenantRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.math.BigDecimal
+import java.math.RoundingMode
 import java.time.LocalDate
 import java.util.UUID
 import javax.inject.Inject
@@ -70,14 +71,12 @@ class TenantsViewModel @Inject constructor(
 ) : ViewModel() {
     private var listJob: Job? = null
     private var detailJob: Job? = null
-    private var depositAttemptKey: String? = null
-    private var depositAttemptSignature: String? = null
 
     private val _uiState = MutableStateFlow(
         TenantsUiState(
             query = savedStateHandle[QUERY_KEY] ?: "",
             statusFilter = savedStateHandle.get<String>(STATUS_KEY)?.let(TenantStatus::fromWire),
-            canWrite = canWrite(),
+            canWrite = canWrite(auth.state.value),
             formVisible = savedStateHandle.get<Boolean>(FORM_VISIBLE_KEY) == true,
             editingLocalId = savedStateHandle[EDITING_KEY],
             form = restoreForm(),
@@ -88,6 +87,12 @@ class TenantsViewModel @Inject constructor(
 
     init {
         observeList()
+        viewModelScope.launch {
+            auth.state.collect { state ->
+                val allowed = canWrite(state)
+                _uiState.update { it.copy(canWrite = allowed) }
+            }
+        }
         val openLocalId = savedStateHandle.get<String>(OPEN_LOCAL_ID_KEY)?.takeIf { it.isNotBlank() }
         if (openLocalId != null) {
             savedStateHandle[OPEN_LOCAL_ID_KEY] = null
@@ -122,6 +127,7 @@ class TenantsViewModel @Inject constructor(
     fun openCreateForm() {
         val current = _uiState.value
         if (!current.canWrite || current.saving || current.deleting) return
+        clearDepositAttempt()
         val form = TenantForm()
         savedStateHandle[FORM_KEY] = json.encodeToString(form)
         savedStateHandle[FORM_VISIBLE_KEY] = true
@@ -143,6 +149,7 @@ class TenantsViewModel @Inject constructor(
     fun openEditForm(tenant: Tenant) {
         val current = _uiState.value
         if (!current.canWrite || current.saving || current.deleting) return
+        clearDepositAttempt()
         val form = tenant.toForm()
         savedStateHandle[FORM_KEY] = json.encodeToString(form)
         savedStateHandle[FORM_VISIBLE_KEY] = true
@@ -241,6 +248,10 @@ class TenantsViewModel @Inject constructor(
     fun openDetail(localId: String) {
         val current = _uiState.value
         if (current.saving || current.deleting) return
+        val storedSignature = savedStateHandle.get<String>(DEPOSIT_SIGNATURE_KEY)
+        if (storedSignature != null && !storedSignature.startsWith("$localId|")) {
+            clearDepositAttempt()
+        }
         savedStateHandle[DETAIL_KEY] = localId
         detailJob?.cancel()
         _uiState.update { it.copy(detailLocalId = localId, detail = null) }
@@ -254,6 +265,7 @@ class TenantsViewModel @Inject constructor(
     fun closeDetail() {
         val current = _uiState.value
         if (current.saving || current.deleting || current.renewing) return
+        clearDepositAttempt()
         detailJob?.cancel()
         savedStateHandle[DETAIL_KEY] = null
         _uiState.update { it.copy(detailLocalId = null, detail = null, pendingRenewLocalId = null) }
@@ -266,6 +278,7 @@ class TenantsViewModel @Inject constructor(
         viewModelScope.launch {
             repository.delete(localId)
                 .onSuccess {
+                    clearDepositAttempt()
                     detailJob?.cancel()
                     savedStateHandle[DETAIL_KEY] = null
                     _uiState.update { state ->
@@ -336,23 +349,24 @@ class TenantsViewModel @Inject constructor(
         val signature = listOf(
             tenantLocalId,
             draft.kind.wire,
-            draft.amount.trim(),
+            amount.setScale(2, RoundingMode.HALF_UP).toPlainString(),
             draft.date.trim(),
             draft.paymentType.wire,
             draft.reference.orEmpty().trim(),
         ).joinToString("|")
-        val key = if (depositAttemptSignature == signature) {
-            depositAttemptKey ?: UUID.randomUUID().toString()
+        val storedSignature = savedStateHandle.get<String>(DEPOSIT_SIGNATURE_KEY)
+        val storedKey = savedStateHandle.get<String>(DEPOSIT_KEY_KEY)
+        val key = if (storedSignature == signature && !storedKey.isNullOrBlank()) {
+            storedKey
         } else {
             UUID.randomUUID().toString()
         }
-        depositAttemptSignature = signature
-        depositAttemptKey = key
+        savedStateHandle[DEPOSIT_SIGNATURE_KEY] = signature
+        savedStateHandle[DEPOSIT_KEY_KEY] = key
         viewModelScope.launch {
             repository.addDeposit(tenantLocalId, draft, key)
                 .onSuccess {
-                    depositAttemptKey = null
-                    depositAttemptSignature = null
+                    clearDepositAttempt()
                     _uiState.update { it.copy(depositSaving = false, error = null) }
                 }
                 .onFailure { failure ->
@@ -410,11 +424,11 @@ class TenantsViewModel @Inject constructor(
             (property.rent.trim().ifEmpty { "0" }.toBigDecimalOrNull()?.let { it >= BigDecimal.ZERO } == true) &&
                 property.expenses.all { expense ->
                     expense.amount.trim().ifEmpty { "0" }.toBigDecimalOrNull()?.let { it >= BigDecimal.ZERO } == true &&
-                        expense.beginDate.trim().let { it.isEmpty() || DATE_REGEX.matches(it) } &&
-                        expense.endDate.trim().let { it.isEmpty() || DATE_REGEX.matches(it) }
+                        isValidOptionalDate(expense.beginDate) &&
+                        isValidOptionalDate(expense.endDate)
                 } &&
-                property.entryDate.trim().let { it.isEmpty() || DATE_REGEX.matches(it) } &&
-                property.exitDate.trim().let { it.isEmpty() || DATE_REGEX.matches(it) }
+                isValidOptionalDate(property.entryDate) &&
+                isValidOptionalDate(property.exitDate)
         }
         return Validation(
             nameError = form.name.isBlank(),
@@ -430,9 +444,20 @@ class TenantsViewModel @Inject constructor(
         )
     }
 
-    private fun canWrite(): Boolean {
-        val user = (auth.state.value as? SessionState.LoggedIn)?.user ?: return false
+    private fun isValidOptionalDate(raw: String): Boolean {
+        val value = raw.trim()
+        if (value.isEmpty()) return true
+        return DATE_REGEX.matches(value) && runCatching { LocalDate.parse(value) }.isSuccess
+    }
+
+    private fun canWrite(state: SessionState): Boolean {
+        val user = (state as? SessionState.LoggedIn)?.user ?: return false
         return user.hasPermission(Permissions.TENANT_WRITE)
+    }
+
+    private fun clearDepositAttempt() {
+        savedStateHandle[DEPOSIT_KEY_KEY] = null
+        savedStateHandle[DEPOSIT_SIGNATURE_KEY] = null
     }
 
     private fun TenantsUiState.clearedErrors(): TenantsUiState = copy(
@@ -473,6 +498,8 @@ class TenantsViewModel @Inject constructor(
         const val EDITING_KEY = "tenant_editing_local_id"
         const val DETAIL_KEY = "tenant_detail_local_id"
         const val OPEN_LOCAL_ID_KEY = "openLocalId"
+        const val DEPOSIT_KEY_KEY = "tenant_deposit_idempotency_key"
+        const val DEPOSIT_SIGNATURE_KEY = "tenant_deposit_idempotency_signature"
         val DATE_REGEX = Regex("^\\d{4}-\\d{2}-\\d{2}$")
         val MAX_VAT_RATIO = BigDecimal("9999.99")
     }

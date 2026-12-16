@@ -20,6 +20,8 @@ class SyncPullOut(BaseModel):
     properties: list[PropertyOut]
     leases: list[LeaseOut]
     tenants: list[TenantOut]
+    removed_property_ids: list[int] = Field(default_factory=list)
+    removed_lease_ids: list[int] = Field(default_factory=list)
     removed_tenant_ids: list[int] = Field(default_factory=list)
 
 

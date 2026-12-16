@@ -37,6 +37,10 @@ interface SyncStateStorage {
 
     suspend fun setLastSyncAt(entityType: SyncEntityType, value: String)
 
+    suspend fun clear(entityType: SyncEntityType) {
+        clear()
+    }
+
     suspend fun clear()
 }
 
@@ -100,6 +104,10 @@ class SyncStateStore @Inject constructor(
 
     override suspend fun setLastSyncAt(entityType: SyncEntityType, value: String) {
         context.settingsDataStore.edit { it[keyFor(entityType)] = value }
+    }
+
+    override suspend fun clear(entityType: SyncEntityType) {
+        context.settingsDataStore.edit { it.remove(keyFor(entityType)) }
     }
 
     override suspend fun clear() {

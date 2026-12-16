@@ -202,6 +202,12 @@ interface PendingSyncOpDao {
     @Query("DELETE FROM pending_sync_ops WHERE local_id = :localId")
     suspend fun deleteForLocal(localId: String)
 
+    @Query("SELECT * FROM pending_sync_ops WHERE local_id = :localId ORDER BY id ASC")
+    suspend fun opsForLocal(localId: String): List<PendingSyncOpEntity>
+
+    @Query("SELECT * FROM pending_sync_ops WHERE entity_type = :entityType AND operation = 'DELETE'")
+    suspend fun pendingDeletes(entityType: String): List<PendingSyncOpEntity>
+
     @Query("DELETE FROM pending_sync_ops")
     suspend fun clear()
 }
