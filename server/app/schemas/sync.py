@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.schemas.lease import LeaseOut
 from app.schemas.property import PropertyOut
+from app.schemas.rent import RentSummaryOut
 from app.schemas.tenant import TenantOut
 
 EntityType = Literal["property", "lease", "tenant"]
@@ -20,9 +21,11 @@ class SyncPullOut(BaseModel):
     properties: list[PropertyOut]
     leases: list[LeaseOut]
     tenants: list[TenantOut]
+    rents: list[RentSummaryOut] = Field(default_factory=list)
     removed_property_ids: list[int] = Field(default_factory=list)
     removed_lease_ids: list[int] = Field(default_factory=list)
     removed_tenant_ids: list[int] = Field(default_factory=list)
+    removed_rent_ids: list[int] = Field(default_factory=list)
 
 
 class SyncPushOpIn(BaseModel):

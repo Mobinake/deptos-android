@@ -5,6 +5,14 @@ from app.models.login_attempt import LoginAttempt
 from app.models.property import Property, PropertyKind
 from app.models.realm import Realm
 from app.models.refresh_token import RefreshToken
+from app.models.rent import (
+    Rent,
+    RentLineItem,
+    RentLineKind,
+    RentLineSource,
+    RentPayment,
+    RentStatus,
+)
 from app.models.sync_tombstone import SyncTombstone
 from app.models.tenant import (
     PaymentType,
@@ -28,6 +36,12 @@ __all__ = [
     "Realm",
     "RealmRole",
     "RefreshToken",
+    "Rent",
+    "RentLineItem",
+    "RentLineKind",
+    "RentLineSource",
+    "RentPayment",
+    "RentStatus",
     "SecurityDepositEntry",
     "SecurityDepositKind",
     "SyncTombstone",

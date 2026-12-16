@@ -31,6 +31,7 @@ from app.schemas.tenant import (
     TenantPropertyOut,
 )
 from app.services import idempotency
+from app.services import rents as rent_service
 from app.services.querying import like_pattern, lock_realm, overlap_cutoff
 from app.services.tombstones import record_tombstone
 
@@ -350,7 +351,7 @@ def create_tenant(
         if replayed is not None:
             return replayed
 
-    _get_realm_lease(db, realm, payload.lease_id)
+    lease = _get_realm_lease(db, realm, payload.lease_id)
     for assignment in payload.properties:
         _get_realm_property(db, realm, assignment.property_id)
 
@@ -375,11 +376,21 @@ def create_tenant(
         db.flush()
         for contact in payload.contacts:
             db.add(TenantContact(tenant_id=tenant.id, **contact.model_dump()))
+        created_properties: list[TenantProperty] = []
         for assignment in payload.properties:
             data = assignment.model_dump(exclude={"expenses"})
             data["expenses"] = _serialize_expenses(assignment.expenses)
-            db.add(TenantProperty(tenant_id=tenant.id, **data))
+            tenant_property = TenantProperty(tenant_id=tenant.id, **data)
+            db.add(tenant_property)
+            created_properties.append(tenant_property)
         db.flush()
+        rent_service.sync_tenant_rents(
+            db,
+            realm,
+            tenant,
+            lease=lease,
+            tenant_properties=created_properties,
+        )
         body = to_tenant_out(db, tenant).model_dump(mode="json")
         if idempotency_request is not None:
             idempotency.record(
@@ -415,8 +426,7 @@ def update_tenant(
     tenant = _get_tenant_for_update(db, realm, tenant_id)
     updates = payload.model_dump(exclude_unset=True)
 
-    if "lease_id" in updates:
-        _get_realm_lease(db, realm, updates["lease_id"])
+    lease = _get_realm_lease(db, realm, updates.get("lease_id", tenant.lease_id))
     if "properties" in updates:
         for item in payload.properties or []:
             _get_realm_property(db, realm, item.property_id)
@@ -455,6 +465,13 @@ def update_tenant(
         termination_date=candidate_termination,
         assignments=assignments,
     )
+    rent_service.validate_tenant_rent_range(
+        db,
+        tenant.id,
+        candidate_begin,
+        candidate_end,
+        LeaseTimeRange(lease.time_range),
+    )
 
     for field, value in updates.items():
         if field in {"contacts", "properties"}:
@@ -474,6 +491,7 @@ def update_tenant(
 
     tenant.updated_at = datetime.now(UTC)
     db.flush()
+    rent_service.sync_tenant_rents(db, realm, tenant)
     result = to_tenant_out(db, tenant)
     if commit:
         db.commit()
@@ -504,7 +522,13 @@ def delete_tenant(
             "El inquilino tiene movimientos de depósito registrados.",
             code="CONFLICT_TENANT_HAS_DEPOSITS",
         )
+    if rent_service.tenant_has_rent_payments(db, tenant.id):
+        raise ConflictError(
+            "El inquilino tiene pagos de alquiler registrados.",
+            code="CONFLICT_TENANT_HAS_PAYMENTS",
+        )
     record_tombstone(db, realm.id, "tenant", tenant.id)
+    rent_service.delete_tenant_rents(db, realm.id, tenant.id)
     db.execute(delete(TenantContact).where(TenantContact.tenant_id == tenant.id))
     db.execute(delete(TenantProperty).where(TenantProperty.tenant_id == tenant.id))
     db.delete(tenant)
@@ -632,6 +656,13 @@ def renew_tenant(
     tenant.last_renewed_at = now
     tenant.updated_at = now
     db.flush()
+    rent_service.sync_tenant_rents(
+        db,
+        realm,
+        tenant,
+        lease=lease,
+        tenant_properties=existing,
+    )
     body = to_tenant_out(db, tenant).model_dump(mode="json")
     if idempotency_request is not None:
         idempotency.record(
