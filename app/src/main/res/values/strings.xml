@@ -41,6 +41,8 @@
     <string name="nav_organization">Organización</string>
     <string name="nav_access">Acceso</string>
     <string name="nav_settings">Ajustes</string>
+    <string name="nav_dashboard">Vencimientos</string>
+    <string name="nav_search">Buscar</string>
     <string name="nav_open_menu">Abrir menú</string>
 
     <string name="placeholder_properties_title">Propiedades</string>
@@ -305,4 +307,29 @@
     <string name="tenant_payment_cheque">Cheque</string>
     <string name="tenant_payment_direct_debit">Débito automático</string>
     <string name="tenant_payment_other">Otro</string>
+
+    <string name="search_hint">Buscar propiedades, plantillas o inquilinos</string>
+    <string name="search_submit">Buscar</string>
+    <string name="search_section_properties">Propiedades (%1$d)</string>
+    <string name="search_section_leases">Plantillas (%1$d)</string>
+    <string name="search_section_tenants">Inquilinos (%1$d)</string>
+    <string name="search_empty">Sin resultados para tu búsqueda.</string>
+    <string name="search_retry">Reintentar</string>
+    <string name="search_clear">Cerrar</string>
+
+    <string name="dashboard_refresh">Refrescar</string>
+    <string name="dashboard_refreshing">Actualizando…</string>
+    <string name="dashboard_empty">No hay contratos próximos a vencer.</string>
+    <string name="dashboard_days_remaining">Vence en %1$d días</string>
+    <string name="dashboard_days_remaining_today">Vence hoy</string>
+    <string name="dashboard_end_date">Fin: %1$s</string>
+    <string name="dashboard_reference">Ref: %1$s</string>
+    <string name="dashboard_properties">Propiedades: %1$s</string>
+    <string name="dashboard_renew">Renovar</string>
+    <string name="dashboard_renewing">Renovando…</string>
+    <string name="dashboard_view">Ver ficha</string>
+    <string name="dashboard_renew_confirm">¿Renovar el contrato de %1$s?</string>
+    <string name="dashboard_renew_confirm_button">Renovar</string>
+    <string name="dashboard_cancel">Cancelar</string>
+    <string name="dashboard_renewed">Contrato renovado.</string>
 </resources>

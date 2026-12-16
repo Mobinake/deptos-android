@@ -2,7 +2,7 @@
 
 Especificación del contrato HTTP JSON entre el cliente Android (`app/`) y el backend FastAPI (`server/`).
 
-> **Estado en Fase 1:** están implementados `GET /health`, `GET /api/v1/info`, Auth (`/api/v1/auth/*`), Organización y miembros (`/api/v1/realm*`), Propiedades (`/api/v1/properties*`), Plantillas de Contrato (`/api/v1/leases*`) y Checklist (`/api/v1/todos`). Las secciones de Fases 2–4 (inquilinos, alquileres, dashboard, documentos, correos y sync) son contrato objetivo.
+> **Estado en Fase 2:** están implementados `GET /health`, `GET /api/v1/info`, Auth (`/api/v1/auth/*`), Organización y miembros (`/api/v1/realm*`), Propiedades (`/api/v1/properties*`), Plantillas de Contrato (`/api/v1/leases*`), Checklist (`/api/v1/todos`), Inquilinos y contactos (`/api/v1/tenants*`), Depósitos en Garantía (`/api/v1/tenants/{id}/deposits`), Renovación (`/api/v1/tenants/{id}/renew`), Buscador global (`GET /api/v1/search`), Contratos próximos a vencer (`GET /api/v1/dashboard/contracts-near-renewal`) y Sync (`POST /api/v1/sync/pull`, `POST /api/v1/sync/push`). Las secciones de Fases 3–4 (alquileres y pagos, terminación con liquidación, dashboard completo, contabilidad, documentos y correos) son contrato objetivo.
 
 ---
 
@@ -117,6 +117,7 @@ Códigos HTTP esperados:
 
 | Método | Ruta | Permiso | Descripción |
 | :--- | :--- | :--- | :--- |
+| `GET` | `/api/v1/dashboard/contracts-near-renewal` | `dashboard.view` | Contratos activos que vencen entre hoy y hoy + `days` (default 7): `tenant_id`, `tenant_name`, `reference`, `end_date`, `days_remaining`, `property_ids`, `property_names`. |
 | `GET` | `/api/v1/dashboard/summary` | `dashboard.view` | Conteo de propiedades, ocupación, contratos por vencer (`near-renewal`), cobrado/pendiente del mes y top morosos (`?year=&month=`). |
 | `GET` | `/api/v1/dashboard/activity/{year}` | `dashboard.view` | Grilla de actividad anual por inquilino y mes (12 períodos). |
 | `GET` | `/api/v1/accounting/{year}` | `accounting.view` | Movimientos consolidados anuales (pagos, expensas, saldos, depósitos). |

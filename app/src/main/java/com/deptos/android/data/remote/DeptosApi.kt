@@ -1,6 +1,7 @@
 package com.deptos.android.data.remote
 
 import com.deptos.android.data.remote.dto.ChangePasswordRequestDto
+import com.deptos.android.data.remote.dto.ContractNearRenewalDto
 import com.deptos.android.data.remote.dto.LeaseDto
 import com.deptos.android.data.remote.dto.LeaseWriteDto
 import com.deptos.android.data.remote.dto.LoginRequestDto
@@ -17,6 +18,7 @@ import com.deptos.android.data.remote.dto.TenantWriteDto
 import com.deptos.android.data.remote.dto.RealmDto
 import com.deptos.android.data.remote.dto.RealmUpdateDto
 import com.deptos.android.data.remote.dto.RefreshRequestDto
+import com.deptos.android.data.remote.dto.SearchResultDto
 import com.deptos.android.data.remote.dto.SignupRequestDto
 import com.deptos.android.data.remote.dto.SignupStatusDto
 import com.deptos.android.data.remote.dto.TokenResponseDto
@@ -149,4 +151,13 @@ interface DeptosApi {
 
     @POST("api/v1/tenants/{id}/renew")
     suspend fun renewTenant(@Path("id") id: Int): TenantDto
+
+    @GET("api/v1/search")
+    suspend fun search(
+        @Query("q") q: String,
+        @Query("limit") limit: Int = 10,
+    ): SearchResultDto
+
+    @GET("api/v1/dashboard/contracts-near-renewal")
+    suspend fun contractsNearRenewal(@Query("days") days: Int = 7): List<ContractNearRenewalDto>
 }

@@ -15,10 +15,10 @@ Plan incremental por fases para construir el cliente Android nativo (`app/`) y e
 - [x] **#7 — Bloque 03 (Server)**: CRUD de `properties` (`PROPERTY_KINDS`, estado ocupado/vacante), `leases` (periodicidad y `auto_renew`), checklist `/todos`, `updated_since` e `Idempotency-Key`.
 - [x] **#8 — Bloque 04 (Android)**: Módulos Offline-First de Propiedades y Plantillas de Contratos sobre Room SSOT + cola `PendingSyncOpEntity` + `SyncWorker` (`WorkManager`) y manejo de conflictos `409`.
 
-## Fase 2 — Inquilinos, Depósitos en Garantía, Renovaciones y Buscador
-- [ ] **#9 — Bloque 05 (Server)**: CRUD de `tenants` + `tenant_contacts` + `tenant_properties`, movimientos de Depósito en Garantía (`security_deposit` y `security_deposit_refund`), renovación de contratos preservando `vat_ratio` y `discount`, y `/sync/pull` + `/sync/push`.
-- [ ] **#10 — Bloque 06 (Android)**: Ficha completa de Inquilino offline-first (contactos, propiedades asignadas con renta/expensas, depósitos en garantía y renovación).
-- [ ] **#11 — Bloque 07 (Server + Android)**: Buscador global (`Room` + `GET /api/v1/search`) y alertas de contratos próximos a vencer (`near-renewal`).
+## Fase 2 — Inquilinos, Depósitos en Garantía, Renovaciones y Buscador *(Completada)*
+- [x] **#9 — Bloque 05 (Server)**: CRUD de `tenants` + `tenant_contacts` + `tenant_properties`, movimientos de Depósito en Garantía (`security_deposit` y `security_deposit_refund`), renovación de contratos preservando `vat_ratio` y `discount`, y `/sync/pull` + `/sync/push`.
+- [x] **#10 — Bloque 06 (Android)**: Ficha completa de Inquilino offline-first (contactos, propiedades asignadas con renta/expensas, depósitos en garantía y renovación).
+- [x] **#11 — Bloque 07 (Server + Android)**: Buscador global (`Room` + `GET /api/v1/search`) y alertas de contratos próximos a vencer (`near-renewal`).
 
 ## Fase 3 — Alquileres, Motor de Cálculo de Saldos y Pagos
 - [ ] **#12 — Bloque 08 (Server)**: Pipeline determinista de 7 pasos en `Decimal` (`base` → `debts` → `discounts` → `vats` → `balance` → `payments` → `total`), generación/recálculo en cascada y registro/edición de pagos con `Idempotency-Key`.

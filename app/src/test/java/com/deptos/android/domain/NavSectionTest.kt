@@ -78,4 +78,26 @@ class NavSectionTest {
         assertFalse(NavSection.ACCESS.isVisibleFor(soloLectura))
         assertTrue(soloLectura.hasPermission(Permissions.REALM_VIEW))
     }
+
+    @Test
+    fun `dashboard requiere dashboard_view y busqueda requiere realm_view`() {
+        val conDashboard = UserAccount(
+            id = 6,
+            email = "dashboard@deptos.test",
+            role = RealmRole.COLLABORATOR,
+            permissions = setOf(Permissions.DASHBOARD_VIEW),
+        )
+        val conRealmView = UserAccount(
+            id = 7,
+            email = "busqueda@deptos.test",
+            role = RealmRole.COLLABORATOR,
+            permissions = setOf(Permissions.REALM_VIEW),
+        )
+
+        assertTrue(NavSection.DASHBOARD.isVisibleFor(conDashboard))
+        assertFalse(NavSection.SEARCH.isVisibleFor(conDashboard))
+        assertTrue(NavSection.SEARCH.isVisibleFor(conRealmView))
+        assertFalse(NavSection.DASHBOARD.isVisibleFor(conRealmView))
+        assertTrue(NavSection.DASHBOARD.isVisibleFor(collaboratorUser()))
+    }
 }

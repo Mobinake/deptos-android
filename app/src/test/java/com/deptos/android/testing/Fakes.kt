@@ -15,6 +15,7 @@ import com.deptos.android.core.sync.SyncTrigger
 import com.deptos.android.domain.model.Address
 import com.deptos.android.domain.model.BankInfo
 import com.deptos.android.domain.model.CompanyInfo
+import com.deptos.android.domain.model.ContractNearRenewal
 import com.deptos.android.domain.model.Lease
 import com.deptos.android.domain.model.LeaseDraft
 import com.deptos.android.domain.model.LeaseTimeRange
@@ -28,6 +29,7 @@ import com.deptos.android.domain.model.Property
 import com.deptos.android.domain.model.PropertyDraft
 import com.deptos.android.domain.model.PropertyKind
 import com.deptos.android.domain.model.RealmRole
+import com.deptos.android.domain.model.SearchResults
 import com.deptos.android.domain.model.SecurityDeposit
 import com.deptos.android.domain.model.SecurityDepositDraft
 import com.deptos.android.domain.model.SecurityDepositKind
@@ -45,6 +47,7 @@ import com.deptos.android.domain.model.UserAccount
 import com.deptos.android.domain.repository.LeaseRepository
 import com.deptos.android.domain.repository.PropertyRepository
 import com.deptos.android.domain.repository.RealmRepository
+import com.deptos.android.domain.repository.SearchRepository
 import com.deptos.android.domain.repository.TenantRepository
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
@@ -209,6 +212,7 @@ fun collaboratorUser(id: Int = 2, realmId: Int = 10): UserAccount = UserAccount(
         Permissions.PROPERTY_VIEW,
         Permissions.LEASE_VIEW,
         Permissions.TENANT_VIEW,
+        Permissions.DASHBOARD_VIEW,
     ),
 )
 
@@ -806,4 +810,46 @@ class FakeTenantRepository(initial: List<Tenant> = emptyList()) : TenantReposito
     }
 
     override suspend fun pullDelta(): Result<Unit> = Result.success(Unit)
+}
+
+class FakeSearchRepository(
+    initialLocal: SearchResults = SearchResults(),
+    initialNear: List<ContractNearRenewal> = emptyList(),
+) : SearchRepository {
+    private val localState = MutableStateFlow(initialLocal)
+    private val nearState = MutableStateFlow(initialNear)
+    val observedQueries = mutableListOf<String>()
+    val remoteCalls = mutableListOf<String>()
+    val refreshCalls = mutableListOf<Int>()
+    var remoteResult: Result<SearchResults> = Result.success(SearchResults())
+    var refreshResult: Result<List<ContractNearRenewal>>? = null
+    var remoteGate: CompletableDeferred<Unit>? = null
+
+    override fun observeLocalResults(query: String): Flow<SearchResults> {
+        observedQueries += query
+        return localState
+    }
+
+    override suspend fun searchRemote(query: String): Result<SearchResults> {
+        remoteCalls += query
+        remoteGate?.await()
+        return remoteResult
+    }
+
+    override fun observeNearRenewal(days: Int): Flow<List<ContractNearRenewal>> = nearState
+
+    override suspend fun refreshNearRenewal(days: Int): Result<List<ContractNearRenewal>> {
+        refreshCalls += days
+        val result = refreshResult ?: Result.success(nearState.value)
+        result.getOrNull()?.let { nearState.value = it }
+        return result
+    }
+
+    fun setLocal(results: SearchResults) {
+        localState.value = results
+    }
+
+    fun setNear(contracts: List<ContractNearRenewal>) {
+        nearState.value = contracts
+    }
 }

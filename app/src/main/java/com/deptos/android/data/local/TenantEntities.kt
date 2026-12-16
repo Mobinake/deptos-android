@@ -166,6 +166,33 @@ interface TenantDao {
     @Query("SELECT * FROM tenants ORDER BY name COLLATE NOCASE ASC")
     suspend fun all(): List<TenantEntity>
 
+    @Query(
+        """
+        SELECT * FROM tenants
+        WHERE name LIKE '%' || :query || '%' COLLATE NOCASE
+           OR IFNULL(reference, '') LIKE '%' || :query || '%' COLLATE NOCASE
+           OR IFNULL(company, '') LIKE '%' || :query || '%' COLLATE NOCASE
+           OR IFNULL(city, '') LIKE '%' || :query || '%' COLLATE NOCASE
+           OR IFNULL(tax_id, '') LIKE '%' || :query || '%' COLLATE NOCASE
+        ORDER BY name COLLATE NOCASE ASC
+        LIMIT :limit
+        """,
+    )
+    fun search(query: String, limit: Int): Flow<List<TenantEntity>>
+
+    @Transaction
+    @Query(
+        """
+        SELECT * FROM tenants
+        WHERE status = 'active'
+          AND termination_date IS NULL
+          AND end_date >= :fromDate
+          AND end_date <= :toDate
+        ORDER BY end_date ASC, name COLLATE NOCASE ASC
+        """,
+    )
+    fun observeNearRenewal(fromDate: String, toDate: String): Flow<List<TenantWithChildren>>
+
     @Upsert
     suspend fun upsert(entity: TenantEntity)
 

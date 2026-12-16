@@ -353,6 +353,78 @@ internal fun TenantWithChildren.toServerDto(): TenantDto = TenantDto(
     updatedAt = tenant.updatedAt,
 )
 
+internal fun TenantDto.toDomain(): Tenant = Tenant(
+    localId = "remote-$id",
+    serverId = id,
+    reference = reference,
+    leaseId = leaseId,
+    name = name,
+    isCompany = isCompany,
+    company = company,
+    manager = manager,
+    legalForm = legalForm,
+    taxId = taxId,
+    capital = capital,
+    street1 = street1,
+    street2 = street2,
+    zipCode = zipCode,
+    city = city,
+    state = state,
+    country = country,
+    beginDate = beginDate,
+    endDate = endDate,
+    terminationDate = terminationDate,
+    isVat = isVat,
+    vatRatio = vatRatio,
+    discount = discount,
+    expectedSecurityDeposit = expectedSecurityDeposit,
+    renewalCount = renewalCount,
+    lastRenewedAt = lastRenewedAt,
+    status = TenantStatus.fromWire(status),
+    contacts = contacts.map { contact ->
+        TenantContact(
+            id = contact.id,
+            name = contact.name,
+            email = contact.email,
+            phone1 = contact.phone1,
+            phone2 = contact.phone2,
+        )
+    },
+    properties = properties.map { property ->
+        TenantProperty(
+            id = property.id,
+            propertyId = property.propertyId,
+            rent = property.rent,
+            expenses = property.expenses.map { expense ->
+                Expense(
+                    title = expense.title,
+                    amount = expense.amount,
+                    beginDate = expense.beginDate,
+                    endDate = expense.endDate,
+                )
+            },
+            entryDate = property.entryDate,
+            exitDate = property.exitDate,
+        )
+    },
+    deposits = deposits.map { deposit ->
+        SecurityDeposit(
+            id = deposit.id,
+            kind = SecurityDepositKind.fromWire(deposit.kind),
+            amount = deposit.amount,
+            date = deposit.date,
+            paymentType = PaymentType.fromWire(deposit.paymentType),
+            reference = deposit.reference,
+            createdAt = deposit.createdAt,
+            updatedAt = deposit.updatedAt,
+        )
+    },
+    depositBalance = depositBalance,
+    syncStatus = SyncStatus.SYNCED,
+    createdAt = createdAt,
+    updatedAt = updatedAt,
+)
+
 internal fun TenantDto.toEntity(localId: String, syncStatus: SyncStatus): TenantEntity = TenantEntity(
     localId = localId,
     serverId = id,

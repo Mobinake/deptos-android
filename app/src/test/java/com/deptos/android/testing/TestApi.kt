@@ -157,3 +157,44 @@ fun tenantJson(
 
 fun tenantPageJson(items: String, total: Int = if (items.isBlank()) 0 else 1): String =
     """{"items":[$items],"total":$total,"limit":200,"offset":0}"""
+
+fun propertyJson(
+    id: Int = 5,
+    name: String = "Depto Centro",
+    city: String? = "Asunción",
+): String {
+    val cityJson = if (city == null) "null" else "\"$city\""
+    return """{"id":$id,"name":"$name","type":"apartment","description":null,"city":$cityJson,"status":"vacant"}"""
+}
+
+fun leaseJson(
+    id: Int = 3,
+    name: String = "Mensual",
+    description: String? = null,
+): String {
+    val descriptionJson = if (description == null) "null" else "\"$description\""
+    return """{"id":$id,"name":"$name","description":$descriptionJson,"number_of_terms":12,"time_range":"months","active":true,"auto_renew":false}"""
+}
+
+fun searchJson(
+    q: String,
+    propertiesJson: String = "",
+    leasesJson: String = "",
+    tenantsJson: String = "",
+): String =
+    """{"q":"$q","properties":[$propertiesJson],"leases":[$leasesJson],"tenants":[$tenantsJson]}"""
+
+fun contractNearRenewalJson(
+    tenantId: Int,
+    tenantName: String,
+    endDate: String,
+    daysRemaining: Int,
+    reference: String? = "REF-$tenantId",
+    propertyIds: List<Int> = emptyList(),
+    propertyNames: List<String> = emptyList(),
+): String {
+    val referenceJson = if (reference == null) "null" else "\"$reference\""
+    val ids = propertyIds.joinToString(",")
+    val names = propertyNames.joinToString(",") { "\"$it\"" }
+    return """{"tenant_id":$tenantId,"tenant_name":"$tenantName","reference":$referenceJson,"end_date":"$endDate","days_remaining":$daysRemaining,"property_ids":[$ids],"property_names":[$names]}"""
+}

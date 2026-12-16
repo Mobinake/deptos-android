@@ -1,0 +1,190 @@
+package com.deptos.android.feature.dashboard
+
+import com.deptos.android.core.network.ApiFailure
+import com.deptos.android.core.session.SessionState
+import com.deptos.android.domain.model.ContractNearRenewal
+import com.deptos.android.testing.FakeAuthGateway
+import com.deptos.android.testing.FakeSearchRepository
+import com.deptos.android.testing.FakeTenantRepository
+import com.deptos.android.testing.collaboratorUser
+import com.deptos.android.testing.ownerUser
+import com.deptos.android.testing.sampleTenant
+import java.io.IOException
+import java.time.LocalDate
+import java.time.ZoneOffset
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class DashboardViewModelTest {
+    private val dispatcher = UnconfinedTestDispatcher()
+    private val endDate = LocalDate.now(ZoneOffset.UTC).plusDays(2).toString()
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(dispatcher)
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    private fun contract(
+        localId: String? = "local-21",
+        tenantName: String = "Inquilino Centro",
+    ) = ContractNearRenewal(
+        tenantServerId = 21,
+        tenantLocalId = localId,
+        tenantName = tenantName,
+        reference = "REF-21",
+        endDate = endDate,
+        daysRemaining = 2,
+        propertyNames = listOf("Depto Centro"),
+    )
+
+    private fun viewModel(
+        searchRepository: FakeSearchRepository,
+        tenantRepository: FakeTenantRepository,
+        state: SessionState = SessionState.LoggedIn(ownerUser()),
+    ) = DashboardViewModel(
+        searchRepository = searchRepository,
+        tenantRepository = tenantRepository,
+        auth = FakeAuthGateway(initialState = state),
+    )
+
+    @Test
+    fun `observa contratos proximos a vencer desde Room`() = runTest {
+        val search = FakeSearchRepository(initialNear = listOf(contract()))
+        val tenants = FakeTenantRepository(listOf(sampleTenant(localId = "local-21", serverId = 21)))
+        val vm = viewModel(search, tenants)
+
+        val state = vm.uiState.value
+        assertFalse(state.loading)
+        assertEquals(1, state.contracts.size)
+        assertEquals("Inquilino Centro", state.contracts.single().tenantName)
+        assertEquals(2, state.contracts.single().daysRemaining)
+        assertTrue(state.canWrite)
+    }
+
+    @Test
+    fun `renovar exige confirmacion y al confirmar renueva el inquilino`() = runTest {
+        val search = FakeSearchRepository(initialNear = listOf(contract()))
+        val tenants = FakeTenantRepository(listOf(sampleTenant(localId = "local-21", serverId = 21)))
+        val vm = viewModel(search, tenants)
+
+        vm.requestRenew(vm.uiState.value.contracts.single())
+        assertEquals("local-21", vm.uiState.value.pendingRenew?.tenantLocalId)
+        assertTrue(tenants.renewed.isEmpty())
+
+        vm.confirmRenew()
+
+        assertEquals(listOf("local-21"), tenants.renewed)
+        val state = vm.uiState.value
+        assertNull(state.pendingRenew)
+        assertFalse(state.renewing)
+        assertNull(state.error)
+        assertEquals("Inquilino Centro", state.renewedTenantName)
+    }
+
+    @Test
+    fun `cancelar la confirmacion no renueva`() = runTest {
+        val search = FakeSearchRepository(initialNear = listOf(contract()))
+        val tenants = FakeTenantRepository(listOf(sampleTenant(localId = "local-21", serverId = 21)))
+        val vm = viewModel(search, tenants)
+
+        vm.requestRenew(vm.uiState.value.contracts.single())
+        vm.cancelRenew()
+
+        assertNull(vm.uiState.value.pendingRenew)
+        assertTrue(tenants.renewed.isEmpty())
+    }
+
+    @Test
+    fun `error 409 al renovar queda en el estado`() = runTest {
+        val search = FakeSearchRepository(initialNear = listOf(contract()))
+        val tenants = FakeTenantRepository(listOf(sampleTenant(localId = "local-21", serverId = 21)))
+        tenants.renewResult = Result.failure(
+            ApiFailure.Conflict("El inquilino está terminado", "TENANT_TERMINATED"),
+        )
+        val vm = viewModel(search, tenants)
+
+        vm.requestRenew(vm.uiState.value.contracts.single())
+        vm.confirmRenew()
+
+        val error = vm.uiState.value.error
+        assertTrue(error is ApiFailure.Conflict)
+        assertEquals("TENANT_TERMINATED", (error as ApiFailure.Conflict).code)
+        assertFalse(vm.uiState.value.renewing)
+        assertNull(vm.uiState.value.renewedTenantName)
+    }
+
+    @Test
+    fun `renovar sin inquilino cacheado muestra error sin llamar al repositorio`() = runTest {
+        val search = FakeSearchRepository(initialNear = listOf(contract(localId = null)))
+        val tenants = FakeTenantRepository()
+        val vm = viewModel(search, tenants)
+
+        vm.requestRenew(vm.uiState.value.contracts.single())
+        vm.confirmRenew()
+
+        assertTrue(vm.uiState.value.error is ApiFailure.NotFound)
+        assertTrue(tenants.renewed.isEmpty())
+    }
+
+    @Test
+    fun `refrescar llama al endpoint y actualiza la lista`() = runTest {
+        val initial = listOf(contract())
+        val fresh = listOf(contract(localId = "local-33", tenantName = "Fresco"))
+        val search = FakeSearchRepository(initialNear = initial)
+        search.refreshResult = Result.success(fresh)
+        val tenants = FakeTenantRepository()
+        val vm = viewModel(search, tenants)
+
+        vm.refresh()
+
+        assertEquals(listOf(7), search.refreshCalls)
+        assertFalse(vm.uiState.value.refreshing)
+        assertNull(vm.uiState.value.error)
+        assertEquals(listOf("Fresco"), vm.uiState.value.contracts.map { it.tenantName })
+    }
+
+    @Test
+    fun `refrescar con error de red conserva la lista local`() = runTest {
+        val initial = listOf(contract())
+        val search = FakeSearchRepository(initialNear = initial)
+        search.refreshResult = Result.failure(ApiFailure.Network(IOException("sin red")))
+        val tenants = FakeTenantRepository()
+        val vm = viewModel(search, tenants)
+
+        vm.refresh()
+
+        assertEquals(listOf(7), search.refreshCalls)
+        assertFalse(vm.uiState.value.refreshing)
+        assertTrue(vm.uiState.value.error is ApiFailure.Network)
+        assertEquals(initial, vm.uiState.value.contracts)
+    }
+
+    @Test
+    fun `el colaborador sin tenant_write no puede renovar`() = runTest {
+        val search = FakeSearchRepository(initialNear = listOf(contract()))
+        val tenants = FakeTenantRepository(listOf(sampleTenant(localId = "local-21", serverId = 21)))
+        val vm = viewModel(search, tenants, SessionState.LoggedIn(collaboratorUser()))
+
+        vm.requestRenew(vm.uiState.value.contracts.single())
+
+        assertNull(vm.uiState.value.pendingRenew)
+        assertFalse(vm.uiState.value.canWrite)
+    }
+}

@@ -3,6 +3,7 @@ package com.deptos.android.feature.shell
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -34,9 +35,11 @@ import com.deptos.android.domain.model.UserAccount
 import com.deptos.android.domain.navigation.NavSection
 import com.deptos.android.domain.navigation.visibleSections
 import com.deptos.android.feature.access.AccessScreen
+import com.deptos.android.feature.dashboard.DashboardScreen
 import com.deptos.android.feature.leases.LeasesScreen
 import com.deptos.android.feature.organization.OrganizationScreen
 import com.deptos.android.feature.properties.PropertiesScreen
+import com.deptos.android.feature.search.SearchScreen
 import com.deptos.android.feature.tenants.TenantsScreen
 import com.deptos.android.feature.settings.SettingsScreen
 import com.deptos.android.ui.ForbiddenScreen
@@ -91,6 +94,20 @@ fun MainShell(user: UserAccount) {
                             )
                         }
                     },
+                    actions = {
+                        if (user.hasPermission(Permissions.REALM_VIEW)) {
+                            IconButton(
+                                onClick = {
+                                    navController.navigate(SearchRoute) { launchSingleTop = true }
+                                },
+                            ) {
+                                Icon(
+                                    Icons.Filled.Search,
+                                    contentDescription = stringResource(R.string.nav_search),
+                                )
+                            }
+                        }
+                    },
                 )
             },
         ) { innerPadding ->
@@ -116,6 +133,28 @@ fun MainShell(user: UserAccount) {
                 composable<TenantsRoute> {
                     if (user.hasPermission(Permissions.TENANT_VIEW)) {
                         TenantsScreen()
+                    } else {
+                        ForbiddenScreen()
+                    }
+                }
+                composable<DashboardRoute> {
+                    if (user.hasPermission(Permissions.DASHBOARD_VIEW)) {
+                        DashboardScreen(
+                            onOpenTenant = {
+                                navController.navigate(TenantsRoute) { launchSingleTop = true }
+                            },
+                        )
+                    } else {
+                        ForbiddenScreen()
+                    }
+                }
+                composable<SearchRoute> {
+                    if (user.hasPermission(Permissions.REALM_VIEW)) {
+                        SearchScreen(
+                            onOpenProperty = { navController.navigate(PropertiesRoute) { launchSingleTop = true } },
+                            onOpenLease = { navController.navigate(LeasesRoute) { launchSingleTop = true } },
+                            onOpenTenant = { navController.navigate(TenantsRoute) { launchSingleTop = true } },
+                        )
                     } else {
                         ForbiddenScreen()
                     }
@@ -151,6 +190,8 @@ private fun NavBackStackEntry?.currentSection(): NavSection {
         entry.destination.hasRoute<PropertiesRoute>() -> NavSection.PROPERTIES
         entry.destination.hasRoute<LeasesRoute>() -> NavSection.LEASES
         entry.destination.hasRoute<TenantsRoute>() -> NavSection.TENANTS
+        entry.destination.hasRoute<DashboardRoute>() -> NavSection.DASHBOARD
+        entry.destination.hasRoute<SearchRoute>() -> NavSection.SEARCH
         entry.destination.hasRoute<OrganizationRoute>() -> NavSection.ORGANIZATION
         entry.destination.hasRoute<AccessRoute>() -> NavSection.ACCESS
         else -> NavSection.SETTINGS
@@ -161,6 +202,8 @@ private fun NavSection.route(): Any = when (this) {
     NavSection.PROPERTIES -> PropertiesRoute
     NavSection.LEASES -> LeasesRoute
     NavSection.TENANTS -> TenantsRoute
+    NavSection.DASHBOARD -> DashboardRoute
+    NavSection.SEARCH -> SearchRoute
     NavSection.ORGANIZATION -> OrganizationRoute
     NavSection.ACCESS -> AccessRoute
     NavSection.SETTINGS -> SettingsRoute

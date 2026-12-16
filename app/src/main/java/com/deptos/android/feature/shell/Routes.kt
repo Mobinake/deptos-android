@@ -18,6 +18,12 @@ data object LeasesRoute
 data object TenantsRoute
 
 @Serializable
+data object DashboardRoute
+
+@Serializable
+data object SearchRoute
+
+@Serializable
 data object OrganizationRoute
 
 @Serializable

@@ -1,6 +1,17 @@
 from fastapi import APIRouter
 
-from app.api.v1 import auth, leases, meta, properties, realm, sync, tenants, todos
+from app.api.v1 import (
+    auth,
+    dashboard,
+    leases,
+    meta,
+    properties,
+    realm,
+    search,
+    sync,
+    tenants,
+    todos,
+)
 
 api_v1_router = APIRouter(prefix="/api/v1")
 api_v1_router.include_router(meta.router)
@@ -9,5 +20,7 @@ api_v1_router.include_router(realm.router)
 api_v1_router.include_router(properties.router)
 api_v1_router.include_router(leases.router)
 api_v1_router.include_router(tenants.router)
+api_v1_router.include_router(search.router)
+api_v1_router.include_router(dashboard.router)
 api_v1_router.include_router(sync.router)
 api_v1_router.include_router(todos.router)

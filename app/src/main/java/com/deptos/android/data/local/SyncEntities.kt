@@ -89,6 +89,22 @@ interface PropertyDao {
     @Query("SELECT * FROM properties ORDER BY name COLLATE NOCASE ASC")
     suspend fun all(): List<PropertyEntity>
 
+    @Query(
+        """
+        SELECT * FROM properties
+        WHERE name LIKE '%' || :query || '%' COLLATE NOCASE
+           OR IFNULL(description, '') LIKE '%' || :query || '%' COLLATE NOCASE
+           OR IFNULL(city, '') LIKE '%' || :query || '%' COLLATE NOCASE
+           OR IFNULL(street1, '') LIKE '%' || :query || '%' COLLATE NOCASE
+        ORDER BY name COLLATE NOCASE ASC
+        LIMIT :limit
+        """,
+    )
+    fun search(query: String, limit: Int): Flow<List<PropertyEntity>>
+
+    @Query("SELECT * FROM properties ORDER BY name COLLATE NOCASE ASC")
+    fun observeAll(): Flow<List<PropertyEntity>>
+
     @Upsert
     suspend fun upsert(entity: PropertyEntity)
 
@@ -121,6 +137,17 @@ interface LeaseDao {
 
     @Query("SELECT * FROM leases ORDER BY name COLLATE NOCASE ASC")
     suspend fun all(): List<LeaseEntity>
+
+    @Query(
+        """
+        SELECT * FROM leases
+        WHERE name LIKE '%' || :query || '%' COLLATE NOCASE
+           OR IFNULL(description, '') LIKE '%' || :query || '%' COLLATE NOCASE
+        ORDER BY name COLLATE NOCASE ASC
+        LIMIT :limit
+        """,
+    )
+    fun search(query: String, limit: Int): Flow<List<LeaseEntity>>
 
     @Upsert
     suspend fun upsert(entity: LeaseEntity)
