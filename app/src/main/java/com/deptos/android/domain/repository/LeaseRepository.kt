@@ -20,5 +20,10 @@ interface LeaseRepository {
 
     suspend fun pullDelta(): Result<Unit>
 
-    suspend fun applyPull(response: SyncPullResponseDto, sessionId: Long): Result<Unit>
+    suspend fun applyPull(
+        response: SyncPullResponseDto,
+        sessionId: Long,
+        expectedGeneration: Long? = null,
+        expectedOnlineEpoch: Long? = null,
+    ): Result<Unit>
 }

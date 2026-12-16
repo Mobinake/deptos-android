@@ -20,6 +20,7 @@ import com.deptos.android.domain.model.SyncEntityType
 import com.deptos.android.domain.model.SyncOperation
 import com.deptos.android.domain.model.SyncStatus
 import com.deptos.android.domain.repository.LeaseRepository
+import java.io.IOException
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -191,43 +192,64 @@ class DefaultLeaseRepository @Inject constructor(
     override suspend fun pullDelta(): Result<Unit> = localCall {
         val sessionId = sessionTokens.sessionId
         val generation = syncState.generation()
+        val epoch = syncState.onlineEpoch(SyncEntityType.LEASE)
         val since = syncState.lastSyncAt(SyncEntityType.LEASE)
         ensurePullSession(sessionId, generation)
         val response = api.syncPull(SyncPullRequestDto(since = since))
         ensurePullSession(sessionId, generation)
-        applyLeasePull(response, sessionId, generation)
+        ensureOnlineEpoch(epoch)
+        applyLeasePull(response, sessionId, generation, epoch)
     }
 
-    override suspend fun applyPull(response: SyncPullResponseDto, sessionId: Long): Result<Unit> = localCall {
-        val generation = syncState.generation()
-        applyLeasePull(response, sessionId, generation)
+    override suspend fun applyPull(
+        response: SyncPullResponseDto,
+        sessionId: Long,
+        expectedGeneration: Long?,
+        expectedOnlineEpoch: Long?,
+    ): Result<Unit> = localCall {
+        val generation = expectedGeneration ?: syncState.generation()
+        val epoch = expectedOnlineEpoch ?: syncState.onlineEpoch(SyncEntityType.LEASE)
+        ensurePullSession(sessionId, generation)
+        ensureOnlineEpoch(epoch)
+        applyLeasePull(response, sessionId, generation, epoch)
     }
 
     private suspend fun applyLeasePull(
         response: SyncPullResponseDto,
         sessionId: Long,
         generation: Long,
+        onlineEpoch: Long,
     ) {
         for (dto in response.leases) {
             ensurePullSession(sessionId, generation)
-            upsertFromServer(dto, sessionId, generation)
+            ensureOnlineEpoch(onlineEpoch)
+            upsertFromServer(dto, sessionId, generation, onlineEpoch)
         }
         if (response.removedLeaseIds.isNotEmpty()) {
             ensurePullSession(sessionId, generation)
+            ensureOnlineEpoch(onlineEpoch)
             db.withTransaction {
                 ensurePullSession(sessionId, generation)
+                ensureOnlineEpoch(onlineEpoch)
                 response.removedLeaseIds.forEach { serverId -> removePulled(serverId) }
             }
         }
         ensurePullSession(sessionId, generation)
+        ensureOnlineEpoch(onlineEpoch)
         if (response.serverTime.isNotBlank()) {
             syncState.setLastSyncAt(SyncEntityType.LEASE, response.serverTime, generation)
         }
     }
 
-    private suspend fun upsertFromServer(dto: LeaseDto, sessionId: Long, generation: Long) {
+    private suspend fun upsertFromServer(
+        dto: LeaseDto,
+        sessionId: Long,
+        generation: Long,
+        onlineEpoch: Long,
+    ) {
         db.withTransaction {
             ensurePullSession(sessionId, generation)
+            ensureOnlineEpoch(onlineEpoch)
             if (hasPendingDelete(dto.id)) return@withTransaction
             val existing = dao.byServerId(dto.id)
             when {
@@ -245,6 +267,12 @@ class DefaultLeaseRepository @Inject constructor(
     private suspend fun ensurePullSession(sessionId: Long, generation: Long) {
         if (sessionTokens.sessionId != sessionId || syncState.generation() != generation) {
             throw ApiFailure.Unauthorized("Sesión inválida")
+        }
+    }
+
+    private suspend fun ensureOnlineEpoch(expected: Long) {
+        if (syncState.onlineEpoch(SyncEntityType.LEASE) != expected) {
+            throw ApiFailure.Network(IOException("Cambio online concurrente durante el pull"))
         }
     }
 

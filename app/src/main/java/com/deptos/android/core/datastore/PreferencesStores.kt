@@ -33,6 +33,11 @@ interface OnboardingStorage {
     suspend fun clear()
 }
 
+data class RenewalBaseline(
+    val endDate: String,
+    val updatedAt: String,
+)
+
 interface SyncStateStorage {
     suspend fun generation(): Long
 
@@ -40,9 +45,17 @@ interface SyncStateStorage {
 
     suspend fun setLastSyncAt(entityType: SyncEntityType, value: String, expectedSession: Long)
 
+    suspend fun onlineEpoch(entityType: SyncEntityType): Long
+
+    suspend fun bumpOnlineEpoch(entityType: SyncEntityType)
+
     suspend fun renewalKey(tenantLocalId: String): String?
 
     suspend fun setRenewalKey(tenantLocalId: String, key: String)
+
+    suspend fun renewalBaseline(tenantLocalId: String): RenewalBaseline?
+
+    suspend fun setRenewalBaseline(tenantLocalId: String, baseline: RenewalBaseline)
 
     suspend fun clearRenewalKey(tenantLocalId: String)
 
@@ -105,10 +118,23 @@ class SyncStateStore @Inject constructor(
         val PROPERTIES_SESSION_KEY = longPreferencesKey("last_sync_session_properties")
         val LEASES_SESSION_KEY = longPreferencesKey("last_sync_session_leases")
         val TENANTS_SESSION_KEY = longPreferencesKey("last_sync_session_tenants")
+        val PROPERTIES_EPOCH_KEY = longPreferencesKey("online_epoch_properties")
+        val LEASES_EPOCH_KEY = longPreferencesKey("online_epoch_leases")
+        val TENANTS_EPOCH_KEY = longPreferencesKey("online_epoch_tenants")
         val GENERATION_KEY = longPreferencesKey("sync_generation")
-        const val RENEWAL_KEY_PREFIX = "tenant_renewal_key_"
+        const val RENEWAL_PREFIX = "tenant_renewal_"
 
-        fun renewalKeyFor(localId: String) = stringPreferencesKey(RENEWAL_KEY_PREFIX + localId)
+        fun renewalKeyFor(localId: String) = stringPreferencesKey(RENEWAL_PREFIX + "key_" + localId)
+
+        fun renewalEndDateFor(localId: String) = stringPreferencesKey(RENEWAL_PREFIX + "end_date_" + localId)
+
+        fun renewalUpdatedAtFor(localId: String) = stringPreferencesKey(RENEWAL_PREFIX + "updated_at_" + localId)
+
+        fun epochKeyFor(entityType: SyncEntityType) = when (entityType) {
+            SyncEntityType.PROPERTY -> PROPERTIES_EPOCH_KEY
+            SyncEntityType.LEASE -> LEASES_EPOCH_KEY
+            SyncEntityType.TENANT -> TENANTS_EPOCH_KEY
+        }
 
         fun keyFor(entityType: SyncEntityType) = when (entityType) {
             SyncEntityType.PROPERTY -> PROPERTIES_LAST_SYNC_KEY
@@ -145,6 +171,16 @@ class SyncStateStore @Inject constructor(
         }
     }
 
+    override suspend fun onlineEpoch(entityType: SyncEntityType): Long =
+        context.settingsDataStore.data.first()[epochKeyFor(entityType)] ?: 0L
+
+    override suspend fun bumpOnlineEpoch(entityType: SyncEntityType) {
+        context.settingsDataStore.edit { prefs ->
+            val key = epochKeyFor(entityType)
+            prefs[key] = (prefs[key] ?: 0L) + 1L
+        }
+    }
+
     override suspend fun renewalKey(tenantLocalId: String): String? =
         context.settingsDataStore.data.first()[renewalKeyFor(tenantLocalId)]
 
@@ -154,9 +190,25 @@ class SyncStateStore @Inject constructor(
         }
     }
 
+    override suspend fun renewalBaseline(tenantLocalId: String): RenewalBaseline? {
+        val prefs = context.settingsDataStore.data.first()
+        val endDate = prefs[renewalEndDateFor(tenantLocalId)] ?: return null
+        val updatedAt = prefs[renewalUpdatedAtFor(tenantLocalId)] ?: return null
+        return RenewalBaseline(endDate = endDate, updatedAt = updatedAt)
+    }
+
+    override suspend fun setRenewalBaseline(tenantLocalId: String, baseline: RenewalBaseline) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[renewalEndDateFor(tenantLocalId)] = baseline.endDate
+            prefs[renewalUpdatedAtFor(tenantLocalId)] = baseline.updatedAt
+        }
+    }
+
     override suspend fun clearRenewalKey(tenantLocalId: String) {
         context.settingsDataStore.edit { prefs ->
             prefs.remove(renewalKeyFor(tenantLocalId))
+            prefs.remove(renewalEndDateFor(tenantLocalId))
+            prefs.remove(renewalUpdatedAtFor(tenantLocalId))
         }
     }
 
@@ -172,7 +224,7 @@ class SyncStateStore @Inject constructor(
             preferences.remove(LEASES_SESSION_KEY)
             preferences.remove(TENANTS_SESSION_KEY)
             preferences.asMap().keys
-                .filter { it.name.startsWith(RENEWAL_KEY_PREFIX) }
+                .filter { it.name.startsWith(RENEWAL_PREFIX) }
                 .forEach { preferences.remove(it) }
         }
         return next
@@ -194,7 +246,7 @@ class SyncStateStore @Inject constructor(
             preferences.remove(LEASES_SESSION_KEY)
             preferences.remove(TENANTS_SESSION_KEY)
             preferences.asMap().keys
-                .filter { it.name.startsWith(RENEWAL_KEY_PREFIX) }
+                .filter { it.name.startsWith(RENEWAL_PREFIX) }
                 .forEach { preferences.remove(it) }
         }
     }

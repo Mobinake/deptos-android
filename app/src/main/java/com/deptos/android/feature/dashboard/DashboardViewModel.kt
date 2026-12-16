@@ -31,9 +31,12 @@ data class DashboardUiState(
     val pendingRenew: ContractNearRenewal? = null,
     val renewing: Boolean = false,
     val renewedTenantName: String? = null,
-    val error: ApiFailure? = null,
+    val refreshError: ApiFailure? = null,
+    val renewalError: ApiFailure? = null,
     val openTenantRequest: OpenTenantRequest? = null,
-)
+) {
+    val error: ApiFailure? get() = renewalError ?: refreshError
+}
 
 @HiltViewModel
 class DashboardViewModel @Inject constructor(
@@ -62,17 +65,22 @@ class DashboardViewModel @Inject constructor(
 
     fun refresh() {
         if (_uiState.value.refreshing) return
-        _uiState.update { it.copy(refreshing = true, error = null) }
+        _uiState.update { it.copy(refreshing = true, refreshError = null) }
         viewModelScope.launch {
             searchRepository.refreshNearRenewal(DAYS)
                 .onSuccess { contracts ->
                     _uiState.update {
-                        it.copy(contracts = contracts, refreshing = false, loading = false, error = null)
+                        it.copy(
+                            contracts = contracts,
+                            refreshing = false,
+                            loading = false,
+                            refreshError = null,
+                        )
                     }
                 }
                 .onFailure { failure ->
                     _uiState.update {
-                        it.copy(refreshing = false, error = failure as? ApiFailure)
+                        it.copy(refreshing = false, refreshError = failure as? ApiFailure)
                     }
                 }
         }
@@ -83,7 +91,7 @@ class DashboardViewModel @Inject constructor(
         if (!current.canWrite || current.renewing) return
         if (contract.tenantLocalId.isNullOrBlank()) return
         _uiState.update {
-            it.copy(pendingRenew = contract, renewedTenantName = null, error = null)
+            it.copy(pendingRenew = contract, renewedTenantName = null, renewalError = null)
         }
     }
 
@@ -101,26 +109,26 @@ class DashboardViewModel @Inject constructor(
             _uiState.update {
                 it.copy(
                     pendingRenew = null,
-                    error = ApiFailure.NotFound("El inquilino no está disponible localmente"),
+                    renewalError = ApiFailure.NotFound("El inquilino no está disponible localmente"),
                 )
             }
             return
         }
-        _uiState.update { it.copy(pendingRenew = null, renewing = true, error = null) }
+        _uiState.update { it.copy(pendingRenew = null, renewing = true, renewalError = null) }
         viewModelScope.launch {
             tenantRepository.renew(localId)
                 .onSuccess {
                     _uiState.update {
                         it.copy(
                             renewing = false,
-                            error = null,
+                            renewalError = null,
                             renewedTenantName = contract.tenantName,
                         )
                     }
                 }
                 .onFailure { failure ->
                     _uiState.update {
-                        it.copy(renewing = false, error = failure as? ApiFailure)
+                        it.copy(renewing = false, renewalError = failure as? ApiFailure)
                     }
                 }
         }
@@ -164,7 +172,7 @@ class DashboardViewModel @Inject constructor(
     }
 
     fun clearError() {
-        _uiState.update { it.copy(error = null) }
+        _uiState.update { it.copy(refreshError = null, renewalError = null) }
     }
 
     fun clearRenewed() {

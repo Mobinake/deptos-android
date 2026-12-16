@@ -284,6 +284,31 @@ class DashboardViewModelTest {
     }
 
     @Test
+    fun `refresco exitoso no limpia el error de renovacion pendiente`() = runTest {
+        val search = FakeSearchRepository(initialNear = listOf(contract()))
+        val tenants = FakeTenantRepository(listOf(sampleTenant(localId = "local-21", serverId = 21)))
+        tenants.renewResult = Result.failure(
+            ApiFailure.Conflict("El inquilino está terminado", "TENANT_TERMINATED"),
+        )
+        val vm = viewModel(search, tenants)
+
+        vm.requestRenew(vm.uiState.value.contracts.single())
+        vm.confirmRenew()
+        assertTrue(vm.uiState.value.renewalError is ApiFailure.Conflict)
+
+        search.refreshResult = Result.success(
+            listOf(contract(localId = "local-33", tenantName = "Fresco")),
+        )
+        vm.refresh()
+
+        val state = vm.uiState.value
+        assertNull(state.refreshError)
+        assertTrue(state.renewalError is ApiFailure.Conflict)
+        assertTrue(state.error is ApiFailure.Conflict)
+        assertEquals(listOf("Fresco"), state.contracts.map { it.tenantName })
+    }
+
+    @Test
     fun `canWrite se actualiza cuando cambia el estado de auth`() = runTest {
         val search = FakeSearchRepository(initialNear = listOf(contract()))
         val tenants = FakeTenantRepository(listOf(sampleTenant(localId = "local-21", serverId = 21)))

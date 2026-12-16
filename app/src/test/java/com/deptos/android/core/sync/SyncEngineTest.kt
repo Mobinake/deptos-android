@@ -3,6 +3,7 @@ package com.deptos.android.core.sync
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.deptos.android.core.datastore.SyncStateStorage
 import com.deptos.android.core.network.SessionTokens
 import com.deptos.android.data.local.DeptosDatabase
 import com.deptos.android.data.local.PendingSyncOpDao
@@ -34,6 +35,7 @@ import com.deptos.android.testing.sampleTenantDraft
 import com.deptos.android.testing.syncPullJson
 import com.deptos.android.testing.tenantJson
 import com.deptos.android.testing.testJson
+import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
@@ -116,7 +118,10 @@ class SyncEngineTest {
         engine = buildEngine()
     }
 
-    private fun buildEngine(opDao: PendingSyncOpDao = database.pendingSyncOpDao()): SyncEngine = SyncEngine(
+    private fun buildEngine(
+        opDao: PendingSyncOpDao = database.pendingSyncOpDao(),
+        state: SyncStateStorage = syncState,
+    ): SyncEngine = SyncEngine(
         api = api,
         db = database,
         propertyDao = database.propertyDao(),
@@ -128,7 +133,7 @@ class SyncEngineTest {
         tenantRepository = tenantRepository,
         json = testJson,
         sessionTokens = tokens,
-        syncState = syncState,
+        syncState = state,
     )
 
     @After
@@ -1840,5 +1845,242 @@ class SyncEngineTest {
         assertFalse(hookedEngine.sync())
 
         assertEquals(0, posts.get())
+    }
+
+    @Test
+    fun `pull compartido en vuelo no pisa una renovacion concurrente ni avanza su cursor`() = runBlocking {
+        seedSyncedTenant(localId = "local-21", serverId = 21, name = "Original")
+        val generation = syncState.generation()
+        syncState.setLastSyncAt(SyncEntityType.PROPERTY, "2026-12-01T00:00:00Z", generation)
+        syncState.setLastSyncAt(SyncEntityType.LEASE, "2026-12-01T00:00:00Z", generation)
+        syncState.setLastSyncAt(SyncEntityType.TENANT, "2026-12-01T00:00:00Z", generation)
+        val pullEntered = CountDownLatch(1)
+        val releasePull = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val target = request.target.orEmpty()
+                return when {
+                    target.startsWith("/api/v1/sync/pull") && request.method == "POST" -> {
+                        pullEntered.countDown()
+                        if (!releasePull.await(5, TimeUnit.SECONDS)) {
+                            throw AssertionError("No se liberó el pull compartido")
+                        }
+                        MockResponse(
+                            code = 200,
+                            headers = jsonHeaders(),
+                            body = syncPullJson(
+                                serverTime = "2026-12-07T10:00:00Z",
+                                propertiesJson = propertyJson(id = 201, name = "Servidor P"),
+                                tenantsJson = tenantJson(
+                                    id = 21,
+                                    name = "Viejo snapshot",
+                                    endDate = "2026-12-31",
+                                    renewalCount = 0,
+                                    contactsJson = "[]",
+                                    propertiesJson = tenantProps(),
+                                ),
+                            ),
+                        )
+                    }
+                    target.startsWith("/api/v1/tenants/21/renew") && request.method == "POST" -> MockResponse(
+                        code = 200,
+                        headers = jsonHeaders(),
+                        body = tenantJson(
+                            id = 21,
+                            name = "Renovado",
+                            endDate = "2027-12-31",
+                            renewalCount = 1,
+                            contactsJson = "[]",
+                            propertiesJson = tenantProps(),
+                        ),
+                    )
+                    else -> MockResponse(code = 404)
+                }
+            }
+        }
+
+        val syncJob = async(Dispatchers.IO) { engine.sync() }
+        assertTrue(pullEntered.await(5, TimeUnit.SECONDS))
+        val renewed = tenantRepository.renew("local-21").getOrThrow()
+        assertEquals("Renovado", renewed.name)
+        releasePull.countDown()
+        assertTrue(syncJob.await())
+
+        val stored = database.tenantDao().fullByLocalId("local-21")
+        assertEquals("Renovado", stored?.tenant?.name)
+        assertEquals("2027-12-31", stored?.tenant?.endDate)
+        assertEquals(1, stored?.tenant?.renewalCount)
+        assertEquals("2026-12-01T00:00:00Z", syncState.lastSyncAt(SyncEntityType.TENANT))
+        assertEquals("2026-12-07T10:00:00Z", syncState.lastSyncAt(SyncEntityType.PROPERTY))
+        assertEquals("2026-12-07T10:00:00Z", syncState.lastSyncAt(SyncEntityType.LEASE))
+        assertNotNull(database.propertyDao().byServerId(201))
+    }
+
+    @Test
+    fun `reintento de renew con respuesta vieja conserva nombre editado y extiende end_date una vez`() = runBlocking {
+        seedSyncedTenant(localId = "local-21", serverId = 21, name = "Original")
+        server.enqueue(
+            MockResponse(
+                code = 503,
+                headers = jsonHeaders(),
+                body = errorJson("UNAVAILABLE", "Servicio no disponible"),
+            ),
+        )
+        assertTrue(tenantRepository.renew("local-21").isFailure)
+        val firstKey = takeRequest("POST", "/api/v1/tenants/21/renew").headers["Idempotency-Key"]
+        assertNotNull(firstKey)
+
+        tenantRepository.update(
+            "local-21",
+            sampleTenantDraft(name = "Editado", endDate = "2026-12-31"),
+        ).getOrThrow()
+        val contacts = """[{"id":9,"name":"Contacto Principal","email":null,"phone1":null,"phone2":null}]"""
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = tenantJson(
+                    id = 21,
+                    name = "Editado",
+                    endDate = "2026-12-31",
+                    renewalCount = 0,
+                    contactsJson = contacts,
+                    propertiesJson = tenantProps(),
+                ),
+            ),
+        )
+        enqueuePullResponses()
+        assertFalse(engine.sync())
+        takeRequest("PATCH", "/api/v1/tenants/21")
+        takeRequest("POST", "/api/v1/sync/pull")
+        assertEquals("Editado", database.tenantDao().byLocalId("local-21")?.name)
+
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = tenantJson(
+                    id = 21,
+                    name = "Original",
+                    endDate = "2027-12-31",
+                    renewalCount = 1,
+                    contactsJson = "[]",
+                    propertiesJson = tenantProps(),
+                ),
+            ),
+        )
+        tenantRepository.renew("local-21").getOrThrow()
+        val retry = takeRequest("POST", "/api/v1/tenants/21/renew")
+        assertEquals(firstKey, retry.headers["Idempotency-Key"])
+
+        val stored = database.tenantDao().fullByLocalId("local-21")
+        assertEquals("Editado", stored?.tenant?.name)
+        assertEquals("2027-12-31", stored?.tenant?.endDate)
+        assertEquals(1, stored?.tenant?.renewalCount)
+        assertEquals(listOf("Contacto Principal"), stored?.contacts?.map { it.name })
+    }
+
+    @Test
+    fun `clearLocalData durante pull compartido descarta respuesta y el siguiente pull pide todo`() = runBlocking {
+        val pullBodies = CopyOnWriteArrayList<String>()
+        val pullCalls = AtomicInteger(0)
+        val firstPullEntered = CountDownLatch(1)
+        val releaseFirstPull = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val target = request.target.orEmpty()
+                if (target.startsWith("/api/v1/sync/pull") && request.method == "POST") {
+                    pullBodies += request.bodyText()
+                    if (pullCalls.incrementAndGet() == 1) {
+                        firstPullEntered.countDown()
+                        if (!releaseFirstPull.await(5, TimeUnit.SECONDS)) {
+                            throw AssertionError("No se liberó el pull compartido")
+                        }
+                        return MockResponse(
+                            code = 200,
+                            headers = jsonHeaders(),
+                            body = syncPullJson(
+                                serverTime = "2026-12-07T10:00:00Z",
+                                propertiesJson = propertyJson(id = 900, name = "Descartada"),
+                            ),
+                        )
+                    }
+                    return MockResponse(
+                        code = 200,
+                        headers = jsonHeaders(),
+                        body = syncPullJson(
+                            serverTime = "2026-12-08T10:00:00Z",
+                            propertiesJson = propertyJson(id = 901, name = "Siguiente"),
+                        ),
+                    )
+                }
+                return MockResponse(code = 404)
+            }
+        }
+
+        val syncJob = async(Dispatchers.IO) { engine.sync() }
+        assertTrue(firstPullEntered.await(5, TimeUnit.SECONDS))
+        RoomSessionLocalStore(database, tokens, syncState).clearLocalData()
+        releaseFirstPull.countDown()
+        assertFalse(syncJob.await())
+
+        assertNull(database.propertyDao().byServerId(900))
+        assertNull(syncState.lastSyncAt(SyncEntityType.PROPERTY))
+        assertNull(syncState.lastSyncAt(SyncEntityType.LEASE))
+        assertNull(syncState.lastSyncAt(SyncEntityType.TENANT))
+
+        assertFalse(engine.sync())
+        assertEquals(2, pullBodies.size)
+        assertFalse(pullBodies[1].contains("since"))
+        assertNotNull(database.propertyDao().byServerId(901))
+        assertEquals("2026-12-08T10:00:00Z", syncState.lastSyncAt(SyncEntityType.PROPERTY))
+    }
+
+    @Test
+    fun `pull compartido rechaza respuesta si la generacion cambio durante el fetch`() = runBlocking {
+        val pullEntered = CountDownLatch(1)
+        val releasePull = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.target.orEmpty().startsWith("/api/v1/sync/pull") && request.method == "POST") {
+                    pullEntered.countDown()
+                    if (!releasePull.await(5, TimeUnit.SECONDS)) {
+                        throw AssertionError("No se liberó el pull compartido")
+                    }
+                    return MockResponse(
+                        code = 200,
+                        headers = jsonHeaders(),
+                        body = syncPullJson(
+                            serverTime = "2026-12-07T10:00:00Z",
+                            propertiesJson = propertyJson(id = 902, name = "Generacion vieja"),
+                        ),
+                    )
+                }
+                return MockResponse(code = 404)
+            }
+        }
+
+        val syncJob = async(Dispatchers.IO) { engine.sync() }
+        assertTrue(pullEntered.await(5, TimeUnit.SECONDS))
+        syncState.resetForSession()
+        releasePull.countDown()
+        assertTrue(syncJob.await())
+
+        assertNull(database.propertyDao().byServerId(902))
+        assertNull(syncState.lastSyncAt(SyncEntityType.PROPERTY))
+        assertNull(syncState.lastSyncAt(SyncEntityType.LEASE))
+        assertNull(syncState.lastSyncAt(SyncEntityType.TENANT))
+    }
+
+    @Test
+    fun `fallo de lectura de cursores devuelve reintento sin propagar la excepcion`() = runBlocking {
+        val failing = object : SyncStateStorage by syncState {
+            override suspend fun lastSyncAt(entityType: SyncEntityType): String? =
+                throw IOException("lectura fallida")
+        }
+        val failingEngine = buildEngine(state = failing)
+
+        assertTrue(failingEngine.sync())
+        assertEquals(0, server.requestCount)
     }
 }

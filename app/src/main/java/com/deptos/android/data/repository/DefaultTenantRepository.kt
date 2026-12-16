@@ -1,6 +1,7 @@
 package com.deptos.android.data.repository
 
 import androidx.room.withTransaction
+import com.deptos.android.core.datastore.RenewalBaseline
 import com.deptos.android.core.datastore.SyncStateStorage
 import com.deptos.android.core.network.ApiFailure
 import com.deptos.android.core.network.SessionTokens
@@ -26,6 +27,7 @@ import com.deptos.android.domain.model.Tenant
 import com.deptos.android.domain.model.TenantDraft
 import com.deptos.android.domain.model.TenantStatus
 import com.deptos.android.domain.repository.TenantRepository
+import java.io.IOException
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.util.UUID
@@ -275,6 +277,7 @@ class DefaultTenantRepository @Inject constructor(
                     true
                 }
                 if (!applied) throw ApiFailure.Unauthorized("Sesión inválida")
+                syncState.bumpOnlineEpoch(SyncEntityType.TENANT)
             }
             dto.toDomain()
         }
@@ -302,8 +305,20 @@ class DefaultTenantRepository @Inject constructor(
                     endDate = existing.tenant.endDate,
                 )
             }
-            val key = syncState.renewalKey(tenantLocalId)
-                ?: UUID.randomUUID().toString().also { syncState.setRenewalKey(tenantLocalId, it) }
+            val existingKey = syncState.renewalKey(tenantLocalId)
+            val key = if (existingKey != null) {
+                existingKey
+            } else {
+                UUID.randomUUID().toString().also {
+                    syncState.setRenewalKey(tenantLocalId, it)
+                    syncState.setRenewalBaseline(
+                        tenantLocalId,
+                        RenewalBaseline(endDate = snapshot.endDate, updatedAt = snapshot.updatedAt),
+                    )
+                }
+            }
+            val baseline = syncState.renewalBaseline(tenantLocalId)
+                ?: RenewalBaseline(endDate = snapshot.endDate, updatedAt = snapshot.updatedAt)
             val dto = try {
                 api.renewTenant(snapshot.serverId, key)
             } catch (cancelled: CancellationException) {
@@ -316,12 +331,12 @@ class DefaultTenantRepository @Inject constructor(
                     if (sessionTokens.sessionId != sessionId) return@withTransaction false
                     val latest = dao.fullByLocalId(tenantLocalId) ?: failNotFound()
                     val pendingNow = opDao.latestForLocal(tenantLocalId)
-                    val changedDuringRequest = pendingNow != null ||
+                    val localEdited = pendingNow != null ||
+                        latest.tenant.updatedAt != baseline.updatedAt ||
                         latest.tenant.syncStatus != snapshot.status ||
-                        latest.tenant.updatedAt != snapshot.updatedAt ||
                         SyncStatus.fromWire(latest.tenant.syncStatus) != SyncStatus.SYNCED
-                    if (changedDuringRequest) {
-                        val userChangedEndDate = latest.tenant.endDate != snapshot.endDate
+                    if (localEdited) {
+                        val userChangedEndDate = latest.tenant.endDate != baseline.endDate
                         val targetEndDate = if (userChangedEndDate) latest.tenant.endDate else dto.endDate
                         dao.upsert(
                             latest.tenant.copy(
@@ -343,6 +358,7 @@ class DefaultTenantRepository @Inject constructor(
                     true
                 }
                 if (!applied) throw ApiFailure.Unauthorized("Sesión inválida")
+                syncState.bumpOnlineEpoch(SyncEntityType.TENANT)
                 syncState.clearRenewalKey(tenantLocalId)
                 dao.fullByLocalId(tenantLocalId)?.toDomain()
                     ?: dto.toEntity(localId = tenantLocalId, syncStatus = SyncStatus.SYNCED).toDomainBasic()
@@ -354,19 +370,29 @@ class DefaultTenantRepository @Inject constructor(
         localCall {
             val sessionId = sessionTokens.sessionId
             val generation = syncState.generation()
+            val epoch = syncState.onlineEpoch(SyncEntityType.TENANT)
             val since = syncState.lastSyncAt(SyncEntityType.TENANT)
             ensurePullSession(sessionId, generation)
             val response = api.syncPull(SyncPullRequestDto(since = since))
             ensurePullSession(sessionId, generation)
-            applyTenantPull(response, sessionId, generation)
+            ensureOnlineEpoch(epoch)
+            applyTenantPull(response, sessionId, generation, epoch)
         }
     }
 
-    override suspend fun applyPull(response: SyncPullResponseDto, sessionId: Long): Result<Unit> =
+    override suspend fun applyPull(
+        response: SyncPullResponseDto,
+        sessionId: Long,
+        expectedGeneration: Long?,
+        expectedOnlineEpoch: Long?,
+    ): Result<Unit> =
         onlineMutex.withLock {
             localCall {
-                val generation = syncState.generation()
-                applyTenantPull(response, sessionId, generation)
+                val generation = expectedGeneration ?: syncState.generation()
+                val epoch = expectedOnlineEpoch ?: syncState.onlineEpoch(SyncEntityType.TENANT)
+                ensurePullSession(sessionId, generation)
+                ensureOnlineEpoch(epoch)
+                applyTenantPull(response, sessionId, generation, epoch)
             }
         }
 
@@ -374,21 +400,26 @@ class DefaultTenantRepository @Inject constructor(
         response: SyncPullResponseDto,
         sessionId: Long,
         generation: Long,
+        onlineEpoch: Long,
     ) {
         for (dto in response.tenants) {
             ensurePullSession(sessionId, generation)
-            upsertFromServer(dto, sessionId, generation)
+            ensureOnlineEpoch(onlineEpoch)
+            upsertFromServer(dto, sessionId, generation, onlineEpoch)
         }
         if (response.removedTenantIds.isNotEmpty()) {
             ensurePullSession(sessionId, generation)
+            ensureOnlineEpoch(onlineEpoch)
             mutationMutex.withLock {
                 db.withTransaction {
                     ensurePullSession(sessionId, generation)
+                    ensureOnlineEpoch(onlineEpoch)
                     response.removedTenantIds.forEach { serverId -> removePulled(serverId) }
                 }
             }
         }
         ensurePullSession(sessionId, generation)
+        ensureOnlineEpoch(onlineEpoch)
         if (response.serverTime.isNotBlank()) {
             syncState.setLastSyncAt(SyncEntityType.TENANT, response.serverTime, generation)
         }
@@ -400,13 +431,25 @@ class DefaultTenantRepository @Inject constructor(
         }
     }
 
+    private suspend fun ensureOnlineEpoch(expected: Long) {
+        if (syncState.onlineEpoch(SyncEntityType.TENANT) != expected) {
+            throw ApiFailure.Network(IOException("Cambio online concurrente durante el pull"))
+        }
+    }
+
     override suspend fun findLocalIdByServerId(serverId: Int): String? =
         dao.byServerId(serverId)?.localId
 
-    private suspend fun upsertFromServer(dto: TenantDto, sessionId: Long, generation: Long) {
+    private suspend fun upsertFromServer(
+        dto: TenantDto,
+        sessionId: Long,
+        generation: Long,
+        onlineEpoch: Long,
+    ) {
         mutationMutex.withLock {
             db.withTransaction {
                 ensurePullSession(sessionId, generation)
+                ensureOnlineEpoch(onlineEpoch)
                 if (hasPendingDelete(dto.id)) return@withTransaction
                 val existing = dao.byServerId(dto.id)
                 when {

@@ -905,6 +905,241 @@ def test_sync_pull_excludes_reused_live_ids_from_removed_ids(client) -> None:
     assert body["removed_tenant_ids"] == []
 
 
+def test_sync_push_stale_tenant_delete_does_not_delete_reused_id(client) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+    lease = create_lease(client, headers)
+    property_ = create_property(client, headers)
+    old_tenant = create_tenant(client, headers, lease["id"], property_["id"], name="Viejo")
+    assert (
+        client.delete(f"/api/v1/tenants/{old_tenant['id']}", headers=headers).status_code
+        == 204
+    )
+    new_tenant = create_tenant(client, headers, lease["id"], property_["id"], name="Nuevo")
+    assert new_tenant["id"] == old_tenant["id"]
+
+    stale_delete = client.post(
+        "/api/v1/sync/push",
+        headers=headers,
+        json={
+            "operations": [
+                {
+                    "idempotency_key": secrets.token_hex(16),
+                    "entity_type": "tenant",
+                    "operation": "delete",
+                    "entity_id": old_tenant["id"],
+                    "payload": {
+                        "created_at": old_tenant["created_at"],
+                        "updated_at": old_tenant["updated_at"],
+                    },
+                }
+            ]
+        },
+    )
+    assert stale_delete.status_code == 200, stale_delete.text
+    stale_result = stale_delete.json()["results"][0]
+    assert stale_result["status"] == "conflict"
+    assert stale_result["error"]["code"] == "CONFLICT_STALE_DELETE"
+    live = client.get(f"/api/v1/tenants/{new_tenant['id']}", headers=headers)
+    assert live.status_code == 200
+    assert live.json()["name"] == "Nuevo"
+
+    correct_delete = client.post(
+        "/api/v1/sync/push",
+        headers=headers,
+        json={
+            "operations": [
+                {
+                    "idempotency_key": secrets.token_hex(16),
+                    "entity_type": "tenant",
+                    "operation": "delete",
+                    "entity_id": new_tenant["id"],
+                    "payload": {
+                        "created_at": new_tenant["created_at"],
+                        "updated_at": new_tenant["updated_at"],
+                    },
+                }
+            ]
+        },
+    )
+    assert correct_delete.status_code == 200, correct_delete.text
+    correct_result = correct_delete.json()["results"][0]
+    assert correct_result["status"] == "synced"
+    assert correct_result["entity_id"] == new_tenant["id"]
+    assert (
+        client.get(f"/api/v1/tenants/{new_tenant['id']}", headers=headers).status_code == 404
+    )
+
+    retry_delete = client.post(
+        "/api/v1/sync/push",
+        headers=headers,
+        json={
+            "operations": [
+                {
+                    "idempotency_key": secrets.token_hex(16),
+                    "entity_type": "tenant",
+                    "operation": "delete",
+                    "entity_id": new_tenant["id"],
+                    "payload": {
+                        "created_at": new_tenant["created_at"],
+                        "updated_at": new_tenant["updated_at"],
+                    },
+                }
+            ]
+        },
+    )
+    assert retry_delete.status_code == 200, retry_delete.text
+    assert retry_delete.json()["results"][0]["status"] == "synced"
+
+
+def test_sync_push_stale_property_delete_does_not_delete_reused_id(client) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+    old_property = create_property(client, headers, name="Vieja")
+    assert (
+        client.delete(f"/api/v1/properties/{old_property['id']}", headers=headers).status_code
+        == 204
+    )
+    new_property = create_property(client, headers, name="Nueva")
+    assert new_property["id"] == old_property["id"]
+
+    stale_delete = client.post(
+        "/api/v1/sync/push",
+        headers=headers,
+        json={
+            "operations": [
+                {
+                    "idempotency_key": secrets.token_hex(16),
+                    "entity_type": "property",
+                    "operation": "delete",
+                    "entity_id": old_property["id"],
+                    "payload": {
+                        "created_at": old_property["created_at"],
+                        "updated_at": old_property["updated_at"],
+                    },
+                }
+            ]
+        },
+    )
+    assert stale_delete.status_code == 200, stale_delete.text
+    stale_result = stale_delete.json()["results"][0]
+    assert stale_result["status"] == "conflict"
+    assert stale_result["error"]["code"] == "CONFLICT_STALE_DELETE"
+    live = client.get(f"/api/v1/properties/{new_property['id']}", headers=headers)
+    assert live.status_code == 200
+    assert live.json()["name"] == "Nueva"
+
+    missing_created_at = client.post(
+        "/api/v1/sync/push",
+        headers=headers,
+        json={
+            "operations": [
+                {
+                    "idempotency_key": secrets.token_hex(16),
+                    "entity_type": "property",
+                    "operation": "delete",
+                    "entity_id": new_property["id"],
+                    "payload": {"name": "Nueva"},
+                }
+            ]
+        },
+    )
+    assert missing_created_at.status_code == 200, missing_created_at.text
+    missing_result = missing_created_at.json()["results"][0]
+    assert missing_result["status"] == "conflict"
+    assert missing_result["error"]["code"] == "CONFLICT_STALE_DELETE"
+    assert (
+        client.get(f"/api/v1/properties/{new_property['id']}", headers=headers).status_code
+        == 200
+    )
+
+    correct_delete = client.post(
+        "/api/v1/sync/push",
+        headers=headers,
+        json={
+            "operations": [
+                {
+                    "idempotency_key": secrets.token_hex(16),
+                    "entity_type": "property",
+                    "operation": "delete",
+                    "entity_id": new_property["id"],
+                    "payload": {
+                        "created_at": new_property["created_at"],
+                        "updated_at": new_property["updated_at"],
+                    },
+                }
+            ]
+        },
+    )
+    assert correct_delete.status_code == 200, correct_delete.text
+    correct_result = correct_delete.json()["results"][0]
+    assert correct_result["status"] == "synced"
+    assert correct_result["entity_id"] == new_property["id"]
+    assert (
+        client.get(f"/api/v1/properties/{new_property['id']}", headers=headers).status_code
+        == 404
+    )
+
+
+def test_sync_push_stale_lease_delete_does_not_delete_reused_id(client) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+    old_lease = create_lease(client, headers, name="Viejo")
+    assert client.delete(f"/api/v1/leases/{old_lease['id']}", headers=headers).status_code == 204
+    new_lease = create_lease(client, headers, name="Nuevo")
+    assert new_lease["id"] == old_lease["id"]
+
+    stale_delete = client.post(
+        "/api/v1/sync/push",
+        headers=headers,
+        json={
+            "operations": [
+                {
+                    "idempotency_key": secrets.token_hex(16),
+                    "entity_type": "lease",
+                    "operation": "delete",
+                    "entity_id": old_lease["id"],
+                    "payload": {
+                        "created_at": old_lease["created_at"],
+                        "updated_at": old_lease["updated_at"],
+                    },
+                }
+            ]
+        },
+    )
+    assert stale_delete.status_code == 200, stale_delete.text
+    stale_result = stale_delete.json()["results"][0]
+    assert stale_result["status"] == "conflict"
+    assert stale_result["error"]["code"] == "CONFLICT_STALE_DELETE"
+    live = client.get(f"/api/v1/leases/{new_lease['id']}", headers=headers)
+    assert live.status_code == 200
+    assert live.json()["name"] == "Nuevo"
+
+    correct_delete = client.post(
+        "/api/v1/sync/push",
+        headers=headers,
+        json={
+            "operations": [
+                {
+                    "idempotency_key": secrets.token_hex(16),
+                    "entity_type": "lease",
+                    "operation": "delete",
+                    "entity_id": new_lease["id"],
+                    "payload": {
+                        "created_at": new_lease["created_at"],
+                        "updated_at": new_lease["updated_at"],
+                    },
+                }
+            ]
+        },
+    )
+    assert correct_delete.status_code == 200, correct_delete.text
+    correct_result = correct_delete.json()["results"][0]
+    assert correct_result["status"] == "synced"
+    assert correct_result["entity_id"] == new_lease["id"]
+    assert client.get(f"/api/v1/leases/{new_lease['id']}", headers=headers).status_code == 404
+
+
 def test_lock_realm_uses_for_update_on_postgresql() -> None:
     class _Recorder:
         statement = None

@@ -1,6 +1,7 @@
 package com.deptos.android.testing
 
 import com.deptos.android.core.datastore.OnboardingStorage
+import com.deptos.android.core.datastore.RenewalBaseline
 import com.deptos.android.core.datastore.ServerUrlStorage
 import com.deptos.android.core.datastore.SyncStateStorage
 import com.deptos.android.core.security.CryptoManager
@@ -356,7 +357,9 @@ class MemorySyncStateStorage : SyncStateStorage {
     private var generationValue = 0L
     private val values = mutableMapOf<SyncEntityType, String>()
     private val sessions = mutableMapOf<SyncEntityType, Long>()
+    private val epochs = mutableMapOf<SyncEntityType, Long>()
     private val renewalKeys = mutableMapOf<String, String>()
+    private val renewalBaselines = mutableMapOf<String, RenewalBaseline>()
 
     override suspend fun generation(): Long = generationValue
 
@@ -374,14 +377,27 @@ class MemorySyncStateStorage : SyncStateStorage {
         sessions[entityType] = expectedSession
     }
 
+    override suspend fun onlineEpoch(entityType: SyncEntityType): Long = epochs[entityType] ?: 0L
+
+    override suspend fun bumpOnlineEpoch(entityType: SyncEntityType) {
+        epochs[entityType] = (epochs[entityType] ?: 0L) + 1L
+    }
+
     override suspend fun renewalKey(tenantLocalId: String): String? = renewalKeys[tenantLocalId]
 
     override suspend fun setRenewalKey(tenantLocalId: String, key: String) {
         renewalKeys[tenantLocalId] = key
     }
 
+    override suspend fun renewalBaseline(tenantLocalId: String): RenewalBaseline? = renewalBaselines[tenantLocalId]
+
+    override suspend fun setRenewalBaseline(tenantLocalId: String, baseline: RenewalBaseline) {
+        renewalBaselines[tenantLocalId] = baseline
+    }
+
     override suspend fun clearRenewalKey(tenantLocalId: String) {
         renewalKeys.remove(tenantLocalId)
+        renewalBaselines.remove(tenantLocalId)
     }
 
     override suspend fun resetForSession(): Long {
@@ -389,6 +405,7 @@ class MemorySyncStateStorage : SyncStateStorage {
         values.clear()
         sessions.clear()
         renewalKeys.clear()
+        renewalBaselines.clear()
         return generationValue
     }
 
@@ -401,6 +418,7 @@ class MemorySyncStateStorage : SyncStateStorage {
         values.clear()
         sessions.clear()
         renewalKeys.clear()
+        renewalBaselines.clear()
     }
 }
 
@@ -540,7 +558,12 @@ class FakePropertyRepository(initial: List<Property> = emptyList()) : PropertyRe
 
     override suspend fun pullDelta(): Result<Unit> = Result.success(Unit)
 
-    override suspend fun applyPull(response: SyncPullResponseDto, sessionId: Long): Result<Unit> = Result.success(Unit)
+    override suspend fun applyPull(
+        response: SyncPullResponseDto,
+        sessionId: Long,
+        expectedGeneration: Long?,
+        expectedOnlineEpoch: Long?,
+    ): Result<Unit> = Result.success(Unit)
 }
 
 class FakeLeaseRepository(initial: List<Lease> = emptyList()) : LeaseRepository {
@@ -629,7 +652,12 @@ class FakeLeaseRepository(initial: List<Lease> = emptyList()) : LeaseRepository 
 
     override suspend fun pullDelta(): Result<Unit> = Result.success(Unit)
 
-    override suspend fun applyPull(response: SyncPullResponseDto, sessionId: Long): Result<Unit> = Result.success(Unit)
+    override suspend fun applyPull(
+        response: SyncPullResponseDto,
+        sessionId: Long,
+        expectedGeneration: Long?,
+        expectedOnlineEpoch: Long?,
+    ): Result<Unit> = Result.success(Unit)
 }
 
 fun sampleTenant(
@@ -862,7 +890,12 @@ class FakeTenantRepository(initial: List<Tenant> = emptyList()) : TenantReposito
 
     override suspend fun pullDelta(): Result<Unit> = Result.success(Unit)
 
-    override suspend fun applyPull(response: SyncPullResponseDto, sessionId: Long): Result<Unit> = Result.success(Unit)
+    override suspend fun applyPull(
+        response: SyncPullResponseDto,
+        sessionId: Long,
+        expectedGeneration: Long?,
+        expectedOnlineEpoch: Long?,
+    ): Result<Unit> = Result.success(Unit)
 
     override suspend fun findLocalIdByServerId(serverId: Int): String? {
         findGate?.await()

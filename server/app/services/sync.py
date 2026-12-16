@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.errors import DomainError
+from app.core.errors import ConflictError, DomainError
 from app.models.lease import Lease
 from app.models.property import Property
 from app.models.realm import Realm
@@ -132,6 +132,55 @@ def pull_sync(db: Session, realm: Realm, since: datetime | None) -> SyncPullOut:
     )
 
 
+def _parse_created_at(value: object) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC)
+
+
+def _normalize_created_at(value: datetime) -> datetime:
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
+def _apply_delete(
+    db: Session,
+    realm: Realm,
+    op: SyncPushOpIn,
+    delete: Callable[[], None],
+) -> _OperationResult:
+    # why: SQLite puede reutilizar el id de un registro borrado y un delete
+    # offline viejo borraría el registro nuevo si no validamos identidad
+    live_model = {
+        "property": Property,
+        "lease": Lease,
+        "tenant": Tenant,
+    }[op.entity_type]
+    entity_id = op.entity_id if op.entity_id is not None else 0
+    live = db.scalar(
+        select(live_model).where(
+            live_model.id == entity_id,
+            live_model.realm_id == realm.id,
+        )
+    )
+    if live is None:
+        return _OperationResult(entity_id=op.entity_id)
+    if op.payload is not None:
+        payload_created = _parse_created_at(op.payload.get("created_at"))
+        if payload_created is None or payload_created != _normalize_created_at(live.created_at):
+            raise ConflictError(
+                "El registro no coincide con el snapshot enviado para eliminar.",
+                code="CONFLICT_STALE_DELETE",
+            )
+    delete()
+    return _OperationResult(entity_id=op.entity_id)
+
+
 def _apply_operation(
     db: Session,
     realm: Realm,
@@ -167,8 +216,12 @@ def _apply_operation(
                     commit=False,
                 ).id,
             )
-        property_service.delete_property(db, realm, entity_id, commit=False)
-        return _OperationResult(entity_id=op.entity_id)
+        return _apply_delete(
+            db,
+            realm,
+            op,
+            lambda: property_service.delete_property(db, realm, entity_id, commit=False),
+        )
 
     if op.entity_type == "lease":
         if op.operation == "create":
@@ -198,8 +251,12 @@ def _apply_operation(
                     commit=False,
                 ).id,
             )
-        lease_service.delete_lease(db, realm, entity_id, commit=False)
-        return _OperationResult(entity_id=op.entity_id)
+        return _apply_delete(
+            db,
+            realm,
+            op,
+            lambda: lease_service.delete_lease(db, realm, entity_id, commit=False),
+        )
 
     if op.operation == "create":
         request = idempotency.request_from_header(
@@ -228,8 +285,12 @@ def _apply_operation(
                 commit=False,
             ).id,
         )
-    tenant_service.delete_tenant(db, realm, entity_id, commit=False)
-    return _OperationResult(entity_id=op.entity_id)
+    return _apply_delete(
+        db,
+        realm,
+        op,
+        lambda: tenant_service.delete_tenant(db, realm, entity_id, commit=False),
+    )
 
 
 def _error_message(exc: ValidationError) -> str:

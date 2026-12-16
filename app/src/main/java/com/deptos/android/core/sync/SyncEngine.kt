@@ -57,33 +57,50 @@ class SyncEngine @Inject constructor(
 
     /** Devuelve `true` cuando WorkManager debe reintentar con backoff. */
     suspend fun sync(): Boolean = syncMutex.withLock {
-        val syncSessionId = sessionTokens.sessionId
-        if (pushPending(syncSessionId)) return@withLock true
-        if (!sessionActive(syncSessionId)) return@withLock false
-        val state = syncState
-        if (state != null) {
-            val propertyCursor = state.lastSyncAt(SyncEntityType.PROPERTY)
-            val leaseCursor = state.lastSyncAt(SyncEntityType.LEASE)
-            val tenantCursor = state.lastSyncAt(SyncEntityType.TENANT)
-            if (propertyCursor == leaseCursor && leaseCursor == tenantCursor) {
-                return@withLock pullSnapshot(syncSessionId, propertyCursor)
+        try {
+            val syncSessionId = sessionTokens.sessionId
+            if (pushPending(syncSessionId)) return@withLock true
+            if (!sessionActive(syncSessionId)) return@withLock false
+            val state = syncState
+            if (state != null) {
+                val generation = state.generation()
+                val propertyCursor = state.lastSyncAt(SyncEntityType.PROPERTY)
+                val leaseCursor = state.lastSyncAt(SyncEntityType.LEASE)
+                val tenantCursor = state.lastSyncAt(SyncEntityType.TENANT)
+                if (propertyCursor == leaseCursor && leaseCursor == tenantCursor) {
+                    val epochs = OnlineEpochs(
+                        property = state.onlineEpoch(SyncEntityType.PROPERTY),
+                        lease = state.onlineEpoch(SyncEntityType.LEASE),
+                        tenant = state.onlineEpoch(SyncEntityType.TENANT),
+                    )
+                    return@withLock pullSnapshot(syncSessionId, propertyCursor, generation, epochs)
+                }
             }
+            val propertyPull = propertyRepository.pullDelta()
+            if (!sessionActive(syncSessionId)) return@withLock false
+            val leasePull = leaseRepository.pullDelta()
+            if (!sessionActive(syncSessionId)) return@withLock false
+            val tenantPull = tenantRepository.pullDelta()
+            if (!sessionActive(syncSessionId)) return@withLock false
+            val failures = listOfNotNull(
+                propertyPull.exceptionOrNull(),
+                leasePull.exceptionOrNull(),
+                tenantPull.exceptionOrNull(),
+            )
+            failures.any { isRetryable(it.toApiFailure()) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            true
         }
-        val propertyPull = propertyRepository.pullDelta()
-        if (!sessionActive(syncSessionId)) return@withLock false
-        val leasePull = leaseRepository.pullDelta()
-        if (!sessionActive(syncSessionId)) return@withLock false
-        val tenantPull = tenantRepository.pullDelta()
-        if (!sessionActive(syncSessionId)) return@withLock false
-        val failures = listOfNotNull(
-            propertyPull.exceptionOrNull(),
-            leasePull.exceptionOrNull(),
-            tenantPull.exceptionOrNull(),
-        )
-        failures.any { isRetryable(it.toApiFailure()) }
     }
 
-    private suspend fun pullSnapshot(syncSessionId: Long, cursor: String?): Boolean {
+    private suspend fun pullSnapshot(
+        syncSessionId: Long,
+        cursor: String?,
+        expectedGeneration: Long,
+        epochs: OnlineEpochs,
+    ): Boolean {
         val response = try {
             api.syncPull(SyncPullRequestDto(since = cursor))
         } catch (cancelled: CancellationException) {
@@ -92,11 +109,26 @@ class SyncEngine @Inject constructor(
             return isRetryable(error.toApiFailure())
         }
         if (!sessionActive(syncSessionId)) return false
-        val propertyResult = propertyRepository.applyPull(response, syncSessionId)
+        val propertyResult = propertyRepository.applyPull(
+            response,
+            syncSessionId,
+            expectedGeneration,
+            epochs.property,
+        )
         if (!sessionActive(syncSessionId)) return false
-        val leaseResult = leaseRepository.applyPull(response, syncSessionId)
+        val leaseResult = leaseRepository.applyPull(
+            response,
+            syncSessionId,
+            expectedGeneration,
+            epochs.lease,
+        )
         if (!sessionActive(syncSessionId)) return false
-        val tenantResult = tenantRepository.applyPull(response, syncSessionId)
+        val tenantResult = tenantRepository.applyPull(
+            response,
+            syncSessionId,
+            expectedGeneration,
+            epochs.tenant,
+        )
         if (!sessionActive(syncSessionId)) return false
         val failures = listOfNotNull(
             propertyResult.exceptionOrNull(),
@@ -105,6 +137,12 @@ class SyncEngine @Inject constructor(
         )
         return failures.any { isRetryable(it.toApiFailure()) }
     }
+
+    private data class OnlineEpochs(
+        val property: Long,
+        val lease: Long,
+        val tenant: Long,
+    )
 
     private suspend fun pushPending(syncSessionId: Long): Boolean {
         val initialMaxId = opDao.maxId() ?: 0L
