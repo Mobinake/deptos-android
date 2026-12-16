@@ -5,6 +5,7 @@ import com.deptos.android.core.datastore.RenewalBaseline
 import com.deptos.android.core.datastore.RenewalRecord
 import com.deptos.android.core.datastore.SyncStateStorage
 import com.deptos.android.core.network.ApiFailure
+import com.deptos.android.core.network.NetworkMonitor
 import com.deptos.android.core.network.SessionTokens
 import com.deptos.android.core.network.toApiFailure
 import com.deptos.android.core.sync.SyncTrigger
@@ -28,10 +29,13 @@ import com.deptos.android.domain.model.SyncStatus
 import com.deptos.android.domain.model.Tenant
 import com.deptos.android.domain.model.TenantDraft
 import com.deptos.android.domain.model.TenantStatus
+import com.deptos.android.domain.model.TenantTerminationDraft
+import com.deptos.android.domain.model.TenantTerminationResult
 import com.deptos.android.domain.repository.TenantRepository
 import java.io.IOException
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.time.LocalDate
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -56,6 +60,7 @@ class DefaultTenantRepository @Inject constructor(
     private val syncState: SyncStateStorage,
     private val syncTrigger: SyncTrigger,
     private val json: Json,
+    private val networkMonitor: NetworkMonitor,
     private val sessionTokens: SessionTokens = SessionTokens(),
 ) : TenantRepository {
     private val mutationMutex = Mutex()
@@ -403,6 +408,123 @@ class DefaultTenantRepository @Inject constructor(
         }
     }
 
+    override suspend fun terminate(
+        tenantLocalId: String,
+        draft: TenantTerminationDraft,
+        idempotencyKey: String?,
+    ): Result<TenantTerminationResult> = onlineMutex.withLock {
+        localCall {
+            val sessionId = sessionTokens.sessionId
+            val generation = syncState.generation()
+            ensureOnlineSession(sessionId, generation)
+
+            if (!networkMonitor.currentOnline()) {
+                throw ApiFailure.Validation(OFFLINE_TERMINATE_MESSAGE, OFFLINE_TERMINATE_CODE)
+            }
+
+            val dateTrimmed = draft.terminationDate.trim()
+            val parsedTermination = if (DATE_REGEX.matches(dateTrimmed)) {
+                runCatching { LocalDate.parse(dateTrimmed) }.getOrNull()
+            } else {
+                null
+            } ?: throw ApiFailure.Validation("Fecha de terminación inválida (AAAA-MM-DD).")
+
+            val refundTrimmed = draft.refundDepositAmount?.trim().orEmpty()
+            if (refundTrimmed.isNotEmpty()) {
+                val parsedRefund = refundTrimmed.toBigDecimalOrNull()
+                if (parsedRefund == null || parsedRefund < BigDecimal.ZERO) {
+                    throw ApiFailure.Validation("Importe de devolución de depósito inválido.")
+                }
+            }
+
+            val serverId = mutationMutex.withLock {
+                val existing = dao.fullByLocalId(tenantLocalId) ?: failNotFound()
+                val sid = existing.tenant.serverId
+                    ?: throw ApiFailure.Validation(
+                        "El inquilino debe sincronizarse antes de terminar el contrato",
+                    )
+                val parsedBegin = runCatching { LocalDate.parse(existing.tenant.beginDate) }.getOrNull()
+                if (parsedBegin != null && parsedTermination.isBefore(parsedBegin)) {
+                    throw ApiFailure.Validation(
+                        "La fecha de terminación no puede ser anterior al inicio del contrato.",
+                    )
+                }
+                sid
+            }
+
+            ensureOnlineSession(sessionId, generation)
+            val key = idempotencyKey?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
+            val response = try {
+                api.terminateTenant(serverId, key, draft.toTerminateRequest())
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                val mapped = error.toApiFailure()
+                if (mapped is ApiFailure.Network) {
+                    throw ApiFailure.Validation(OFFLINE_TERMINATE_MESSAGE, OFFLINE_TERMINATE_CODE)
+                }
+                throw mapped
+            }
+
+            mutationMutex.withLock {
+                val applied = db.withTransaction {
+                    if (!onlineSessionActive(sessionId, generation)) return@withTransaction false
+                    dao.replaceWithChildren(
+                        entity = response.tenant.toEntity(
+                            localId = tenantLocalId,
+                            syncStatus = SyncStatus.SYNCED,
+                        ),
+                        contacts = response.tenant.toContactEntities(tenantLocalId),
+                        properties = response.tenant.toPropertyEntities(tenantLocalId),
+                        deposits = response.tenant.toDepositEntities(tenantLocalId),
+                    )
+                    opDao.deleteForLocal(tenantLocalId)
+
+                    val propertyDao = db.propertyDao()
+                    for (released in response.releasedProperties) {
+                        val property = propertyDao.byServerId(released.propertyId) ?: continue
+                        val isSynced = SyncStatus.fromWire(property.syncStatus) == SyncStatus.SYNCED
+                        val nextUpdatedAt = if (isSynced && response.tenant.updatedAt.isNotBlank()) {
+                            response.tenant.updatedAt
+                        } else {
+                            property.updatedAt
+                        }
+                        if (property.status != released.status || property.updatedAt != nextUpdatedAt) {
+                            propertyDao.upsert(
+                                property.copy(
+                                    status = released.status,
+                                    updatedAt = nextUpdatedAt,
+                                ),
+                            )
+                        }
+                    }
+
+                    val rentDao = db.rentDao()
+                    rentDao.deleteFutureRentsForTenant(
+                        tenantId = response.tenant.id,
+                        terminationDate = response.settlement.terminationDate,
+                    )
+                    rentDao.clampEndedRentsForTenant(
+                        tenantId = response.tenant.id,
+                        terminationDate = response.settlement.terminationDate,
+                    )
+                    rentDao.invalidateDetailsForTenant(response.tenant.id)
+
+                    db.localMetaDao().bump(LocalMetaKeys.TENANT_ONLINE_EPOCH)
+                    db.localMetaDao().bump(LocalMetaKeys.RENT_ONLINE_EPOCH)
+                    true
+                }
+                if (!applied) throw ApiFailure.Unauthorized("Sesión inválida")
+            }
+
+            if (response.releasedProperties.isNotEmpty()) {
+                syncState.bumpOnlineEpoch(SyncEntityType.PROPERTY)
+            }
+            syncTrigger.requestSync()
+            response.toDomain(tenantLocalId)
+        }
+    }
+
     private suspend fun onlineSessionActive(sessionId: Long, generation: Long): Boolean =
         sessionTokens.sessionId == sessionId && syncState.generation() == generation
 
@@ -601,7 +723,11 @@ class DefaultTenantRepository @Inject constructor(
         val replayed: Boolean,
     )
 
-    private companion object {
+    companion object {
         const val PAGE_LIMIT = 200
+        const val OFFLINE_TERMINATE_CODE = "OFFLINE_TERMINATE_BLOCKED"
+        const val OFFLINE_TERMINATE_MESSAGE =
+            "Sin conexión a internet. Conéctate para terminar el contrato."
+        private val DATE_REGEX = Regex("^\\d{4}-\\d{2}-\\d{2}$")
     }
 }

@@ -2,7 +2,7 @@
 
 Especificación del contrato HTTP JSON entre el cliente Android (`app/`) y el backend FastAPI (`server/`).
 
-> **Estado en Fase 2:** están implementados `GET /health`, `GET /api/v1/info`, Auth (`/api/v1/auth/*`), Organización y miembros (`/api/v1/realm*`), Propiedades (`/api/v1/properties*`), Plantillas de Contrato (`/api/v1/leases*`), Checklist (`/api/v1/todos`), Inquilinos y contactos (`/api/v1/tenants*`), Depósitos en Garantía (`/api/v1/tenants/{id}/deposits`), Renovación (`/api/v1/tenants/{id}/renew`), Buscador global (`GET /api/v1/search`), Contratos próximos a vencer (`GET /api/v1/dashboard/contracts-near-renewal`) y Sync (`POST /api/v1/sync/pull`, `POST /api/v1/sync/push`). Las secciones de Fases 3–4 (alquileres y pagos, terminación con liquidación, dashboard completo, contabilidad, documentos y correos) son contrato objetivo.
+> **Estado en Fase 3:** están implementados `GET /health`, `GET /api/v1/info`, Auth (`/api/v1/auth/*`), Organización y miembros (`/api/v1/realm*`), Propiedades (`/api/v1/properties*`), Plantillas de Contrato (`/api/v1/leases*`), Checklist (`/api/v1/todos`), Inquilinos y contactos (`/api/v1/tenants*`), Depósitos en Garantía (`/api/v1/tenants/{id}/deposits`), Renovación (`/api/v1/tenants/{id}/renew`), Terminación con liquidación final (`/api/v1/tenants/{id}/terminate`), Alquileres, pagos y ajustes manuales (`/api/v1/rents/*`), Buscador global (`GET /api/v1/search`), Contratos próximos a vencer (`GET /api/v1/dashboard/contracts-near-renewal`) y Sync (`POST /api/v1/sync/pull`, `POST /api/v1/sync/push`). Las secciones de Fase 4 (dashboard completo, contabilidad, documentos y correos) son contrato objetivo.
 
 ---
 

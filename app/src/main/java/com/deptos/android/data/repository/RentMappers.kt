@@ -4,6 +4,8 @@ import com.deptos.android.data.local.RentEntity
 import com.deptos.android.data.local.RentLineItemEntity
 import com.deptos.android.data.local.RentPaymentEntity
 import com.deptos.android.data.local.RentWithDetails
+import com.deptos.android.data.remote.dto.RentAdjustmentItemDto
+import com.deptos.android.data.remote.dto.RentAdjustmentsRequest
 import com.deptos.android.data.remote.dto.RentDetailDto
 import com.deptos.android.data.remote.dto.RentLineItemDto
 import com.deptos.android.data.remote.dto.RentMonthTotalsDto
@@ -12,6 +14,8 @@ import com.deptos.android.data.remote.dto.RentPaymentInDto
 import com.deptos.android.data.remote.dto.RentSummaryDto
 import com.deptos.android.domain.model.MoneyFormat
 import com.deptos.android.domain.model.PaymentType
+import com.deptos.android.domain.model.RentAdjustmentDraft
+import com.deptos.android.domain.model.RentAdjustmentsDraft
 import com.deptos.android.domain.model.RentDetail
 import com.deptos.android.domain.model.RentLineItem
 import com.deptos.android.domain.model.RentLineKind
@@ -289,3 +293,17 @@ internal fun RentPaymentDraft.toPaymentInDto(): RentPaymentInDto {
         reference = reference?.trim()?.takeIf { it.isNotEmpty() },
     )
 }
+
+internal fun RentAdjustmentDraft.toDto(): RentAdjustmentItemDto {
+    val decimal = MoneyFormat.parse(amount)
+    return RentAdjustmentItemDto(
+        description = description.trim(),
+        amount = decimal.setScale(2, RoundingMode.HALF_UP).toPlainString(),
+        propertyId = propertyId,
+    )
+}
+
+internal fun RentAdjustmentsDraft.toRequest(): RentAdjustmentsRequest = RentAdjustmentsRequest(
+    debts = debts?.map { it.toDto() },
+    discounts = discounts?.map { it.toDto() },
+)

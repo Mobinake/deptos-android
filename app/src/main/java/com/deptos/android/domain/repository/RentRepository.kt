@@ -1,6 +1,7 @@
 package com.deptos.android.domain.repository
 
 import com.deptos.android.data.remote.dto.SyncPullResponseDto
+import com.deptos.android.domain.model.RentAdjustmentsDraft
 import com.deptos.android.domain.model.RentDetail
 import com.deptos.android.domain.model.RentMonthTotals
 import com.deptos.android.domain.model.RentPaymentDraft
@@ -29,6 +30,13 @@ interface RentRepository {
         tenantId: Int,
         term: Long,
         draft: RentPaymentDraft,
+        idempotencyKey: String? = null,
+    ): Result<RentDetail>
+
+    suspend fun adjustRent(
+        tenantId: Int,
+        term: Long,
+        draft: RentAdjustmentsDraft,
         idempotencyKey: String? = null,
     ): Result<RentDetail>
 

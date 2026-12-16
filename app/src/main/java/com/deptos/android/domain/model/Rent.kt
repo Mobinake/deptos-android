@@ -166,6 +166,17 @@ data class RentPaymentDraft(
     val reference: String? = null,
 )
 
+data class RentAdjustmentDraft(
+    val description: String,
+    val amount: String,
+    val propertyId: Int? = null,
+)
+
+data class RentAdjustmentsDraft(
+    val debts: List<RentAdjustmentDraft>? = null,
+    val discounts: List<RentAdjustmentDraft>? = null,
+)
+
 object MoneyFormat {
     val ZERO: BigDecimal = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
 

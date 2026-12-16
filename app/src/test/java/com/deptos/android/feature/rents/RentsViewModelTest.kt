@@ -9,6 +9,9 @@ import com.deptos.android.data.repository.DefaultRentRepository
 import com.deptos.android.domain.model.PaymentType
 import com.deptos.android.domain.model.Permissions
 import com.deptos.android.domain.model.RealmRole
+import com.deptos.android.domain.model.RentLineItem
+import com.deptos.android.domain.model.RentLineKind
+import com.deptos.android.domain.model.RentLineSource
 import com.deptos.android.domain.model.RentStatus
 import com.deptos.android.domain.model.UserAccount
 import com.deptos.android.testing.FakeAuthGateway
@@ -266,5 +269,116 @@ class RentsViewModelTest {
         )
         assertTrue(writerVm.uiState.value.canWrite)
         assertNull(writerVm.uiState.value.error)
+    }
+
+    @Test
+    fun `ajustes manuales precargan solo manuales validan bloquean offline y reusan Idempotency-Key`() = runTest {
+        val detail = sampleRentDetail(
+            id = 101,
+            tenantId = 21,
+            term = 2026120100L,
+            grandTotal = BigDecimal("1550000.00"),
+            remaining = BigDecimal("1550000.00"),
+            debts = listOf(
+                RentLineItem(
+                    id = 10,
+                    kind = RentLineKind.DEBT,
+                    source = RentLineSource.CONTRACT,
+                    description = "Arrastre",
+                    amount = BigDecimal("50000.00"),
+                ),
+                RentLineItem(
+                    id = 11,
+                    kind = RentLineKind.DEBT,
+                    source = RentLineSource.MANUAL,
+                    description = "Cargo previo",
+                    amount = BigDecimal("20000.00"),
+                ),
+            ),
+            discounts = listOf(
+                RentLineItem(
+                    id = 12,
+                    kind = RentLineKind.DISCOUNT,
+                    source = RentLineSource.CONTRACT,
+                    description = "Descuento contrato",
+                    amount = BigDecimal("100000.00"),
+                ),
+                RentLineItem(
+                    id = 13,
+                    kind = RentLineKind.DISCOUNT,
+                    source = RentLineSource.MANUAL,
+                    description = "Bonificación previa",
+                    amount = BigDecimal("20000.00"),
+                ),
+            ),
+        )
+        val repository = FakeRentRepository(
+            initialSummaries = listOf(sampleRentSummary(id = 101, tenantId = 21, term = 2026120100L)),
+            initialDetails = listOf(detail),
+        )
+        val networkMonitor = FakeNetworkMonitor(initialOnline = true)
+        val vm = createViewModel(
+            repository = repository,
+            filterStorage = MemoryRentFilterStorage(RentPeriodFilter(2026, 12)),
+            networkMonitor = networkMonitor,
+        )
+
+        vm.openDetail(21, 2026120100L)
+        vm.openAdjustmentsDialog()
+
+        assertTrue(vm.uiState.value.adjustmentsDialogVisible)
+        assertEquals(listOf("Cargo previo"), vm.uiState.value.adjustmentDebts.map { it.description })
+        assertEquals(listOf("Bonificación previa"), vm.uiState.value.adjustmentDiscounts.map { it.description })
+
+        // Validación local impide envío
+        vm.addAdjustmentDebt()
+        vm.onAdjustmentDebtDescriptionChange(1, " ")
+        vm.onAdjustmentDebtAmountChange(1, "0")
+        vm.submitAdjustments()
+        assertTrue(repository.adjustedRents.isEmpty())
+        assertTrue(vm.uiState.value.adjustmentDebts[1].descriptionError)
+        assertTrue(vm.uiState.value.adjustmentDebts[1].amountError)
+
+        vm.onAdjustmentDebtDescriptionChange(1, "Multa")
+        vm.onAdjustmentDebtAmountChange(1, "150000.00")
+
+        // Bloqueo offline
+        networkMonitor.setOnline(false)
+        vm.submitAdjustments()
+        assertTrue(repository.adjustedRents.isEmpty())
+        val offlineError = vm.uiState.value.error as? ApiFailure.Validation
+        assertEquals(DefaultRentRepository.OFFLINE_ADJUSTMENT_CODE, offlineError?.code)
+
+        // Online con reintento reutilizando Idempotency-Key
+        networkMonitor.setOnline(true)
+        repository.adjustRentResult = Result.failure(ApiFailure.Server(503, "Temporal"))
+        vm.submitAdjustments()
+        assertEquals(1, repository.adjustedRentKeys.size)
+        val firstKey = repository.adjustedRentKeys.first()
+        assertFalse(firstKey.isNullOrBlank())
+
+        repository.adjustRentResult = null
+        vm.submitAdjustments()
+        assertEquals(2, repository.adjustedRentKeys.size)
+        assertEquals(firstKey, repository.adjustedRentKeys[1])
+        assertFalse(vm.uiState.value.adjustmentsDialogVisible)
+        assertTrue(vm.uiState.value.adjustmentsSaved)
+        assertEquals(BigDecimal("220000.00"), vm.uiState.value.detail?.total?.debts)
+        assertEquals(BigDecimal("120000.00"), vm.uiState.value.detail?.total?.discount)
+        assertTrue(repository.tenantRefreshes.contains(21))
+    }
+
+    @Test
+    fun `colaborador sin rent_write no puede abrir dialogo de ajustes`() = runTest {
+        val repository = FakeRentRepository(initialDetails = listOf(sampleRentDetail()))
+        val vm = createViewModel(
+            repository = repository,
+            sessionState = SessionState.LoggedIn(collaboratorUser()),
+        )
+
+        vm.openDetail(21, 2026120100L)
+        vm.openAdjustmentsDialog()
+        assertFalse(vm.uiState.value.adjustmentsDialogVisible)
+        assertTrue(repository.adjustedRents.isEmpty())
     }
 }

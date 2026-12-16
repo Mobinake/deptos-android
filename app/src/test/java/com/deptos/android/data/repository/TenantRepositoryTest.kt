@@ -10,6 +10,8 @@ import com.deptos.android.core.network.ApiFailure
 import com.deptos.android.core.network.SessionTokens
 import com.deptos.android.data.local.DeptosDatabase
 import com.deptos.android.data.local.LocalMetaKeys
+import com.deptos.android.data.local.PropertyEntity
+import com.deptos.android.data.local.RentEntity
 import com.deptos.android.data.local.SecurityDepositEntity
 import com.deptos.android.data.local.TenantContactEntity
 import com.deptos.android.data.local.TenantEntity
@@ -27,6 +29,8 @@ import com.deptos.android.domain.model.TenantContactDraft
 import com.deptos.android.domain.model.TenantDraft
 import com.deptos.android.domain.model.TenantPropertyDraft
 import com.deptos.android.domain.model.TenantStatus
+import com.deptos.android.domain.model.TenantTerminationDraft
+import com.deptos.android.testing.FakeNetworkMonitor
 import com.deptos.android.testing.MemorySyncStateStorage
 import com.deptos.android.testing.RecordingSyncTrigger
 import com.deptos.android.testing.bodyText
@@ -36,8 +40,10 @@ import com.deptos.android.testing.jsonHeaders
 import com.deptos.android.testing.renewHeaders
 import com.deptos.android.testing.syncPullJson
 import com.deptos.android.testing.tenantJson
+import com.deptos.android.testing.tenantTerminationJson
 import com.deptos.android.testing.testJson
 import java.io.IOException
+import java.math.BigDecimal
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -70,6 +76,7 @@ class TenantRepositoryTest {
     private val trigger = RecordingSyncTrigger()
     private val syncState = MemorySyncStateStorage()
     private val tokens = SessionTokens()
+    private val networkMonitor = FakeNetworkMonitor(initialOnline = true)
 
     @Before
     fun setUp() {
@@ -87,6 +94,7 @@ class TenantRepositoryTest {
             syncState = syncState,
             syncTrigger = trigger,
             json = testJson,
+            networkMonitor = networkMonitor,
             sessionTokens = tokens,
         )
     }
@@ -102,6 +110,7 @@ class TenantRepositoryTest {
         syncState = state,
         syncTrigger = trigger,
         json = testJson,
+        networkMonitor = networkMonitor,
         sessionTokens = sessionTokens,
     )
 
@@ -1290,6 +1299,7 @@ class TenantRepositoryTest {
             syncState = syncState,
             syncTrigger = trigger,
             json = testJson,
+            networkMonitor = networkMonitor,
             sessionTokens = tokens,
         )
         server.enqueue(
@@ -1605,5 +1615,185 @@ class TenantRepositoryTest {
         assertTrue(result.exceptionOrNull() is ApiFailure.Unauthorized)
         assertEquals(0, server.requestCount)
         assertNull(syncState.renewalRecord("local-21"))
+    }
+
+    @Test
+    fun `terminate offline bloquea explicitamente sin hacer HTTP ni encolar`() = runBlocking {
+        seedTenant(localId = "local-21", serverId = 21)
+        networkMonitor.setOnline(false)
+
+        val result = repository.terminate(
+            tenantLocalId = "local-21",
+            draft = TenantTerminationDraft(terminationDate = "2026-06-15"),
+        )
+
+        assertTrue(result.isFailure)
+        val failure = result.exceptionOrNull() as ApiFailure.Validation
+        assertEquals(DefaultTenantRepository.OFFLINE_TERMINATE_CODE, failure.code)
+        assertEquals(DefaultTenantRepository.OFFLINE_TERMINATE_MESSAGE, failure.detail)
+        assertEquals(0, server.requestCount)
+        assertTrue(database.pendingSyncOpDao().allFifo().isEmpty())
+    }
+
+    @Test
+    fun `terminate online envia Idempotency-Key actualiza Room inquilino propiedad liberada y borra alquileres futuros`() = runBlocking {
+        seedTenant(
+            localId = "local-21",
+            serverId = 21,
+            properties = listOf(
+                TenantPropertyEntity(
+                    tenantLocalId = "local-21",
+                    serverId = 2,
+                    propertyId = 5,
+                    rent = "1500000.00",
+                    entryDate = "2026-01-01",
+                ),
+            ),
+        )
+        database.propertyDao().upsert(
+            PropertyEntity(
+                localId = "prop-5",
+                serverId = 5,
+                name = "Depto Centro",
+                type = "apartment",
+                status = "occupied",
+                syncStatus = SyncStatus.SYNCED.wire,
+                createdAt = "2026-01-01T00:00:00Z",
+                updatedAt = "2026-01-01T00:00:00Z",
+            ),
+        )
+        database.rentDao().upsertRents(
+            listOf(
+                RentEntity(
+                    id = 201,
+                    tenantId = 21,
+                    tenantName = "Inquilino",
+                    term = 2026060100L,
+                    year = 2026,
+                    month = 6,
+                    periodStart = "2026-06-01",
+                    periodEnd = "2026-06-30",
+                    dueDate = "2026-06-05",
+                    preTaxAmount = "1500000.00",
+                    charges = "0.00",
+                    debts = "0.00",
+                    discount = "0.00",
+                    vat = "0.00",
+                    balance = "0.00",
+                    grandTotal = "1500000.00",
+                    payment = "0.00",
+                    remaining = "1500000.00",
+                    status = "unpaid",
+                    detailLoaded = true,
+                ),
+                RentEntity(
+                    id = 202,
+                    tenantId = 21,
+                    tenantName = "Inquilino",
+                    term = 2026070100L,
+                    year = 2026,
+                    month = 7,
+                    periodStart = "2026-07-01",
+                    periodEnd = "2026-07-31",
+                    dueDate = "2026-07-05",
+                    preTaxAmount = "1500000.00",
+                    charges = "0.00",
+                    debts = "0.00",
+                    discount = "0.00",
+                    vat = "0.00",
+                    balance = "0.00",
+                    grandTotal = "1500000.00",
+                    payment = "0.00",
+                    remaining = "1500000.00",
+                    status = "not_due",
+                    detailLoaded = false,
+                ),
+            ),
+        )
+
+        val key = UUID.randomUUID().toString()
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = tenantTerminationJson(
+                    terminationDate = "2026-06-15",
+                    finalRentBalance = "750000.00",
+                    depositReceived = "1500000.00",
+                    depositRefunded = "1000000.00",
+                    depositNet = "500000.00",
+                    netSettlement = "250000.00",
+                ),
+            ),
+        )
+
+        val result = repository.terminate(
+            tenantLocalId = "local-21",
+            draft = TenantTerminationDraft(
+                terminationDate = "2026-06-15",
+                refundDepositAmount = "1000000.00",
+                refundPaymentType = PaymentType.TRANSFER,
+                refundReference = "DEV-01",
+                notes = "Cierre acordado",
+            ),
+            idempotencyKey = key,
+        ).getOrThrow()
+
+        val req = server.takeRequest()
+        assertEquals("POST", req.method)
+        assertEquals("/api/v1/tenants/21/terminate", req.target)
+        assertEquals(key, req.headers["Idempotency-Key"])
+        assertTrue(req.bodyText().contains("\"termination_date\":\"2026-06-15\""))
+        assertTrue(req.bodyText().contains("\"refund_deposit_amount\":\"1000000.00\""))
+        assertTrue(req.bodyText().contains("\"refund_payment_type\":\"transfer\""))
+
+        assertEquals(TenantStatus.TERMINATED, result.tenant.status)
+        assertEquals("2026-06-15", result.tenant.terminationDate)
+        assertEquals(BigDecimal("750000.00"), result.settlement.finalRentBalance)
+        assertEquals(BigDecimal("500000.00"), result.settlement.depositNet)
+        assertEquals(BigDecimal("250000.00"), result.settlement.netSettlement)
+        assertEquals(1, result.releasedProperties.size)
+        assertEquals("vacant", result.releasedProperties.single().status)
+
+        val storedTenant = database.tenantDao().fullByLocalId("local-21")
+        assertEquals(TenantStatus.TERMINATED.wire, storedTenant?.tenant?.status)
+        assertEquals("2026-06-15", storedTenant?.tenant?.terminationDate)
+        assertEquals("2026-06-15", storedTenant?.properties?.single()?.exitDate)
+        assertEquals("500000.00", storedTenant?.tenant?.depositBalance)
+
+        val storedProperty = database.propertyDao().byServerId(5)
+        assertEquals("vacant", storedProperty?.status)
+
+        val juneRent = database.rentDao().byId(201)
+        assertNotNull(juneRent)
+        assertEquals("2026-06-15", juneRent?.periodEnd)
+        assertFalse(juneRent?.detailLoaded == true)
+        assertNull(database.rentDao().byId(202))
+
+        assertEquals(1L, database.localMetaDao().current(LocalMetaKeys.TENANT_ONLINE_EPOCH))
+        assertEquals(1L, database.localMetaDao().current(LocalMetaKeys.RENT_ONLINE_EPOCH))
+        assertEquals(1L, syncState.onlineEpoch(SyncEntityType.PROPERTY))
+        assertEquals(1, trigger.calls)
+    }
+
+    @Test
+    fun `terminate traduce 409 a Conflict`() = runBlocking {
+        seedTenant(localId = "local-21", serverId = 21)
+        server.enqueue(
+            MockResponse(
+                code = 409,
+                headers = jsonHeaders(),
+                body = errorJson("TENANT_TERMINATED", "El contrato ya fue terminado."),
+            ),
+        )
+
+        val result = repository.terminate(
+            tenantLocalId = "local-21",
+            draft = TenantTerminationDraft(terminationDate = "2026-06-15"),
+        )
+
+        val failure = result.exceptionOrNull() as ApiFailure.Conflict
+        assertEquals("TENANT_TERMINATED", failure.code)
+        assertTrue(failure.message.orEmpty().contains("terminado"))
     }
 }

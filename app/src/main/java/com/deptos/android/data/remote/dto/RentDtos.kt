@@ -127,3 +127,16 @@ data class RentDetailDto(
     @SerialName("created_at") val createdAt: String = "",
     @SerialName("updated_at") val updatedAt: String = "",
 )
+
+@Serializable
+data class RentAdjustmentItemDto(
+    val description: String,
+    val amount: String,
+    @SerialName("property_id") val propertyId: Int? = null,
+)
+
+@Serializable
+data class RentAdjustmentsRequest(
+    val debts: List<RentAdjustmentItemDto>? = null,
+    val discounts: List<RentAdjustmentItemDto>? = null,
+)

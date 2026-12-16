@@ -123,6 +123,7 @@ class SyncEngineTest {
             syncState = syncState,
             syncTrigger = trigger,
             json = testJson,
+            networkMonitor = networkMonitor,
             sessionTokens = tokens,
         )
         rentRepository = DefaultRentRepository(

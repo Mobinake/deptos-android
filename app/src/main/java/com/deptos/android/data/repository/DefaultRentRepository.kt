@@ -14,6 +14,7 @@ import com.deptos.android.data.remote.dto.RentPaymentsCreateDto
 import com.deptos.android.data.remote.dto.SyncPullRequestDto
 import com.deptos.android.data.remote.dto.SyncPullResponseDto
 import com.deptos.android.domain.model.RentDetail
+import com.deptos.android.domain.model.RentAdjustmentsDraft
 import com.deptos.android.domain.model.RentMonthTotals
 import com.deptos.android.domain.model.RentPaymentDraft
 import com.deptos.android.domain.model.RentStatus
@@ -198,6 +199,80 @@ class DefaultRentRepository @Inject constructor(
         }
     }
 
+    override suspend fun adjustRent(
+        tenantId: Int,
+        term: Long,
+        draft: RentAdjustmentsDraft,
+        idempotencyKey: String?,
+    ): Result<RentDetail> = onlineMutex.withLock {
+        apiCall {
+            val sessionId = sessionTokens.sessionId
+            val generation = syncState.generation()
+            ensureSession(sessionId, generation)
+
+            if (!networkMonitor.currentOnline()) {
+                throw ApiFailure.Validation(OFFLINE_ADJUSTMENT_MESSAGE, OFFLINE_ADJUSTMENT_CODE)
+            }
+
+            if (draft.debts == null && draft.discounts == null) {
+                throw ApiFailure.Validation("Indicá al menos un ajuste para actualizar.")
+            }
+            val allItems = draft.debts.orEmpty() + draft.discounts.orEmpty()
+            if (draft.debts.orEmpty().size > MAX_ADJUSTMENTS_PER_KIND ||
+                draft.discounts.orEmpty().size > MAX_ADJUSTMENTS_PER_KIND
+            ) {
+                throw ApiFailure.Validation("Máximo $MAX_ADJUSTMENTS_PER_KIND ajustes por tipo.")
+            }
+            val validItems = allItems.all { item ->
+                val desc = item.description.trim()
+                val amount = item.amount.trim().toBigDecimalOrNull()
+                desc.isNotEmpty() &&
+                    desc.length <= MAX_ADJUSTMENT_DESC_LENGTH &&
+                    amount != null &&
+                    amount > BigDecimal.ZERO
+            }
+            if (!validItems) {
+                throw ApiFailure.Validation("Descripción o importe de ajuste inválidos.")
+            }
+
+            val key = idempotencyKey?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
+            val body = draft.toRequest()
+
+            val dto = try {
+                api.adjustRent(
+                    tenantId = tenantId,
+                    term = term,
+                    idempotencyKey = key,
+                    body = body,
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                val mapped = error.toApiFailure()
+                if (mapped is ApiFailure.Network) {
+                    throw ApiFailure.Validation(OFFLINE_ADJUSTMENT_MESSAGE, OFFLINE_ADJUSTMENT_CODE)
+                }
+                throw mapped
+            }
+
+            mutationMutex.withLock {
+                val applied = db.withTransaction {
+                    if (!sessionActive(sessionId, generation)) return@withTransaction false
+                    dao.replaceDetail(
+                        rent = dto.toEntity(),
+                        lineItems = dto.toLineItemEntities(),
+                        payments = dto.toPaymentEntities(),
+                    )
+                    db.localMetaDao().bump(LocalMetaKeys.RENT_ONLINE_EPOCH)
+                    true
+                }
+                if (!applied) throw ApiFailure.Unauthorized("Sesión inválida")
+            }
+
+            dto.toDomain()
+        }
+    }
+
     override suspend fun pullDelta(): Result<Unit> = onlineMutex.withLock {
         apiCall {
             val sessionId = sessionTokens.sessionId
@@ -282,6 +357,11 @@ class DefaultRentRepository @Inject constructor(
         const val OFFLINE_PAYMENT_CODE = "OFFLINE_PAYMENT_BLOCKED"
         const val OFFLINE_PAYMENT_MESSAGE =
             "Sin conexión a internet. Conéctate para registrar pagos."
+        const val OFFLINE_ADJUSTMENT_CODE = "OFFLINE_ADJUSTMENT_BLOCKED"
+        const val OFFLINE_ADJUSTMENT_MESSAGE =
+            "Sin conexión a internet. Conéctate para editar ajustes del período."
+        private const val MAX_ADJUSTMENTS_PER_KIND = 50
+        private const val MAX_ADJUSTMENT_DESC_LENGTH = 255
         private val DATE_REGEX = Regex("^\\d{4}-\\d{2}-\\d{2}$")
     }
 }

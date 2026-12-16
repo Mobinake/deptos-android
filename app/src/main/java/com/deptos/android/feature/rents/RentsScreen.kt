@@ -73,7 +73,7 @@ fun RentsScreen(viewModel: RentsViewModel = hiltViewModel()) {
     val selectedTenant = state.selectedTenantId
     val selectedTerm = state.selectedTerm
     if (selectedTenant != null && selectedTerm != null) {
-        BackHandler(enabled = !state.paymentSaving) { viewModel.closeDetail() }
+        BackHandler(enabled = !state.paymentSaving && !state.adjustmentsSaving) { viewModel.closeDetail() }
         RentDetailScreen(
             state = state,
             onBack = viewModel::closeDetail,
@@ -87,6 +87,18 @@ fun RentsScreen(viewModel: RentsViewModel = hiltViewModel()) {
             onFillRemaining = viewModel::fillRemainingAmount,
             onSubmitPayment = viewModel::submitPayment,
             onConsumeSaved = viewModel::consumePaymentSaved,
+            onOpenAdjustmentsDialog = viewModel::openAdjustmentsDialog,
+            onCloseAdjustmentsDialog = viewModel::closeAdjustmentsDialog,
+            onAddAdjustmentDebt = viewModel::addAdjustmentDebt,
+            onRemoveAdjustmentDebt = viewModel::removeAdjustmentDebt,
+            onDebtDescriptionChange = viewModel::onAdjustmentDebtDescriptionChange,
+            onDebtAmountChange = viewModel::onAdjustmentDebtAmountChange,
+            onAddAdjustmentDiscount = viewModel::addAdjustmentDiscount,
+            onRemoveAdjustmentDiscount = viewModel::removeAdjustmentDiscount,
+            onDiscountDescriptionChange = viewModel::onAdjustmentDiscountDescriptionChange,
+            onDiscountAmountChange = viewModel::onAdjustmentDiscountAmountChange,
+            onSubmitAdjustments = viewModel::submitAdjustments,
+            onConsumeAdjustmentsSaved = viewModel::consumeAdjustmentsSaved,
             onClearError = viewModel::clearError,
         )
     } else {
@@ -506,12 +518,29 @@ private fun RentDetailScreen(
     onFillRemaining: () -> Unit,
     onSubmitPayment: () -> Unit,
     onConsumeSaved: () -> Unit,
+    onOpenAdjustmentsDialog: () -> Unit,
+    onCloseAdjustmentsDialog: () -> Unit,
+    onAddAdjustmentDebt: () -> Unit,
+    onRemoveAdjustmentDebt: (Int) -> Unit,
+    onDebtDescriptionChange: (Int, String) -> Unit,
+    onDebtAmountChange: (Int, String) -> Unit,
+    onAddAdjustmentDiscount: () -> Unit,
+    onRemoveAdjustmentDiscount: (Int) -> Unit,
+    onDiscountDescriptionChange: (Int, String) -> Unit,
+    onDiscountAmountChange: (Int, String) -> Unit,
+    onSubmitAdjustments: () -> Unit,
+    onConsumeAdjustmentsSaved: () -> Unit,
     onClearError: () -> Unit,
 ) {
     val detail = state.detail
     LaunchedEffect(state.paymentSaved) {
         if (state.paymentSaved) {
             onConsumeSaved()
+        }
+    }
+    LaunchedEffect(state.adjustmentsSaved) {
+        if (state.adjustmentsSaved) {
+            onConsumeAdjustmentsSaved()
         }
     }
 
@@ -532,7 +561,7 @@ private fun RentDetailScreen(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = onBack, enabled = !state.paymentSaving) {
+                TextButton(onClick = onBack, enabled = !state.paymentSaving && !state.adjustmentsSaving) {
                     Text(stringResource(R.string.rent_back))
                 }
                 Text(
@@ -656,10 +685,17 @@ private fun RentDetailScreen(
                 if (state.canWrite) {
                     Button(
                         onClick = onOpenPaymentDialog,
-                        enabled = state.isOnline && !state.paymentSaving,
+                        enabled = state.isOnline && !state.paymentSaving && !state.adjustmentsSaving,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(stringResource(R.string.rent_record_payment))
+                    }
+                    OutlinedButton(
+                        onClick = onOpenAdjustmentsDialog,
+                        enabled = state.isOnline && !state.paymentSaving && !state.adjustmentsSaving,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(R.string.rent_edit_adjustments))
                     }
                 }
             }
@@ -677,6 +713,22 @@ private fun RentDetailScreen(
             onReferenceChange = onReferenceChange,
             onFillRemaining = onFillRemaining,
             onConfirm = onSubmitPayment,
+        )
+    }
+
+    if (state.adjustmentsDialogVisible && detail != null) {
+        RentAdjustmentsDialog(
+            state = state,
+            onDismiss = onCloseAdjustmentsDialog,
+            onAddDebt = onAddAdjustmentDebt,
+            onRemoveDebt = onRemoveAdjustmentDebt,
+            onDebtDescriptionChange = onDebtDescriptionChange,
+            onDebtAmountChange = onDebtAmountChange,
+            onAddDiscount = onAddAdjustmentDiscount,
+            onRemoveDiscount = onRemoveAdjustmentDiscount,
+            onDiscountDescriptionChange = onDiscountDescriptionChange,
+            onDiscountAmountChange = onDiscountAmountChange,
+            onConfirm = onSubmitAdjustments,
         )
     }
 }
@@ -944,4 +996,168 @@ private fun RecordPaymentDialog(
             }
         },
     )
+}
+
+@Composable
+private fun RentAdjustmentsDialog(
+    state: RentsUiState,
+    onDismiss: () -> Unit,
+    onAddDebt: () -> Unit,
+    onRemoveDebt: (Int) -> Unit,
+    onDebtDescriptionChange: (Int, String) -> Unit,
+    onDebtAmountChange: (Int, String) -> Unit,
+    onAddDiscount: () -> Unit,
+    onRemoveDiscount: (Int) -> Unit,
+    onDiscountDescriptionChange: (Int, String) -> Unit,
+    onDiscountAmountChange: (Int, String) -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val enabled = !state.adjustmentsSaving
+    AlertDialog(
+        onDismissRequest = { if (!state.adjustmentsSaving) onDismiss() },
+        title = { Text(stringResource(R.string.rent_adjustments_title)) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .imePadding(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (!state.isOnline) {
+                    OfflineNoticeBanner(stringResource(R.string.rent_adjustment_online_required))
+                }
+                AdjustmentSection(
+                    title = stringResource(R.string.rent_adjustments_debts),
+                    addLabel = stringResource(R.string.rent_adjustment_add_debt),
+                    rows = state.adjustmentDebts,
+                    enabled = enabled,
+                    onAdd = onAddDebt,
+                    onRemove = onRemoveDebt,
+                    onDescriptionChange = onDebtDescriptionChange,
+                    onAmountChange = onDebtAmountChange,
+                )
+                HorizontalDivider()
+                AdjustmentSection(
+                    title = stringResource(R.string.rent_adjustments_discounts),
+                    addLabel = stringResource(R.string.rent_adjustment_add_discount),
+                    rows = state.adjustmentDiscounts,
+                    enabled = enabled,
+                    onAdd = onAddDiscount,
+                    onRemove = onRemoveDiscount,
+                    onDescriptionChange = onDiscountDescriptionChange,
+                    onAmountChange = onDiscountAmountChange,
+                )
+                state.error?.let { error ->
+                    Text(
+                        text = error.messageText(),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onConfirm,
+                enabled = state.isOnline && !state.adjustmentsSaving,
+            ) {
+                Text(
+                    stringResource(
+                        if (state.adjustmentsSaving) {
+                            R.string.rent_adjustment_saving
+                        } else {
+                            R.string.rent_adjustment_save
+                        },
+                    ),
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !state.adjustmentsSaving) {
+                Text(stringResource(R.string.rent_cancel))
+            }
+        },
+    )
+}
+
+@Composable
+private fun AdjustmentSection(
+    title: String,
+    addLabel: String,
+    rows: List<RentAdjustmentRow>,
+    enabled: Boolean,
+    onAdd: () -> Unit,
+    onRemove: (Int) -> Unit,
+    onDescriptionChange: (Int, String) -> Unit,
+    onAmountChange: (Int, String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+        )
+        if (rows.isEmpty()) {
+            Text(
+                text = stringResource(R.string.rent_adjustment_empty),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            rows.forEachIndexed { index, row ->
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = row.description,
+                            onValueChange = { onDescriptionChange(index, it) },
+                            label = { Text(stringResource(R.string.rent_adjustment_description)) },
+                            enabled = enabled,
+                            singleLine = true,
+                            isError = row.descriptionError,
+                            supportingText = if (row.descriptionError) {
+                                { Text(stringResource(R.string.rent_adjustment_error_description)) }
+                            } else {
+                                null
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = row.amount,
+                            onValueChange = { onAmountChange(index, it) },
+                            label = { Text(stringResource(R.string.rent_adjustment_amount)) },
+                            enabled = enabled,
+                            singleLine = true,
+                            isError = row.amountError,
+                            supportingText = if (row.amountError) {
+                                { Text(stringResource(R.string.rent_adjustment_error_amount)) }
+                            } else {
+                                null
+                            },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        TextButton(
+                            onClick = { onRemove(index) },
+                            enabled = enabled,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.rent_adjustment_remove),
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        OutlinedButton(
+            onClick = onAdd,
+            enabled = enabled,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(addLabel)
+        }
+    }
 }

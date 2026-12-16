@@ -192,6 +192,24 @@ interface RentDao {
     @Query("DELETE FROM rents WHERE tenant_id = :tenantId AND id NOT IN (:keepIds)")
     suspend fun deleteForTenantExcept(tenantId: Int, keepIds: List<Int>)
 
+    @Query("DELETE FROM rents WHERE tenant_id = :tenantId AND period_start > :terminationDate")
+    suspend fun deleteFutureRentsForTenant(tenantId: Int, terminationDate: String)
+
+    @Query(
+        """
+        UPDATE rents
+        SET period_end = :terminationDate,
+            detail_loaded = 0
+        WHERE tenant_id = :tenantId
+          AND period_start <= :terminationDate
+          AND period_end > :terminationDate
+        """,
+    )
+    suspend fun clampEndedRentsForTenant(tenantId: Int, terminationDate: String)
+
+    @Query("UPDATE rents SET detail_loaded = 0 WHERE tenant_id = :tenantId")
+    suspend fun invalidateDetailsForTenant(tenantId: Int)
+
     @Query("DELETE FROM rents")
     suspend fun clear()
 

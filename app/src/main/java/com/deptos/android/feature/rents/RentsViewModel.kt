@@ -12,7 +12,10 @@ import com.deptos.android.data.repository.DefaultRentRepository
 import com.deptos.android.domain.model.Organization
 import com.deptos.android.domain.model.PaymentType
 import com.deptos.android.domain.model.Permissions
+import com.deptos.android.domain.model.RentAdjustmentDraft
+import com.deptos.android.domain.model.RentAdjustmentsDraft
 import com.deptos.android.domain.model.RentDetail
+import com.deptos.android.domain.model.RentLineSource
 import com.deptos.android.domain.model.RentMonthTotals
 import com.deptos.android.domain.model.RentPaymentDraft
 import com.deptos.android.domain.model.RentStatus
@@ -32,6 +35,19 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+@Serializable
+data class RentAdjustmentRow(
+    val id: Long = 0L,
+    val description: String = "",
+    val amount: String = "",
+    val propertyId: Int? = null,
+    val descriptionError: Boolean = false,
+    val amountError: Boolean = false,
+)
 
 data class RentsUiState(
     val loading: Boolean = true,
@@ -59,6 +75,11 @@ data class RentsUiState(
     val paymentSaved: Boolean = false,
     val paymentAmountError: Boolean = false,
     val paymentDateError: Boolean = false,
+    val adjustmentsDialogVisible: Boolean = false,
+    val adjustmentDebts: List<RentAdjustmentRow> = emptyList(),
+    val adjustmentDiscounts: List<RentAdjustmentRow> = emptyList(),
+    val adjustmentsSaving: Boolean = false,
+    val adjustmentsSaved: Boolean = false,
     val error: ApiFailure? = null,
 )
 
@@ -112,6 +133,9 @@ class RentsViewModel @Inject constructor(
                 ?.let(PaymentType::fromWire)
                 ?: PaymentType.TRANSFER,
             paymentReference = savedStateHandle.get<String>(PAYMENT_REFERENCE_KEY) ?: "",
+            adjustmentsDialogVisible = savedStateHandle.get<Boolean>(ADJUSTMENTS_DIALOG_KEY) == true,
+            adjustmentDebts = restoreAdjustmentRows(savedStateHandle.get<String>(ADJUSTMENTS_DEBTS_KEY)),
+            adjustmentDiscounts = restoreAdjustmentRows(savedStateHandle.get<String>(ADJUSTMENTS_DISCOUNTS_KEY)),
         ),
     )
     val uiState: StateFlow<RentsUiState> = _uiState.asStateFlow()
@@ -233,6 +257,10 @@ class RentsViewModel @Inject constructor(
         if (prevSignature != null && !prevSignature.startsWith("$currentKey|")) {
             clearPaymentAttempt()
         }
+        val prevAdjustSignature = savedStateHandle.get<String>(ADJUSTMENTS_SIGNATURE_KEY)
+        if (prevAdjustSignature != null && !prevAdjustSignature.startsWith("$currentKey|")) {
+            clearAdjustmentsAttempt()
+        }
         savedStateHandle[SELECTED_TENANT_ID_KEY] = tenantId
         savedStateHandle[SELECTED_TERM_KEY] = term
         _uiState.update {
@@ -241,6 +269,7 @@ class RentsViewModel @Inject constructor(
                 selectedTerm = term,
                 detail = null,
                 paymentSaved = false,
+                adjustmentsSaved = false,
                 error = null,
             )
         }
@@ -249,12 +278,17 @@ class RentsViewModel @Inject constructor(
     }
 
     fun closeDetail() {
-        if (_uiState.value.paymentSaving) return
+        val current = _uiState.value
+        if (current.paymentSaving || current.adjustmentsSaving) return
         detailJob?.cancel()
         clearPaymentAttempt()
+        clearAdjustmentsAttempt()
         savedStateHandle[SELECTED_TENANT_ID_KEY] = null
         savedStateHandle[SELECTED_TERM_KEY] = null
         savedStateHandle[PAYMENT_DIALOG_KEY] = false
+        savedStateHandle[ADJUSTMENTS_DIALOG_KEY] = false
+        savedStateHandle[ADJUSTMENTS_DEBTS_KEY] = null
+        savedStateHandle[ADJUSTMENTS_DISCOUNTS_KEY] = null
         _uiState.update {
             it.copy(
                 selectedTenantId = null,
@@ -264,6 +298,10 @@ class RentsViewModel @Inject constructor(
                 paymentSaved = false,
                 paymentAmountError = false,
                 paymentDateError = false,
+                adjustmentsDialogVisible = false,
+                adjustmentDebts = emptyList(),
+                adjustmentDiscounts = emptyList(),
+                adjustmentsSaved = false,
                 error = null,
             )
         }
@@ -439,6 +477,219 @@ class RentsViewModel @Inject constructor(
         _uiState.update { it.copy(paymentSaved = false) }
     }
 
+    fun openAdjustmentsDialog() {
+        val state = _uiState.value
+        val detail = state.detail ?: return
+        if (!state.canWrite || state.paymentSaving || state.adjustmentsSaving) return
+        val debts = detail.debts
+            .filter { it.source == RentLineSource.MANUAL }
+            .mapIndexed { index, item ->
+                RentAdjustmentRow(
+                    id = index + 1L,
+                    description = item.description,
+                    amount = item.amount.setScale(2, RoundingMode.HALF_UP).toPlainString(),
+                    propertyId = item.propertyId,
+                )
+            }
+        val discounts = detail.discounts
+            .filter { it.source == RentLineSource.MANUAL }
+            .mapIndexed { index, item ->
+                RentAdjustmentRow(
+                    id = index + 1L,
+                    description = item.description,
+                    amount = item.amount.setScale(2, RoundingMode.HALF_UP).toPlainString(),
+                    propertyId = item.propertyId,
+                )
+            }
+        savedStateHandle[ADJUSTMENTS_DIALOG_KEY] = true
+        persistAdjustmentRows(debts, discounts)
+        _uiState.update {
+            it.copy(
+                adjustmentsDialogVisible = true,
+                adjustmentDebts = debts,
+                adjustmentDiscounts = discounts,
+                adjustmentsSaved = false,
+                error = null,
+            )
+        }
+    }
+
+    fun closeAdjustmentsDialog() {
+        if (_uiState.value.adjustmentsSaving) return
+        savedStateHandle[ADJUSTMENTS_DIALOG_KEY] = false
+        savedStateHandle[ADJUSTMENTS_DEBTS_KEY] = null
+        savedStateHandle[ADJUSTMENTS_DISCOUNTS_KEY] = null
+        _uiState.update {
+            it.copy(
+                adjustmentsDialogVisible = false,
+                adjustmentDebts = emptyList(),
+                adjustmentDiscounts = emptyList(),
+            )
+        }
+    }
+
+    fun addAdjustmentDebt() {
+        updateAdjustmentRows { debts, discounts ->
+            val nextId = (debts.maxOfOrNull { it.id } ?: 0L) + 1L
+            (debts + RentAdjustmentRow(id = nextId)) to discounts
+        }
+    }
+
+    fun removeAdjustmentDebt(index: Int) {
+        updateAdjustmentRows { debts, discounts ->
+            debts.filterIndexed { i, _ -> i != index } to discounts
+        }
+    }
+
+    fun onAdjustmentDebtDescriptionChange(index: Int, value: String) {
+        updateAdjustmentRows { debts, discounts ->
+            val trimmed = value.take(MAX_ADJUSTMENT_DESC_LENGTH)
+            debts.mapIndexed { i, row ->
+                if (i == index) row.copy(description = trimmed, descriptionError = false) else row
+            } to discounts
+        }
+    }
+
+    fun onAdjustmentDebtAmountChange(index: Int, value: String) {
+        updateAdjustmentRows { debts, discounts ->
+            debts.mapIndexed { i, row ->
+                if (i == index) row.copy(amount = value, amountError = false) else row
+            } to discounts
+        }
+    }
+
+    fun addAdjustmentDiscount() {
+        updateAdjustmentRows { debts, discounts ->
+            val nextId = (discounts.maxOfOrNull { it.id } ?: 0L) + 1L
+            debts to (discounts + RentAdjustmentRow(id = nextId))
+        }
+    }
+
+    fun removeAdjustmentDiscount(index: Int) {
+        updateAdjustmentRows { debts, discounts ->
+            debts to discounts.filterIndexed { i, _ -> i != index }
+        }
+    }
+
+    fun onAdjustmentDiscountDescriptionChange(index: Int, value: String) {
+        updateAdjustmentRows { debts, discounts ->
+            val trimmed = value.take(MAX_ADJUSTMENT_DESC_LENGTH)
+            debts to discounts.mapIndexed { i, row ->
+                if (i == index) row.copy(description = trimmed, descriptionError = false) else row
+            }
+        }
+    }
+
+    fun onAdjustmentDiscountAmountChange(index: Int, value: String) {
+        updateAdjustmentRows { debts, discounts ->
+            debts to discounts.mapIndexed { i, row ->
+                if (i == index) row.copy(amount = value, amountError = false) else row
+            }
+        }
+    }
+
+    fun submitAdjustments() {
+        val state = _uiState.value
+        val tenantId = state.selectedTenantId ?: return
+        val term = state.selectedTerm ?: return
+        if (!state.canWrite || state.paymentSaving || state.adjustmentsSaving) return
+
+        var hasError = false
+        val validatedDebts = state.adjustmentDebts.map { row ->
+            val descOk = row.description.trim().isNotEmpty()
+            val amount = row.amount.trim().toBigDecimalOrNull()
+            val amountOk = amount != null && amount > BigDecimal.ZERO
+            if (!descOk || !amountOk) hasError = true
+            row.copy(descriptionError = !descOk, amountError = !amountOk)
+        }
+        val validatedDiscounts = state.adjustmentDiscounts.map { row ->
+            val descOk = row.description.trim().isNotEmpty()
+            val amount = row.amount.trim().toBigDecimalOrNull()
+            val amountOk = amount != null && amount > BigDecimal.ZERO
+            if (!descOk || !amountOk) hasError = true
+            row.copy(descriptionError = !descOk, amountError = !amountOk)
+        }
+        if (hasError) {
+            _uiState.update {
+                it.copy(
+                    adjustmentDebts = validatedDebts,
+                    adjustmentDiscounts = validatedDiscounts,
+                )
+            }
+            return
+        }
+
+        if (!networkMonitor.currentOnline()) {
+            _uiState.update {
+                it.copy(
+                    isOnline = false,
+                    error = ApiFailure.Validation(
+                        DefaultRentRepository.OFFLINE_ADJUSTMENT_MESSAGE,
+                        DefaultRentRepository.OFFLINE_ADJUSTMENT_CODE,
+                    ),
+                )
+            }
+            return
+        }
+
+        val debtDrafts = validatedDebts.map { it.toDraft() }
+        val discountDrafts = validatedDiscounts.map { it.toDraft() }
+        val signature = buildAdjustmentsSignature(tenantId, term, debtDrafts, discountDrafts)
+        val storedSignature = savedStateHandle.get<String>(ADJUSTMENTS_SIGNATURE_KEY)
+        val storedKey = savedStateHandle.get<String>(ADJUSTMENTS_IDEMPOTENCY_KEY)
+        val key = if (storedSignature == signature && !storedKey.isNullOrBlank()) {
+            storedKey
+        } else {
+            UUID.randomUUID().toString()
+        }
+        savedStateHandle[ADJUSTMENTS_SIGNATURE_KEY] = signature
+        savedStateHandle[ADJUSTMENTS_IDEMPOTENCY_KEY] = key
+
+        _uiState.update { it.copy(adjustmentsSaving = true, adjustmentsSaved = false, error = null) }
+        viewModelScope.launch {
+            repository.adjustRent(
+                tenantId = tenantId,
+                term = term,
+                draft = RentAdjustmentsDraft(
+                    debts = debtDrafts,
+                    discounts = discountDrafts,
+                ),
+                idempotencyKey = key,
+            )
+                .onSuccess {
+                    clearAdjustmentsAttempt()
+                    savedStateHandle[ADJUSTMENTS_DIALOG_KEY] = false
+                    savedStateHandle[ADJUSTMENTS_DEBTS_KEY] = null
+                    savedStateHandle[ADJUSTMENTS_DISCOUNTS_KEY] = null
+                    _uiState.update {
+                        it.copy(
+                            adjustmentsSaving = false,
+                            adjustmentsDialogVisible = false,
+                            adjustmentDebts = emptyList(),
+                            adjustmentDiscounts = emptyList(),
+                            adjustmentsSaved = true,
+                            error = null,
+                        )
+                    }
+                    viewModelScope.launch { repository.refreshTenantRents(tenantId) }
+                }
+                .onFailure { failure ->
+                    _uiState.update {
+                        it.copy(
+                            adjustmentsSaving = false,
+                            adjustmentsSaved = false,
+                            isOnline = networkMonitor.currentOnline(),
+                            error = failure as? ApiFailure,
+                        )
+                    }
+                }
+        }
+    }
+
+    fun consumeAdjustmentsSaved() {
+        _uiState.update { it.copy(adjustmentsSaved = false) }
+    }
+
     fun clearError() {
         _uiState.update { it.copy(error = null) }
     }
@@ -493,6 +744,60 @@ class RentsViewModel @Inject constructor(
         savedStateHandle[PAYMENT_SIGNATURE_KEY] = null
     }
 
+    private fun clearAdjustmentsAttempt() {
+        savedStateHandle[ADJUSTMENTS_IDEMPOTENCY_KEY] = null
+        savedStateHandle[ADJUSTMENTS_SIGNATURE_KEY] = null
+    }
+
+    private fun updateAdjustmentRows(
+        transform: (List<RentAdjustmentRow>, List<RentAdjustmentRow>) -> Pair<List<RentAdjustmentRow>, List<RentAdjustmentRow>>,
+    ) {
+        if (_uiState.value.adjustmentsSaving) return
+        _uiState.update { state ->
+            val (nextDebts, nextDiscounts) = transform(state.adjustmentDebts, state.adjustmentDiscounts)
+            persistAdjustmentRows(nextDebts, nextDiscounts)
+            state.copy(
+                adjustmentDebts = nextDebts,
+                adjustmentDiscounts = nextDiscounts,
+                error = null,
+            )
+        }
+    }
+
+    private fun persistAdjustmentRows(
+        debts: List<RentAdjustmentRow>,
+        discounts: List<RentAdjustmentRow>,
+    ) {
+        savedStateHandle[ADJUSTMENTS_DEBTS_KEY] = adjustmentsJson.encodeToString(debts)
+        savedStateHandle[ADJUSTMENTS_DISCOUNTS_KEY] = adjustmentsJson.encodeToString(discounts)
+    }
+
+    private fun restoreAdjustmentRows(raw: String?): List<RentAdjustmentRow> =
+        raw?.let { encoded ->
+            runCatching { adjustmentsJson.decodeFromString<List<RentAdjustmentRow>>(encoded) }
+                .getOrNull()
+        }.orEmpty()
+
+    private fun RentAdjustmentRow.toDraft(): RentAdjustmentDraft {
+        val scaled = amount.trim().toBigDecimal().setScale(2, RoundingMode.HALF_UP).toPlainString()
+        return RentAdjustmentDraft(
+            description = description.trim(),
+            amount = scaled,
+            propertyId = propertyId,
+        )
+    }
+
+    private fun buildAdjustmentsSignature(
+        tenantId: Int,
+        term: Long,
+        debts: List<RentAdjustmentDraft>,
+        discounts: List<RentAdjustmentDraft>,
+    ): String {
+        val debtsStr = debts.joinToString(",") { "${it.description}:${it.amount}:${it.propertyId ?: ""}" }
+        val discountsStr = discounts.joinToString(",") { "${it.description}:${it.amount}:${it.propertyId ?: ""}" }
+        return "$tenantId:$term|$debtsStr|$discountsStr"
+    }
+
     private fun canWrite(state: SessionState): Boolean {
         val user = (state as? SessionState.LoggedIn)?.user ?: return false
         return user.hasPermission(Permissions.RENT_WRITE)
@@ -512,9 +817,19 @@ class RentsViewModel @Inject constructor(
         const val PAYMENT_REFERENCE_KEY = "rents_payment_reference"
         const val PAYMENT_IDEMPOTENCY_KEY = "rents_payment_idempotency_key"
         const val PAYMENT_SIGNATURE_KEY = "rents_payment_signature"
+        const val ADJUSTMENTS_DIALOG_KEY = "rents_adjustments_dialog"
+        const val ADJUSTMENTS_DEBTS_KEY = "rents_adjustments_debts"
+        const val ADJUSTMENTS_DISCOUNTS_KEY = "rents_adjustments_discounts"
+        const val ADJUSTMENTS_IDEMPOTENCY_KEY = "rents_adjustments_idempotency_key"
+        const val ADJUSTMENTS_SIGNATURE_KEY = "rents_adjustments_signature"
         const val ROUTE_TENANT_ID_KEY = "tenantId"
         const val ROUTE_TERM_KEY = "term"
         private const val MAX_REFERENCE_LENGTH = 120
+        private const val MAX_ADJUSTMENT_DESC_LENGTH = 255
         private val DATE_REGEX = Regex("^\\d{4}-\\d{2}-\\d{2}$")
+        private val adjustmentsJson = Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
     }
 }

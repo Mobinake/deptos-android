@@ -35,6 +35,9 @@ import com.deptos.android.domain.model.Property
 import com.deptos.android.domain.model.PropertyDraft
 import com.deptos.android.domain.model.PropertyKind
 import com.deptos.android.domain.model.RealmRole
+import com.deptos.android.domain.model.ReleasedProperty
+import com.deptos.android.domain.model.RentAdjustmentDraft
+import com.deptos.android.domain.model.RentAdjustmentsDraft
 import com.deptos.android.domain.model.RentDetail
 import com.deptos.android.domain.model.RentLineItem
 import com.deptos.android.domain.model.RentLineKind
@@ -58,6 +61,9 @@ import com.deptos.android.domain.model.TenantDraft
 import com.deptos.android.domain.model.TenantProperty
 import com.deptos.android.domain.model.TenantPropertyDraft
 import com.deptos.android.domain.model.TenantStatus
+import com.deptos.android.domain.model.TenantTerminationDraft
+import com.deptos.android.domain.model.TenantTerminationResult
+import com.deptos.android.domain.model.TerminationSettlement
 import com.deptos.android.domain.model.PaymentType
 import com.deptos.android.domain.model.UserAccount
 import com.deptos.android.domain.repository.LeaseRepository
@@ -750,16 +756,20 @@ class FakeTenantRepository(initial: List<Tenant> = emptyList()) : TenantReposito
     val deposits = mutableListOf<Pair<String, SecurityDepositDraft>>()
     val depositKeys = mutableListOf<String?>()
     val renewed = mutableListOf<String>()
+    val terminated = mutableListOf<Pair<String, TenantTerminationDraft>>()
+    val terminateKeys = mutableListOf<String?>()
     var createResult: Result<Tenant>? = null
     var updateResult: Result<Tenant>? = null
     var deleteResult: Result<Unit>? = null
     var retryResult: Result<Unit>? = null
     var addDepositResult: Result<SecurityDeposit>? = null
     var renewResult: Result<Tenant>? = null
+    var terminateResult: Result<TenantTerminationResult>? = null
     var createGate: CompletableDeferred<Unit>? = null
     var updateGate: CompletableDeferred<Unit>? = null
     var deleteGate: CompletableDeferred<Unit>? = null
     var renewGate: CompletableDeferred<Unit>? = null
+    var terminateGate: CompletableDeferred<Unit>? = null
     var depositGate: CompletableDeferred<Unit>? = null
     var findGate: CompletableDeferred<Unit>? = null
 
@@ -911,6 +921,88 @@ class FakeTenantRepository(initial: List<Tenant> = emptyList()) : TenantReposito
         return Result.success(renewedTenant)
     }
 
+    override suspend fun terminate(
+        tenantLocalId: String,
+        draft: TenantTerminationDraft,
+        idempotencyKey: String?,
+    ): Result<TenantTerminationResult> {
+        terminated += tenantLocalId to draft
+        terminateKeys += idempotencyKey
+        terminateGate?.await()
+        terminateResult?.let { result ->
+            result.getOrNull()?.let { ok ->
+                items.value = items.value.map { if (it.localId == tenantLocalId) ok.tenant else it }
+            }
+            return result
+        }
+        val existing = items.value.firstOrNull { it.localId == tenantLocalId }
+            ?: return Result.failure(com.deptos.android.core.network.ApiFailure.NotFound())
+        val refund = draft.refundDepositAmount?.trim()?.takeIf { it.isNotEmpty() }?.toBigDecimalOrNull()
+            ?: BigDecimal.ZERO
+        val newDeposits = if (refund > BigDecimal.ZERO) {
+            existing.deposits + SecurityDeposit(
+                id = 950 + existing.deposits.size,
+                kind = SecurityDepositKind.REFUND,
+                amount = refund.setScale(2).toPlainString(),
+                date = draft.terminationDate,
+                paymentType = draft.refundPaymentType ?: PaymentType.OTHER,
+                reference = draft.refundReference,
+            )
+        } else {
+            existing.deposits
+        }
+        val received = newDeposits
+            .filter { it.kind == SecurityDepositKind.ENTRY }
+            .fold(BigDecimal.ZERO) { acc, d -> acc.add(d.amount.toBigDecimal()) }
+            .setScale(2)
+        val refunded = newDeposits
+            .filter { it.kind == SecurityDepositKind.REFUND }
+            .fold(BigDecimal.ZERO) { acc, d -> acc.add(d.amount.toBigDecimal()) }
+            .setScale(2)
+        val depositNet = received.subtract(refunded).setScale(2)
+        val terminatedTenant = existing.copy(
+            terminationDate = draft.terminationDate,
+            status = TenantStatus.TERMINATED,
+            deposits = newDeposits,
+            depositBalance = depositNet.toPlainString(),
+            properties = existing.properties.map { prop ->
+                val exit = if (prop.exitDate == null || prop.exitDate > draft.terminationDate) {
+                    draft.terminationDate
+                } else {
+                    prop.exitDate
+                }
+                prop.copy(exitDate = exit)
+            },
+            syncStatus = SyncStatus.SYNCED,
+        )
+        items.value = items.value.map { if (it.localId == tenantLocalId) terminatedTenant else it }
+        val finalRentBalance = BigDecimal("500000.00")
+        val result = TenantTerminationResult(
+            tenant = terminatedTenant,
+            settlement = TerminationSettlement(
+                terminationDate = draft.terminationDate,
+                finalRentBalance = finalRentBalance,
+                depositReceived = received,
+                depositRefunded = refunded,
+                depositNet = depositNet,
+                netSettlement = finalRentBalance.subtract(depositNet).setScale(2),
+                closedFutureRentsCount = 2,
+                recalculatedRentsCount = 1,
+                notes = draft.notes,
+            ),
+            releasedProperties = terminatedTenant.properties.map { prop ->
+                ReleasedProperty(
+                    propertyId = prop.propertyId,
+                    propertyName = "Propiedad #${prop.propertyId}",
+                    entryDate = prop.entryDate,
+                    exitDate = prop.exitDate ?: draft.terminationDate,
+                    status = Property.STATUS_VACANT,
+                )
+            },
+        )
+        return Result.success(result)
+    }
+
     override suspend fun pullDelta(): Result<Unit> = Result.success(Unit)
 
     override suspend fun applyPull(
@@ -1047,6 +1139,8 @@ fun sampleRentDetail(
     grandTotal: BigDecimal = BigDecimal("1600000.00"),
     payment: BigDecimal = BigDecimal("0.00"),
     remaining: BigDecimal = grandTotal.subtract(payment),
+    debts: List<RentLineItem> = emptyList(),
+    discounts: List<RentLineItem> = emptyList(),
     payments: List<RentPayment> = emptyList(),
 ): RentDetail = RentDetail(
     id = id,
@@ -1079,15 +1173,15 @@ fun sampleRentDetail(
             propertyId = 5,
         ),
     ),
-    debts = emptyList(),
-    discounts = emptyList(),
+    debts = debts,
+    discounts = discounts,
     vats = emptyList(),
     payments = payments,
     total = RentTotal(
         preTaxAmount = BigDecimal("1500000.00"),
         charges = BigDecimal("100000.00"),
-        debts = BigDecimal("0.00"),
-        discount = BigDecimal("0.00"),
+        debts = debts.fold(BigDecimal.ZERO) { acc, item -> acc.add(item.amount) },
+        discount = discounts.fold(BigDecimal.ZERO) { acc, item -> acc.add(item.amount) },
         vat = BigDecimal("0.00"),
         balance = BigDecimal("0.00"),
         grandTotal = grandTotal,
@@ -1108,11 +1202,14 @@ class FakeRentRepository(
     val detailRefreshes = mutableListOf<Pair<Int, Long>>()
     val recordedPayments = mutableListOf<Triple<Int, Long, RentPaymentDraft>>()
     val recordedPaymentKeys = mutableListOf<String?>()
+    val adjustedRents = mutableListOf<Triple<Int, Long, RentAdjustmentsDraft>>()
+    val adjustedRentKeys = mutableListOf<String?>()
 
     var refreshMonthResult: Result<RentMonthTotals>? = null
     var refreshTenantResult: Result<List<RentSummary>>? = null
     var refreshDetailResult: Result<RentDetail>? = null
     var recordPaymentResult: Result<RentDetail>? = null
+    var adjustRentResult: Result<RentDetail>? = null
 
     override fun observeMonthlyRents(
         year: Int,
@@ -1194,10 +1291,93 @@ class FakeRentRepository(
         return Result.success(updated)
     }
 
+    override suspend fun adjustRent(
+        tenantId: Int,
+        term: Long,
+        draft: RentAdjustmentsDraft,
+        idempotencyKey: String?,
+    ): Result<RentDetail> {
+        adjustedRents += Triple(tenantId, term, draft)
+        adjustedRentKeys += idempotencyKey
+        adjustRentResult?.let { result ->
+            result.getOrNull()?.let { updated ->
+                details.value = details.value + ((tenantId to term) to updated)
+                updateSummaryFromDetail(updated)
+            }
+            return result
+        }
+        val current = details.value[tenantId to term]
+            ?: return Result.failure(com.deptos.android.core.network.ApiFailure.NotFound())
+        val nextDebts = if (draft.debts != null) {
+            current.debts.filter { it.source != RentLineSource.MANUAL } +
+                draft.debts.mapIndexed { index, item ->
+                    RentLineItem(
+                        id = 700 + index,
+                        kind = RentLineKind.DEBT,
+                        source = RentLineSource.MANUAL,
+                        description = item.description,
+                        amount = item.amount.toBigDecimal().setScale(2),
+                        propertyId = item.propertyId,
+                    )
+                }
+        } else {
+            current.debts
+        }
+        val nextDiscounts = if (draft.discounts != null) {
+            current.discounts.filter { it.source != RentLineSource.MANUAL } +
+                draft.discounts.mapIndexed { index, item ->
+                    RentLineItem(
+                        id = 800 + index,
+                        kind = RentLineKind.DISCOUNT,
+                        source = RentLineSource.MANUAL,
+                        description = item.description,
+                        amount = item.amount.toBigDecimal().setScale(2),
+                        propertyId = item.propertyId,
+                    )
+                }
+        } else {
+            current.discounts
+        }
+        val debtsTotal = nextDebts.fold(BigDecimal.ZERO) { acc, item -> acc.add(item.amount) }.setScale(2)
+        val discountTotal = nextDiscounts.fold(BigDecimal.ZERO) { acc, item -> acc.add(item.amount) }.setScale(2)
+        val nextGrandTotal = current.total.preTaxAmount
+            .add(current.total.charges)
+            .add(debtsTotal)
+            .subtract(discountTotal)
+            .add(current.total.vat)
+            .add(current.total.balance)
+            .setScale(2)
+        val nextRemaining = nextGrandTotal.subtract(current.total.payment).setScale(2)
+        val nextStatus = if (nextRemaining <= BigDecimal.ZERO) {
+            RentStatus.PAID
+        } else if (current.total.payment > BigDecimal.ZERO) {
+            RentStatus.PARTIALLY_PAID
+        } else {
+            RentStatus.UNPAID
+        }
+        val updated = current.copy(
+            status = nextStatus,
+            debts = nextDebts,
+            discounts = nextDiscounts,
+            total = current.total.copy(
+                debts = debtsTotal,
+                discount = discountTotal,
+                grandTotal = nextGrandTotal,
+                remaining = nextRemaining,
+            ),
+        )
+        details.value = details.value + ((tenantId to term) to updated)
+        updateSummaryFromDetail(updated)
+        return Result.success(updated)
+    }
+
     private fun updateSummaryFromDetail(detail: RentDetail) {
         summaries.value = summaries.value.map { item ->
             if (item.tenantId == detail.tenantId && item.term == detail.term) {
                 item.copy(
+                    debts = detail.total.debts,
+                    discount = detail.total.discount,
+                    grandTotal = detail.total.grandTotal,
                     status = detail.status,
                     payment = detail.total.payment,
                     remaining = detail.total.remaining,

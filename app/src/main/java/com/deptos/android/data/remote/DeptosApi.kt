@@ -15,6 +15,7 @@ import com.deptos.android.data.remote.dto.PropertyWriteDto
 import com.deptos.android.data.remote.dto.RealmDto
 import com.deptos.android.data.remote.dto.RealmUpdateDto
 import com.deptos.android.data.remote.dto.RefreshRequestDto
+import com.deptos.android.data.remote.dto.RentAdjustmentsRequest
 import com.deptos.android.data.remote.dto.RentDetailDto
 import com.deptos.android.data.remote.dto.RentPaymentsCreateDto
 import com.deptos.android.data.remote.dto.SearchResultDto
@@ -26,6 +27,8 @@ import com.deptos.android.data.remote.dto.SyncPullRequestDto
 import com.deptos.android.data.remote.dto.SyncPullResponseDto
 import com.deptos.android.data.remote.dto.TenantDto
 import com.deptos.android.data.remote.dto.TenantRentsDto
+import com.deptos.android.data.remote.dto.TenantTerminateRequest
+import com.deptos.android.data.remote.dto.TenantTerminationResponseDto
 import com.deptos.android.data.remote.dto.TenantWriteDto
 import com.deptos.android.data.remote.dto.TokenResponseDto
 import kotlinx.serialization.json.JsonElement
@@ -164,6 +167,13 @@ interface DeptosApi {
         @Header("Idempotency-Key") idempotencyKey: String,
     ): Response<TenantDto>
 
+    @POST("api/v1/tenants/{id}/terminate")
+    suspend fun terminateTenant(
+        @Path("id") id: Int,
+        @Header("Idempotency-Key") idempotencyKey: String,
+        @Body body: TenantTerminateRequest,
+    ): TenantTerminationResponseDto
+
     @GET("api/v1/tenants/{id}")
     suspend fun getTenant(@Path("id") id: Int): TenantDto
 
@@ -189,6 +199,14 @@ interface DeptosApi {
         @Path("term") term: Long,
         @Header("Idempotency-Key") idempotencyKey: String,
         @Body body: RentPaymentsCreateDto,
+    ): RentDetailDto
+
+    @PATCH("api/v1/rents/tenant/{tenant_id}/{term}/adjustments")
+    suspend fun adjustRent(
+        @Path("tenant_id") tenantId: Int,
+        @Path("term") term: Long,
+        @Header("Idempotency-Key") idempotencyKey: String,
+        @Body body: RentAdjustmentsRequest,
     ): RentDetailDto
 
     @GET("api/v1/search")

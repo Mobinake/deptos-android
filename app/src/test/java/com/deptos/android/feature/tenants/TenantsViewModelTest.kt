@@ -4,14 +4,18 @@ import androidx.lifecycle.SavedStateHandle
 import app.cash.turbine.test
 import com.deptos.android.core.network.ApiFailure
 import com.deptos.android.core.session.SessionState
+import com.deptos.android.data.repository.DefaultTenantRepository
 import com.deptos.android.domain.model.PaymentType
+import com.deptos.android.domain.model.SecurityDeposit
 import com.deptos.android.domain.model.SecurityDepositDraft
 import com.deptos.android.domain.model.SecurityDepositKind
 import com.deptos.android.domain.model.SyncStatus
 import com.deptos.android.domain.model.TenantStatus
 import com.deptos.android.testing.FakeAuthGateway
 import com.deptos.android.testing.FakeLeaseRepository
+import com.deptos.android.testing.FakeNetworkMonitor
 import com.deptos.android.testing.FakePropertyRepository
+import com.deptos.android.testing.FakeRealmRepository
 import com.deptos.android.testing.FakeTenantRepository
 import com.deptos.android.testing.collaboratorUser
 import com.deptos.android.testing.ownerUser
@@ -19,6 +23,7 @@ import com.deptos.android.testing.sampleLease
 import com.deptos.android.testing.sampleProperty
 import com.deptos.android.testing.sampleTenant
 import com.deptos.android.testing.testJson
+import java.math.BigDecimal
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -52,10 +57,14 @@ class TenantsViewModelTest {
         state: SessionState = SessionState.LoggedIn(ownerUser()),
         handle: SavedStateHandle = SavedStateHandle(),
         gateway: FakeAuthGateway? = null,
+        networkMonitor: FakeNetworkMonitor = FakeNetworkMonitor(true),
+        realmRepository: FakeRealmRepository = FakeRealmRepository(),
     ) = TenantsViewModel(
         repository = repository,
         leaseRepository = FakeLeaseRepository(listOf(sampleLease(serverId = 3, name = "Mensual"))),
         propertyRepository = FakePropertyRepository(listOf(sampleProperty(serverId = 5, name = "Depto Centro"))),
+        realmRepository = realmRepository,
+        networkMonitor = networkMonitor,
         auth = gateway ?: FakeAuthGateway(initialState = state),
         savedStateHandle = handle,
         json = testJson,
@@ -485,5 +494,103 @@ class TenantsViewModelTest {
 
         gateway.setState(SessionState.LoggedOut)
         assertFalse(viewModel.uiState.value.canWrite)
+    }
+
+    @Test
+    fun `terminar contrato solo aplica a activos valida bloquea offline y muestra liquidacion final`() = runTest {
+        val activeTenant = sampleTenant(
+            localId = "t1",
+            serverId = 21,
+            beginDate = "2026-01-01",
+            endDate = "2026-12-31",
+            depositBalance = "1500000.00",
+            deposits = listOf(
+                SecurityDeposit(
+                    id = 1,
+                    kind = SecurityDepositKind.ENTRY,
+                    amount = "1500000.00",
+                    date = "2026-01-05",
+                    paymentType = PaymentType.TRANSFER,
+                ),
+            ),
+        )
+        val terminatedTenant = sampleTenant(
+            localId = "t2",
+            serverId = 22,
+            status = TenantStatus.TERMINATED,
+        )
+        val repository = FakeTenantRepository(listOf(activeTenant, terminatedTenant))
+        val networkMonitor = FakeNetworkMonitor(initialOnline = true)
+        val viewModel = viewModel(repository, networkMonitor = networkMonitor)
+
+        // Contrato ya terminado no abre flujo
+        viewModel.openDetail("t2")
+        viewModel.openTerminateDialog()
+        assertFalse(viewModel.uiState.value.terminateDialogVisible)
+
+        // Contrato activo abre flujo guiado
+        viewModel.openDetail("t1")
+        viewModel.openTerminateDialog()
+        assertTrue(viewModel.uiState.value.terminateDialogVisible)
+
+        // Validación impide fecha anterior a begin_date o importe inválido
+        viewModel.onTerminationDateChange("2025-12-31")
+        viewModel.onTerminationRefundAmountChange("-10")
+        viewModel.submitTermination()
+        assertTrue(viewModel.uiState.value.terminationDateError)
+        assertTrue(viewModel.uiState.value.terminationRefundAmountError)
+        assertTrue(repository.terminated.isEmpty())
+
+        viewModel.onTerminationDateChange("2026-06-15")
+        viewModel.fillFullDepositRefund()
+        assertEquals("1500000.00", viewModel.uiState.value.terminationRefundAmount)
+        viewModel.onTerminationRefundPaymentTypeChange(PaymentType.CASH)
+        viewModel.onTerminationRefundReferenceChange("LIQ-1")
+        viewModel.onTerminationNotesChange("Entrega de llaves")
+
+        // Bloqueo offline
+        networkMonitor.setOnline(false)
+        assertFalse(viewModel.uiState.value.isOnline)
+        viewModel.submitTermination()
+        assertTrue(repository.terminated.isEmpty())
+        val offlineError = viewModel.uiState.value.error as? ApiFailure.Validation
+        assertEquals(DefaultTenantRepository.OFFLINE_TERMINATE_CODE, offlineError?.code)
+
+        // Online con reintento reutilizando Idempotency-Key
+        networkMonitor.setOnline(true)
+        repository.terminateResult = Result.failure(ApiFailure.Server(503, "Temporal"))
+        viewModel.submitTermination()
+        assertEquals(1, repository.terminateKeys.size)
+        val firstKey = repository.terminateKeys.first()
+        assertTrue(!firstKey.isNullOrBlank())
+
+        repository.terminateResult = null
+        viewModel.submitTermination()
+        assertEquals(2, repository.terminateKeys.size)
+        assertEquals(firstKey, repository.terminateKeys[1])
+        assertFalse(viewModel.uiState.value.terminateDialogVisible)
+        assertFalse(viewModel.uiState.value.terminating)
+        assertEquals(TenantStatus.TERMINATED, viewModel.uiState.value.detail?.status)
+
+        val result = viewModel.uiState.value.terminationResult
+        assertTrue(result != null)
+        assertEquals(BigDecimal("500000.00"), result?.settlement?.finalRentBalance)
+        assertEquals(BigDecimal("0.00"), result?.settlement?.depositNet)
+        assertEquals(BigDecimal("500000.00"), result?.settlement?.netSettlement)
+        assertEquals(listOf(5), result?.releasedProperties?.map { it.propertyId })
+
+        viewModel.consumeTerminationResult()
+        assertNull(viewModel.uiState.value.terminationResult)
+    }
+
+    @Test
+    fun `colaborador sin tenant_write no puede abrir dialogo de terminacion`() = runTest {
+        val repository = FakeTenantRepository(listOf(sampleTenant(localId = "t1", serverId = 21)))
+        val viewModel = viewModel(repository, state = SessionState.LoggedIn(collaboratorUser()))
+
+        viewModel.openDetail("t1")
+        viewModel.openTerminateDialog()
+        assertFalse(viewModel.uiState.value.terminateDialogVisible)
+        assertTrue(repository.terminated.isEmpty())
     }
 }

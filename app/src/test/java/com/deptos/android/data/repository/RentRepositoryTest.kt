@@ -9,6 +9,9 @@ import com.deptos.android.data.local.DeptosDatabase
 import com.deptos.android.data.local.LocalMetaKeys
 import com.deptos.android.data.remote.dto.SyncPullResponseDto
 import com.deptos.android.domain.model.PaymentType
+import com.deptos.android.domain.model.RentAdjustmentDraft
+import com.deptos.android.domain.model.RentAdjustmentsDraft
+import com.deptos.android.domain.model.RentLineSource
 import com.deptos.android.domain.model.RentPaymentDraft
 import com.deptos.android.domain.model.RentStatus
 import com.deptos.android.domain.model.SyncEntityType
@@ -265,6 +268,99 @@ class RentRepositoryTest {
         assertTrue(repository.applyPull(deleteResponse, tokens.sessionId, syncState.generation()).isSuccess)
         assertNotNull(database.rentDao().byId(101))
         assertNull(database.rentDao().byId(102))
+    }
+
+    @Test
+    fun `ajustes manuales online envian PATCH con Idempotency-Key y actualizan Room`() = runBlocking {
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = rentDetailJson(
+                    id = 101,
+                    tenantId = 21,
+                    term = 2026120100L,
+                    grandTotal = "1600000.00",
+                    remaining = "1600000.00",
+                ),
+            ),
+        )
+        assertTrue(repository.refreshRentDetail(21, 2026120100L).isSuccess)
+        server.takeRequest()
+
+        val key = UUID.randomUUID().toString()
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = rentDetailJson(
+                    id = 101,
+                    tenantId = 21,
+                    term = 2026120100L,
+                    status = "unpaid",
+                    debts = "250000.00",
+                    discount = "50000.00",
+                    grandTotal = "1800000.00",
+                    remaining = "1800000.00",
+                    debtsJson = """{"id":301,"kind":"debt","source":"manual","description":"Mora","amount":"250000.00","property_id":null,"created_at":"2026-12-03T10:00:00Z"}""",
+                    discountsJson = """{"id":302,"kind":"discount","source":"manual","description":"Bonificación","amount":"50000.00","property_id":null,"created_at":"2026-12-03T10:00:00Z"}""",
+                    updatedAt = "2026-12-03T10:00:00Z",
+                ),
+            ),
+        )
+
+        val result = repository.adjustRent(
+            tenantId = 21,
+            term = 2026120100L,
+            draft = RentAdjustmentsDraft(
+                debts = listOf(RentAdjustmentDraft(description = "Mora", amount = "250000.00")),
+                discounts = listOf(RentAdjustmentDraft(description = "Bonificación", amount = "50000.00")),
+            ),
+            idempotencyKey = key,
+        )
+        assertTrue(result.isSuccess)
+
+        val req = server.takeRequest()
+        assertEquals("PATCH", req.method)
+        assertEquals("/api/v1/rents/tenant/21/2026120100/adjustments", req.target)
+        assertEquals(key, req.headers["Idempotency-Key"])
+        assertTrue(req.bodyText().contains("\"Mora\""))
+        assertTrue(req.bodyText().contains("\"250000.00\""))
+        assertTrue(req.bodyText().contains("\"Bonificación\""))
+        assertTrue(req.bodyText().contains("\"50000.00\""))
+
+        val updated = repository.observeRentDetail(21, 2026120100L).first()
+        assertNotNull(updated)
+        assertEquals(BigDecimal("250000.00"), updated?.total?.debts)
+        assertEquals(BigDecimal("50000.00"), updated?.total?.discount)
+        assertEquals(BigDecimal("1800000.00"), updated?.total?.grandTotal)
+        assertEquals(1, updated?.debts?.size)
+        assertEquals(RentLineSource.MANUAL, updated?.debts?.single()?.source)
+        assertEquals("Mora", updated?.debts?.single()?.description)
+        assertEquals(1, updated?.discounts?.size)
+        assertEquals(RentLineSource.MANUAL, updated?.discounts?.single()?.source)
+        assertEquals(1L, database.localMetaDao().current(LocalMetaKeys.RENT_ONLINE_EPOCH))
+    }
+
+    @Test
+    fun `ajustes manuales offline bloquean explicitamente sin hacer HTTP ni encolar`() = runBlocking {
+        networkMonitor.setOnline(false)
+
+        val result = repository.adjustRent(
+            tenantId = 21,
+            term = 2026120100L,
+            draft = RentAdjustmentsDraft(
+                debts = listOf(RentAdjustmentDraft(description = "Mora", amount = "100000.00")),
+                discounts = emptyList(),
+            ),
+        )
+
+        assertTrue(result.isFailure)
+        val failure = result.exceptionOrNull() as ApiFailure.Validation
+        assertEquals(DefaultRentRepository.OFFLINE_ADJUSTMENT_CODE, failure.code)
+        assertEquals(DefaultRentRepository.OFFLINE_ADJUSTMENT_MESSAGE, failure.detail)
+        assertEquals(0, server.requestCount)
+        assertTrue(database.pendingSyncOpDao().allFifo().isEmpty())
     }
 
     private fun assertFalse(condition: Boolean) = org.junit.Assert.assertFalse(condition)

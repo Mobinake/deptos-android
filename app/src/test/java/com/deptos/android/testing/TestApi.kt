@@ -338,6 +338,9 @@ fun rentDetailJson(
     grandTotal: String = "1600000.00",
     payment: String = "0.00",
     remaining: String = "1600000.00",
+    debtsJson: String = "",
+    discountsJson: String = "",
+    vatsJson: String = "",
     paymentsJson: String = "",
     updatedAt: String = "2026-12-02T10:00:00Z",
 ): String = """
@@ -372,9 +375,9 @@ fun rentDetailJson(
           "created_at": "2026-12-01T10:00:00Z"
         }
       ],
-      "debts": [],
-      "discounts": [],
-      "vats": [],
+      "debts": [$debtsJson],
+      "discounts": [$discountsJson],
+      "vats": [$vatsJson],
       "payments": [$paymentsJson],
       "total": {
         "pre_tax_amount": "$preTaxAmount",
@@ -391,3 +394,43 @@ fun rentDetailJson(
       "updated_at": "$updatedAt"
     }
 """.trimIndent()
+
+fun tenantTerminationJson(
+    tenantBody: String = tenantJson(
+        id = 21,
+        status = "terminated",
+        terminationDate = "2026-06-15",
+        depositBalance = "500000.00",
+        propertiesJson = """[{"id":2,"property_id":5,"rent":"1500000.00","expenses":[],"entry_date":"2026-01-01","exit_date":"2026-06-15"}]""",
+    ),
+    terminationDate: String = "2026-06-15",
+    finalRentBalance: String = "750000.00",
+    depositReceived: String = "1500000.00",
+    depositRefunded: String = "1000000.00",
+    depositNet: String = "500000.00",
+    netSettlement: String = "250000.00",
+    closedFutureRentsCount: Int = 6,
+    recalculatedRentsCount: Int = 1,
+    notes: String? = "Cierre acordado",
+    releasedPropertiesJson: String =
+        """[{"property_id":5,"property_name":"Depto Centro","entry_date":"2026-01-01","exit_date":"$terminationDate","status":"vacant"}]""",
+): String {
+    val notesJson = if (notes == null) "null" else "\"$notes\""
+    return """
+    {
+      "tenant": $tenantBody,
+      "settlement": {
+        "termination_date": "$terminationDate",
+        "final_rent_balance": "$finalRentBalance",
+        "deposit_received": "$depositReceived",
+        "deposit_refunded": "$depositRefunded",
+        "deposit_net": "$depositNet",
+        "net_settlement": "$netSettlement",
+        "closed_future_rents_count": $closedFutureRentsCount,
+        "recalculated_rents_count": $recalculatedRentsCount,
+        "notes": $notesJson
+      },
+      "released_properties": $releasedPropertiesJson
+    }
+    """.trimIndent()
+}

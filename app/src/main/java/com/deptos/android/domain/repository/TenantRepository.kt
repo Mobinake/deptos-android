@@ -6,6 +6,8 @@ import com.deptos.android.domain.model.SecurityDepositDraft
 import com.deptos.android.domain.model.Tenant
 import com.deptos.android.domain.model.TenantDraft
 import com.deptos.android.domain.model.TenantStatus
+import com.deptos.android.domain.model.TenantTerminationDraft
+import com.deptos.android.domain.model.TenantTerminationResult
 import kotlinx.coroutines.flow.Flow
 
 interface TenantRepository {
@@ -28,6 +30,12 @@ interface TenantRepository {
     ): Result<SecurityDeposit>
 
     suspend fun renew(tenantLocalId: String): Result<Tenant>
+
+    suspend fun terminate(
+        tenantLocalId: String,
+        draft: TenantTerminationDraft,
+        idempotencyKey: String? = null,
+    ): Result<TenantTerminationResult>
 
     suspend fun pullDelta(): Result<Unit>
 

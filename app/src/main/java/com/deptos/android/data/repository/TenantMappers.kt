@@ -6,6 +6,7 @@ import com.deptos.android.data.local.TenantEntity
 import com.deptos.android.data.local.TenantPropertyEntity
 import com.deptos.android.data.local.TenantWithChildren
 import com.deptos.android.data.remote.dto.ExpenseDto
+import com.deptos.android.data.remote.dto.ReleasedPropertyDto
 import com.deptos.android.data.remote.dto.SecurityDepositCreateDto
 import com.deptos.android.data.remote.dto.SecurityDepositDto
 import com.deptos.android.data.remote.dto.TenantContactDto
@@ -13,9 +14,14 @@ import com.deptos.android.data.remote.dto.TenantContactWriteDto
 import com.deptos.android.data.remote.dto.TenantDto
 import com.deptos.android.data.remote.dto.TenantPropertyDto
 import com.deptos.android.data.remote.dto.TenantPropertyWriteDto
+import com.deptos.android.data.remote.dto.TenantTerminateRequest
+import com.deptos.android.data.remote.dto.TenantTerminationResponseDto
 import com.deptos.android.data.remote.dto.TenantWriteDto
+import com.deptos.android.data.remote.dto.TerminationSettlementDto
 import com.deptos.android.domain.model.Expense
+import com.deptos.android.domain.model.MoneyFormat
 import com.deptos.android.domain.model.PaymentType
+import com.deptos.android.domain.model.ReleasedProperty
 import com.deptos.android.domain.model.SecurityDeposit
 import com.deptos.android.domain.model.SecurityDepositDraft
 import com.deptos.android.domain.model.SecurityDepositKind
@@ -27,6 +33,10 @@ import com.deptos.android.domain.model.TenantDraft
 import com.deptos.android.domain.model.TenantProperty
 import com.deptos.android.domain.model.TenantPropertyDraft
 import com.deptos.android.domain.model.TenantStatus
+import com.deptos.android.domain.model.TenantTerminationDraft
+import com.deptos.android.domain.model.TenantTerminationResult
+import com.deptos.android.domain.model.TerminationSettlement
+import java.math.RoundingMode
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -576,6 +586,48 @@ internal fun SecurityDepositDraft.toCreateDto(): SecurityDepositCreateDto = Secu
     paymentType = paymentType.wire,
     reference = reference.tenantCleanOrNull(),
 )
+
+internal fun TenantTerminationDraft.toTerminateRequest(): TenantTerminateRequest {
+    val cleanRefund = refundDepositAmount.tenantCleanOrNull()
+    val scaledRefund = cleanRefund?.let {
+        MoneyFormat.parse(it).setScale(2, RoundingMode.HALF_UP).toPlainString()
+    }
+    val hasPositiveRefund = scaledRefund != null && MoneyFormat.parse(scaledRefund) > MoneyFormat.ZERO
+    return TenantTerminateRequest(
+        terminationDate = terminationDate.trim(),
+        refundDepositAmount = scaledRefund,
+        refundPaymentType = if (hasPositiveRefund) refundPaymentType?.wire else null,
+        refundReference = if (hasPositiveRefund) refundReference.tenantCleanOrNull() else null,
+        notes = notes.tenantCleanOrNull(),
+    )
+}
+
+internal fun TerminationSettlementDto.toDomain(): TerminationSettlement = TerminationSettlement(
+    terminationDate = terminationDate,
+    finalRentBalance = MoneyFormat.parse(finalRentBalance),
+    depositReceived = MoneyFormat.parse(depositReceived),
+    depositRefunded = MoneyFormat.parse(depositRefunded),
+    depositNet = MoneyFormat.parse(depositNet),
+    netSettlement = MoneyFormat.parse(netSettlement),
+    closedFutureRentsCount = closedFutureRentsCount,
+    recalculatedRentsCount = recalculatedRentsCount,
+    notes = notes,
+)
+
+internal fun ReleasedPropertyDto.toDomain(): ReleasedProperty = ReleasedProperty(
+    propertyId = propertyId,
+    propertyName = propertyName,
+    entryDate = entryDate,
+    exitDate = exitDate,
+    status = status,
+)
+
+internal fun TenantTerminationResponseDto.toDomain(localId: String): TenantTerminationResult =
+    TenantTerminationResult(
+        tenant = tenant.toDomain().copy(localId = localId),
+        settlement = settlement.toDomain(),
+        releasedProperties = releasedProperties.map { it.toDomain() },
+    )
 
 private fun encodeExpenses(expenses: List<Expense>): String =
     expenseJson.encodeToString(
