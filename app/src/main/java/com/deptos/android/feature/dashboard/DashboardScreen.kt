@@ -18,6 +18,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,6 +37,13 @@ fun DashboardScreen(
     viewModel: DashboardViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val openTenantRequest = state.openTenantRequest
+    LaunchedEffect(openTenantRequest) {
+        if (openTenantRequest != null) {
+            onOpenTenant(openTenantRequest.localId)
+            viewModel.consumeOpenTenant()
+        }
+    }
     state.pendingRenew?.let { contract ->
         AlertDialog(
             onDismissRequest = viewModel::cancelRenew,
@@ -124,7 +132,7 @@ fun DashboardScreen(
                         canWrite = state.canWrite,
                         renewing = state.renewing,
                         onRenew = { viewModel.requestRenew(contract) },
-                        onView = { onOpenTenant(contract.tenantLocalId) },
+                        onView = { viewModel.openTenant(contract) },
                     )
                 }
             }

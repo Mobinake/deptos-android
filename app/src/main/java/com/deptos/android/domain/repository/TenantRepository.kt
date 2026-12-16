@@ -20,9 +20,15 @@ interface TenantRepository {
 
     suspend fun retryConflict(localId: String): Result<Unit>
 
-    suspend fun addDeposit(tenantLocalId: String, draft: SecurityDepositDraft): Result<SecurityDeposit>
+    suspend fun addDeposit(
+        tenantLocalId: String,
+        draft: SecurityDepositDraft,
+        idempotencyKey: String? = null,
+    ): Result<SecurityDeposit>
 
     suspend fun renew(tenantLocalId: String): Result<Tenant>
 
     suspend fun pullDelta(): Result<Unit>
+
+    suspend fun findLocalIdByServerId(serverId: Int): String?
 }

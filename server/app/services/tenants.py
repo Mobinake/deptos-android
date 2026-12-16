@@ -7,10 +7,11 @@ from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.errors import ConflictError, NotFoundError
+from app.core.errors import BadRequestError, ConflictError, NotFoundError
 from app.models.lease import Lease, LeaseTimeRange
 from app.models.property import Property
 from app.models.realm import Realm
+from app.models.sync_tombstone import SyncTombstone
 from app.models.tenant import (
     SecurityDepositEntry,
     SecurityDepositKind,
@@ -31,7 +32,7 @@ from app.schemas.tenant import (
     TenantPropertyOut,
 )
 from app.services import idempotency
-from app.services.querying import as_utc, like_pattern
+from app.services.querying import like_pattern, overlap_cutoff
 
 _LIKE_ESCAPE = "\\"
 
@@ -203,6 +204,46 @@ def get_tenant(db: Session, realm: Realm, tenant_id: int) -> Tenant:
     return tenant
 
 
+def _get_tenant_for_update(db: Session, realm: Realm, tenant_id: int) -> Tenant:
+    # why: serializa mutaciones concurrentes y relee estado antes de validar — #11
+    tenant = db.scalar(
+        select(Tenant)
+        .where(Tenant.id == tenant_id, Tenant.realm_id == realm.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if tenant is None:
+        raise NotFoundError("Inquilino no encontrado.")
+    return tenant
+
+
+def _record_tenant_tombstone(
+    db: Session,
+    realm_id: int,
+    tenant_id: int,
+    deleted_at: datetime | None = None,
+) -> None:
+    timestamp = deleted_at or datetime.now(UTC)
+    existing = db.scalar(
+        select(SyncTombstone).where(
+            SyncTombstone.realm_id == realm_id,
+            SyncTombstone.entity_type == "tenant",
+            SyncTombstone.entity_id == tenant_id,
+        )
+    )
+    if existing is not None:
+        existing.deleted_at = timestamp
+        return
+    db.add(
+        SyncTombstone(
+            realm_id=realm_id,
+            entity_type="tenant",
+            entity_id=tenant_id,
+            deleted_at=timestamp,
+        )
+    )
+
+
 def _get_realm_lease(db: Session, realm: Realm, lease_id: int) -> Lease:
     lease = db.get(Lease, lease_id)
     if lease is None or lease.realm_id != realm.id:
@@ -288,7 +329,8 @@ def _conditions(
             )
         )
     if updated_since is not None:
-        conditions.append(Tenant.updated_at > as_utc(updated_since))
+        # why: el corte exacto puede saltear filas que commitean tarde — #11
+        conditions.append(Tenant.updated_at > overlap_cutoff(updated_since))
     return conditions
 
 
@@ -395,7 +437,7 @@ def update_tenant(
     *,
     commit: bool = True,
 ) -> TenantOut:
-    tenant = get_tenant(db, realm, tenant_id)
+    tenant = _get_tenant_for_update(db, realm, tenant_id)
     updates = payload.model_dump(exclude_unset=True)
 
     if "lease_id" in updates:
@@ -407,6 +449,12 @@ def update_tenant(
     candidate_begin = updates.get("begin_date", tenant.begin_date)
     candidate_end = updates.get("end_date", tenant.end_date)
     candidate_termination = updates.get("termination_date", tenant.termination_date)
+
+    if candidate_end < candidate_begin:
+        raise BadRequestError(
+            "end_date no puede ser anterior a begin_date.",
+            code="INVALID_DATE_RANGE",
+        )
 
     if "properties" in updates:
         assignments = [
@@ -466,7 +514,7 @@ def delete_tenant(
     *,
     commit: bool = True,
 ) -> None:
-    tenant = get_tenant(db, realm, tenant_id)
+    tenant = _get_tenant_for_update(db, realm, tenant_id)
     has_deposits = (
         db.scalar(
             select(func.count())
@@ -480,6 +528,7 @@ def delete_tenant(
             "El inquilino tiene movimientos de depósito registrados.",
             code="CONFLICT_TENANT_HAS_DEPOSITS",
         )
+    _record_tenant_tombstone(db, realm.id, tenant.id)
     db.execute(delete(TenantContact).where(TenantContact.tenant_id == tenant.id))
     db.execute(delete(TenantProperty).where(TenantProperty.tenant_id == tenant.id))
     db.delete(tenant)
@@ -494,8 +543,14 @@ def create_deposit(
     realm: Realm,
     tenant_id: int,
     payload: SecurityDepositCreateIn,
+    *,
+    idempotency_request: idempotency.IdempotencyRequest | None = None,
 ) -> SecurityDepositOut:
-    tenant = get_tenant(db, realm, tenant_id)
+    tenant = _get_tenant_for_update(db, realm, tenant_id)
+    if idempotency_request is not None:
+        replayed = idempotency.replay(db, realm.id, idempotency_request)
+        if replayed is not None:
+            return SecurityDepositOut.model_validate(replayed.body)
     deposits = list(
         db.scalars(
             select(SecurityDepositEntry)
@@ -515,6 +570,15 @@ def create_deposit(
     db.add(entry)
     db.flush()
     tenant.updated_at = datetime.now(UTC)
+    body = SecurityDepositOut.model_validate(entry).model_dump(mode="json")
+    if idempotency_request is not None:
+        idempotency.record(
+            db,
+            realm.id,
+            idempotency_request,
+            status_code=201,
+            body=body,
+        )
     db.commit()
     db.refresh(entry)
     return SecurityDepositOut.model_validate(entry)
@@ -541,7 +605,7 @@ def _extend_end_date(current: date, number_of_terms: int, time_range: LeaseTimeR
 
 
 def renew_tenant(db: Session, realm: Realm, tenant_id: int) -> TenantOut:
-    tenant = get_tenant(db, realm, tenant_id)
+    tenant = _get_tenant_for_update(db, realm, tenant_id)
     if tenant.termination_date is not None:
         raise ConflictError(
             "No se puede renovar un contrato terminado.",
@@ -550,11 +614,31 @@ def renew_tenant(db: Session, realm: Realm, tenant_id: int) -> TenantOut:
     lease = db.get(Lease, tenant.lease_id)
     if lease is None or lease.realm_id != realm.id:
         raise NotFoundError("Plantilla de contrato no encontrada.")
-    tenant.end_date = _extend_end_date(
-        tenant.end_date,
-        lease.number_of_terms,
-        LeaseTimeRange(lease.time_range),
+    time_range = LeaseTimeRange(lease.time_range)
+    proposed_end = _extend_end_date(tenant.end_date, lease.number_of_terms, time_range)
+    if time_range == LeaseTimeRange.HOURS and proposed_end < tenant.end_date + timedelta(days=1):
+        raise BadRequestError(
+            "La renovación debe extender la fecha de fin al menos un día completo.",
+            code="INVALID_RENEWAL_TERM",
+        )
+    existing = db.scalars(
+        select(TenantProperty)
+        .where(TenantProperty.tenant_id == tenant.id)
+        .order_by(TenantProperty.id)
+    ).all()
+    assignments = [
+        (item.property_id, item.entry_date, item.exit_date) for item in existing
+    ]
+    _check_property_overlap(
+        db,
+        realm,
+        tenant_id=tenant.id,
+        tenant_begin=tenant.begin_date,
+        tenant_end=proposed_end,
+        termination_date=tenant.termination_date,
+        assignments=assignments,
     )
+    tenant.end_date = proposed_end
     tenant.renewal_count += 1
     now = datetime.now(UTC)
     tenant.last_renewed_at = now

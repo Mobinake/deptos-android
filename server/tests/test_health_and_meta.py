@@ -114,6 +114,7 @@ def test_alembic_upgrade_downgrade_roundtrip(tmp_path: Path, monkeypatch) -> Non
                 "tenant_contacts",
                 "tenant_properties",
                 "security_deposit_entries",
+                "sync_tombstones",
                 "alembic_version",
             }.issubset(tables)
             realm_columns = {column["name"] for column in inspector.get_columns("realms")}
@@ -187,6 +188,7 @@ def test_alembic_upgrade_downgrade_roundtrip(tmp_path: Path, monkeypatch) -> Non
             assert "tenant_contacts" not in tables_after_downgrade
             assert "tenant_properties" not in tables_after_downgrade
             assert "security_deposit_entries" not in tables_after_downgrade
+            assert "sync_tombstones" not in tables_after_downgrade
             assert "properties" not in tables_after_downgrade
             assert "leases" not in tables_after_downgrade
             assert "idempotency_keys" not in tables_after_downgrade
@@ -205,6 +207,7 @@ def test_alembic_upgrade_downgrade_roundtrip(tmp_path: Path, monkeypatch) -> Non
                 "tenant_contacts",
                 "tenant_properties",
                 "security_deposit_entries",
+                "sync_tombstones",
             }.issubset(tables_after_reupgrade)
         finally:
             engine.dispose()

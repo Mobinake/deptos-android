@@ -17,7 +17,7 @@ from app.schemas.property import (
     PropertyPatchIn,
 )
 from app.services import idempotency
-from app.services.querying import as_utc, like_pattern
+from app.services.querying import like_pattern, overlap_cutoff
 
 _LIKE_ESCAPE = "\\"
 
@@ -61,7 +61,8 @@ def _conditions(
             )
         )
     if updated_since is not None:
-        conditions.append(Property.updated_at > as_utc(updated_since))
+        # why: el corte exacto puede saltear filas que commitean tarde — #11
+        conditions.append(Property.updated_at > overlap_cutoff(updated_since))
     return conditions
 
 

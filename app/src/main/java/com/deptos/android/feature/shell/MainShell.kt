@@ -140,8 +140,10 @@ fun MainShell(user: UserAccount) {
                 composable<DashboardRoute> {
                     if (user.hasPermission(Permissions.DASHBOARD_VIEW)) {
                         DashboardScreen(
-                            onOpenTenant = {
-                                navController.navigate(TenantsRoute) { launchSingleTop = true }
+                            onOpenTenant = { localId ->
+                                navController.navigate(TenantsRoute(openLocalId = localId)) {
+                                    launchSingleTop = true
+                                }
                             },
                         )
                     } else {
@@ -153,7 +155,7 @@ fun MainShell(user: UserAccount) {
                         SearchScreen(
                             onOpenProperty = { navController.navigate(PropertiesRoute) { launchSingleTop = true } },
                             onOpenLease = { navController.navigate(LeasesRoute) { launchSingleTop = true } },
-                            onOpenTenant = { navController.navigate(TenantsRoute) { launchSingleTop = true } },
+                            onOpenTenant = { navController.navigate(TenantsRoute()) { launchSingleTop = true } },
                         )
                     } else {
                         ForbiddenScreen()
@@ -201,7 +203,7 @@ private fun NavBackStackEntry?.currentSection(): NavSection {
 private fun NavSection.route(): Any = when (this) {
     NavSection.PROPERTIES -> PropertiesRoute
     NavSection.LEASES -> LeasesRoute
-    NavSection.TENANTS -> TenantsRoute
+    NavSection.TENANTS -> TenantsRoute()
     NavSection.DASHBOARD -> DashboardRoute
     NavSection.SEARCH -> SearchRoute
     NavSection.ORGANIZATION -> OrganizationRoute

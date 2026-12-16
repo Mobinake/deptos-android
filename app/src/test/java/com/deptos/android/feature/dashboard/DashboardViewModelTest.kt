@@ -187,4 +187,44 @@ class DashboardViewModelTest {
         assertNull(vm.uiState.value.pendingRenew)
         assertFalse(vm.uiState.value.canWrite)
     }
+
+    @Test
+    fun `ver ficha abre el inquilino del contrato por local_id`() = runTest {
+        val search = FakeSearchRepository(initialNear = listOf(contract(localId = "local-21")))
+        val tenants = FakeTenantRepository(listOf(sampleTenant(localId = "local-21", serverId = 21)))
+        val vm = viewModel(search, tenants)
+
+        vm.openTenant(vm.uiState.value.contracts.single())
+
+        assertEquals("local-21", vm.uiState.value.openTenantRequest?.localId)
+        vm.consumeOpenTenant()
+        assertNull(vm.uiState.value.openTenantRequest)
+    }
+
+    @Test
+    fun `ver ficha resuelve server_id contra el cache local`() = runTest {
+        val search = FakeSearchRepository(initialNear = listOf(contract(localId = null)))
+        val tenants = FakeTenantRepository(listOf(sampleTenant(localId = "local-21", serverId = 21)))
+        val vm = viewModel(search, tenants)
+
+        vm.openTenant(vm.uiState.value.contracts.single())
+
+        val request = vm.uiState.value.openTenantRequest
+        assertEquals("local-21", request?.localId)
+        assertEquals(21, request?.serverId)
+    }
+
+    @Test
+    fun `ver ficha sin inquilino local abre la lista de inquilinos`() = runTest {
+        val search = FakeSearchRepository(initialNear = listOf(contract(localId = null)))
+        val tenants = FakeTenantRepository()
+        val vm = viewModel(search, tenants)
+
+        vm.openTenant(vm.uiState.value.contracts.single())
+
+        val request = vm.uiState.value.openTenantRequest
+        assertTrue(request != null)
+        assertNull(request?.localId)
+        assertEquals(21, request?.serverId)
+    }
 }

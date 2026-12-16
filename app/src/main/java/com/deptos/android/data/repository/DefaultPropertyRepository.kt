@@ -2,6 +2,7 @@ package com.deptos.android.data.repository
 
 import androidx.room.withTransaction
 import com.deptos.android.core.datastore.SyncStateStorage
+import com.deptos.android.core.network.SessionTokens
 import com.deptos.android.core.network.toApiFailure
 import com.deptos.android.core.sync.SyncTrigger
 import com.deptos.android.data.local.DeptosDatabase
@@ -34,6 +35,7 @@ class DefaultPropertyRepository @Inject constructor(
     private val syncState: SyncStateStorage,
     private val syncTrigger: SyncTrigger,
     private val json: Json,
+    private val sessionTokens: SessionTokens = SessionTokens(),
 ) : PropertyRepository {
     override fun observeProperties(query: String, kind: PropertyKind?): Flow<List<Property>> =
         dao.observeFiltered(query.trim(), kind?.wire).map { rows -> rows.map { it.toDomain() } }
@@ -76,11 +78,12 @@ class DefaultPropertyRepository @Inject constructor(
             dao.upsert(changed)
             val payload = json.encodeToString(draft.toWriteDto())
             val pending = opDao.latestForLocal(localId)
+            val operation = if (existing.serverId == null) SyncOperation.CREATE else SyncOperation.UPDATE
             if (pending != null && pending.operation != SyncOperation.DELETE.wire) {
-                opDao.update(pending.copy(payloadJson = payload))
+                opDao.deleteById(pending.id)
+                enqueue(localId, operation, payload, pending.idempotencyKey)
             } else {
                 if (pending != null) opDao.deleteForLocal(localId)
-                val operation = if (existing.serverId == null) SyncOperation.CREATE else SyncOperation.UPDATE
                 enqueue(localId, operation, payload, UUID.randomUUID().toString())
             }
             changed
@@ -135,19 +138,26 @@ class DefaultPropertyRepository @Inject constructor(
     }
 
     override suspend fun pullDelta(): Result<Unit> = localCall {
+        val sessionId = sessionTokens.sessionId
         val since = syncState.lastSyncAt(SyncEntityType.PROPERTY)
         var offset = 0
         var maxUpdated: String? = null
         while (true) {
+            if (sessionTokens.sessionId != sessionId) return@localCall
             val page = api.properties(limit = PAGE_LIMIT, offset = offset, updatedSince = since)
+            if (sessionTokens.sessionId != sessionId) return@localCall
             page.items.forEach { dto ->
-                maxUpdated = maxIso(maxUpdated, dto.updatedAt)
-                upsertFromServer(dto)
+                if (sessionTokens.sessionId == sessionId) {
+                    maxUpdated = maxIso(maxUpdated, dto.updatedAt)
+                    upsertFromServer(dto)
+                }
             }
             offset += page.items.size
             if (page.items.isEmpty() || offset >= page.total) break
         }
-        maxUpdated?.let { syncState.setLastSyncAt(SyncEntityType.PROPERTY, it) }
+        if (sessionTokens.sessionId == sessionId) {
+            maxUpdated?.let { syncState.setLastSyncAt(SyncEntityType.PROPERTY, it) }
+        }
     }
 
     private suspend fun upsertFromServer(dto: PropertyDto) {

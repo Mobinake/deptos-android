@@ -167,4 +167,38 @@ class PropertyLeaseDaoTest {
         dao.deleteForLocal("l1")
         assertTrue(dao.allFifo().isEmpty())
     }
+
+    @Test
+    fun `actualizaciones y borrado condicionales respetan el payload vigente`() = runTest {
+        val dao = database.pendingSyncOpDao()
+        val id = dao.insert(
+            PendingSyncOpEntity(
+                localId = "t1",
+                entityType = "TENANT",
+                operation = "UPDATE",
+                payloadJson = """{"name":"Viejo"}""",
+                idempotencyKey = "key-1",
+                createdAt = 1L,
+            ),
+        )
+
+        assertEquals(0, dao.deleteIfPayloadMatches(id, """{"name":"Nuevo"}"""))
+        assertEquals(0, dao.updateFailureIfPayloadMatches(id, """{"name":"Nuevo"}""", 1, "err"))
+        assertEquals(0, dao.updateErrorIfPayloadMatches(id, """{"name":"Nuevo"}""", "err"))
+        assertEquals(0, dao.latestForLocal("t1")?.retryCount)
+        assertNull(dao.latestForLocal("t1")?.lastError)
+
+        assertEquals(1, dao.updateFailureIfPayloadMatches(id, """{"name":"Viejo"}""", 2, "timeout"))
+        assertEquals(2, dao.latestForLocal("t1")?.retryCount)
+        assertEquals("timeout", dao.latestForLocal("t1")?.lastError)
+
+        assertEquals(1, dao.updateErrorIfPayloadMatches(id, """{"name":"Viejo"}""", "conflicto"))
+        assertEquals("conflicto", dao.latestForLocal("t1")?.lastError)
+
+        dao.updateOperation(id, "CREATE")
+        assertEquals("CREATE", dao.latestForLocal("t1")?.operation)
+
+        assertEquals(1, dao.deleteIfPayloadMatches(id, """{"name":"Viejo"}"""))
+        assertTrue(dao.allFifo().isEmpty())
+    }
 }

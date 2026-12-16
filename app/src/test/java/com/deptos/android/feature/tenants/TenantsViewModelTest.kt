@@ -308,4 +308,47 @@ class TenantsViewModelTest {
         assertEquals(listOf("t1"), repository.retried)
         assertEquals(SyncStatus.PENDING_CREATE, viewModel.uiState.value.detail?.syncStatus)
     }
+
+    @Test
+    fun `abre el detalle cuando la ruta trae openLocalId`() = runTest {
+        val repository = FakeTenantRepository(listOf(sampleTenant(localId = "t1", name = "Original")))
+        val handle = SavedStateHandle(mapOf("openLocalId" to "t1"))
+
+        val viewModel = viewModel(repository, handle = handle)
+
+        assertEquals("t1", viewModel.uiState.value.detailLocalId)
+        assertEquals("Original", viewModel.uiState.value.detail?.name)
+        assertNull(handle.get<String>("openLocalId"))
+    }
+
+    @Test
+    fun `reintento de deposito reusa la misma key y cambia al cambiar el borrador`() = runTest {
+        val repository = FakeTenantRepository(listOf(sampleTenant(localId = "t1", serverId = 21)))
+        repository.addDepositResult = Result.failure(
+            ApiFailure.Network(java.io.IOException("sin red")),
+        )
+        val viewModel = viewModel(repository)
+        viewModel.openDetail("t1")
+        val draft = SecurityDepositDraft(
+            kind = SecurityDepositKind.ENTRY,
+            amount = "100000.00",
+            date = "2026-01-05",
+            paymentType = PaymentType.CASH,
+        )
+
+        viewModel.addDeposit("t1", draft)
+        viewModel.addDeposit("t1", draft)
+
+        assertEquals(2, repository.depositKeys.size)
+        val firstKey = repository.depositKeys[0]
+        assertTrue(!firstKey.isNullOrBlank())
+        assertEquals(firstKey, repository.depositKeys[1])
+
+        repository.addDepositResult = null
+        viewModel.addDeposit("t1", draft)
+        assertEquals(firstKey, repository.depositKeys[2])
+
+        viewModel.addDeposit("t1", draft.copy(amount = "200000.00"))
+        assertTrue(repository.depositKeys[3] != firstKey)
+    }
 }

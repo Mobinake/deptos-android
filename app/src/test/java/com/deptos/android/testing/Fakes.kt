@@ -650,6 +650,7 @@ class FakeTenantRepository(initial: List<Tenant> = emptyList()) : TenantReposito
     val deleted = mutableListOf<String>()
     val retried = mutableListOf<String>()
     val deposits = mutableListOf<Pair<String, SecurityDepositDraft>>()
+    val depositKeys = mutableListOf<String?>()
     val renewed = mutableListOf<String>()
     var createResult: Result<Tenant>? = null
     var updateResult: Result<Tenant>? = null
@@ -774,8 +775,10 @@ class FakeTenantRepository(initial: List<Tenant> = emptyList()) : TenantReposito
     override suspend fun addDeposit(
         tenantLocalId: String,
         draft: SecurityDepositDraft,
+        idempotencyKey: String?,
     ): Result<SecurityDeposit> {
         deposits += tenantLocalId to draft
+        depositKeys += idempotencyKey
         depositGate?.await()
         addDepositResult?.let { return it }
         val existing = items.value.firstOrNull { it.localId == tenantLocalId }
@@ -810,6 +813,9 @@ class FakeTenantRepository(initial: List<Tenant> = emptyList()) : TenantReposito
     }
 
     override suspend fun pullDelta(): Result<Unit> = Result.success(Unit)
+
+    override suspend fun findLocalIdByServerId(serverId: Int): String? =
+        items.value.firstOrNull { it.serverId == serverId }?.localId
 }
 
 class FakeSearchRepository(

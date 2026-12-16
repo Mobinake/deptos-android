@@ -176,6 +176,29 @@ interface PendingSyncOpDao {
     @Query("DELETE FROM pending_sync_ops WHERE id = :id")
     suspend fun deleteById(id: Long)
 
+    @Query("DELETE FROM pending_sync_ops WHERE id = :id AND payload_json = :payloadJson")
+    suspend fun deleteIfPayloadMatches(id: Long, payloadJson: String): Int
+
+    @Query(
+        "UPDATE pending_sync_ops SET retry_count = :retryCount, last_error = :lastError " +
+            "WHERE id = :id AND payload_json = :payloadJson",
+    )
+    suspend fun updateFailureIfPayloadMatches(
+        id: Long,
+        payloadJson: String,
+        retryCount: Int,
+        lastError: String?,
+    ): Int
+
+    @Query(
+        "UPDATE pending_sync_ops SET last_error = :lastError " +
+            "WHERE id = :id AND payload_json = :payloadJson",
+    )
+    suspend fun updateErrorIfPayloadMatches(id: Long, payloadJson: String, lastError: String?): Int
+
+    @Query("UPDATE pending_sync_ops SET operation = :operation WHERE id = :id")
+    suspend fun updateOperation(id: Long, operation: String)
+
     @Query("DELETE FROM pending_sync_ops WHERE local_id = :localId")
     suspend fun deleteForLocal(localId: String)
 

@@ -146,6 +146,7 @@ interface DeptosApi {
     @POST("api/v1/tenants/{id}/deposits")
     suspend fun addDeposit(
         @Path("id") id: Int,
+        @Header("Idempotency-Key") idempotencyKey: String,
         @Body body: SecurityDepositCreateDto,
     ): SecurityDepositDto
 

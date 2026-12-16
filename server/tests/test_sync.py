@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.models.lease import Lease
 from app.models.property import Property
+from app.models.tenant import Tenant
 from tests.helpers import add_collaborator, bearer, create_owner_realm, signup_owner
 
 
@@ -418,3 +419,229 @@ def test_collaborator_can_use_sync(client) -> None:
     assert push.json()["results"][0]["status"] == "synced"
     pull = client.post("/api/v1/sync/pull", headers=headers, json={}).json()
     assert [item["name"] for item in pull["properties"]] == ["Desde colaborador"]
+
+
+def test_sync_pull_and_lists_apply_overlap_window(client, db_session: Session) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+    now = datetime.now(UTC)
+    lease = create_lease(client, headers)
+    recent_property = create_property(client, headers, name="Cercana")
+    old_property = create_property(client, headers, name="Lejana")
+    tenant = create_tenant(client, headers, lease["id"], recent_property["id"])
+
+    old_lease = db_session.get(Lease, lease["id"])
+    recent_prop = db_session.get(Property, recent_property["id"])
+    old_prop = db_session.get(Property, old_property["id"])
+    stored_tenant = db_session.get(Tenant, tenant["id"])
+    assert old_lease is not None
+    assert recent_prop is not None
+    assert old_prop is not None
+    assert stored_tenant is not None
+    update_time = now - timedelta(seconds=30)
+    old_lease.updated_at = update_time
+    recent_prop.updated_at = update_time
+    old_prop.updated_at = now - timedelta(seconds=120)
+    stored_tenant.updated_at = update_time
+    db_session.commit()
+
+    since = now.isoformat().replace("+00:00", "Z")
+    pull = client.post("/api/v1/sync/pull", headers=headers, json={"since": since})
+    assert pull.status_code == 200, pull.text
+    body = pull.json()
+    assert [item["id"] for item in body["properties"]] == [recent_property["id"]]
+    assert [item["id"] for item in body["leases"]] == [lease["id"]]
+    assert [item["id"] for item in body["tenants"]] == [tenant["id"]]
+
+    properties = client.get(
+        f"/api/v1/properties?updated_since={since}",
+        headers=headers,
+    ).json()
+    assert [item["id"] for item in properties["items"]] == [recent_property["id"]]
+    leases = client.get(f"/api/v1/leases?updated_since={since}", headers=headers).json()
+    assert [item["id"] for item in leases["items"]] == [lease["id"]]
+    tenants = client.get(f"/api/v1/tenants?updated_since={since}", headers=headers).json()
+    assert [item["id"] for item in tenants["items"]] == [tenant["id"]]
+
+
+def test_sync_push_update_is_idempotent_and_preserves_later_edits(client) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+    lease = create_lease(client, headers)
+    property_ = create_property(client, headers)
+    tenant = create_tenant(client, headers, lease["id"], property_["id"])
+
+    property_key = secrets.token_hex(16)
+    property_op = {
+        "idempotency_key": property_key,
+        "entity_type": "property",
+        "operation": "update",
+        "entity_id": property_["id"],
+        "payload": {"name": "Offline P"},
+    }
+    first = client.post(
+        "/api/v1/sync/push",
+        headers=headers,
+        json={"operations": [property_op]},
+    )
+    assert first.status_code == 200, first.text
+    assert first.json()["results"][0]["entity_id"] == property_["id"]
+    later_property = client.patch(
+        f"/api/v1/properties/{property_['id']}",
+        headers=headers,
+        json={"name": "Edición posterior"},
+    )
+    assert later_property.status_code == 200, later_property.text
+    retry = client.post(
+        "/api/v1/sync/push",
+        headers=headers,
+        json={"operations": [property_op]},
+    )
+    assert retry.status_code == 200, retry.text
+    assert retry.json()["results"][0]["status"] == "synced"
+    assert retry.json()["results"][0]["entity_id"] == property_["id"]
+    assert client.get(f"/api/v1/properties/{property_['id']}", headers=headers).json()[
+        "name"
+    ] == "Edición posterior"
+
+    lease_key = secrets.token_hex(16)
+    lease_op = {
+        "idempotency_key": lease_key,
+        "entity_type": "lease",
+        "operation": "update",
+        "entity_id": lease["id"],
+        "payload": {"name": "Offline L"},
+    }
+    first_lease = client.post(
+        "/api/v1/sync/push",
+        headers=headers,
+        json={"operations": [lease_op]},
+    )
+    assert first_lease.status_code == 200, first_lease.text
+    assert first_lease.json()["results"][0]["entity_id"] == lease["id"]
+    later_lease = client.patch(
+        f"/api/v1/leases/{lease['id']}",
+        headers=headers,
+        json={"name": "Edición posterior L"},
+    )
+    assert later_lease.status_code == 200, later_lease.text
+    retry_lease = client.post(
+        "/api/v1/sync/push",
+        headers=headers,
+        json={"operations": [lease_op]},
+    )
+    assert retry_lease.status_code == 200, retry_lease.text
+    assert retry_lease.json()["results"][0]["status"] == "synced"
+    assert retry_lease.json()["results"][0]["entity_id"] == lease["id"]
+    assert client.get(f"/api/v1/leases/{lease['id']}", headers=headers).json()[
+        "name"
+    ] == "Edición posterior L"
+
+    tenant_key = secrets.token_hex(16)
+    tenant_op = {
+        "idempotency_key": tenant_key,
+        "entity_type": "tenant",
+        "operation": "update",
+        "entity_id": tenant["id"],
+        "payload": {"name": "Offline T", "discount": "5000"},
+    }
+    first_tenant = client.post(
+        "/api/v1/sync/push",
+        headers=headers,
+        json={"operations": [tenant_op]},
+    )
+    assert first_tenant.status_code == 200, first_tenant.text
+    assert first_tenant.json()["results"][0]["entity_id"] == tenant["id"]
+    later_tenant = client.patch(
+        f"/api/v1/tenants/{tenant['id']}",
+        headers=headers,
+        json={"name": "Edición posterior T", "discount": "9000"},
+    )
+    assert later_tenant.status_code == 200, later_tenant.text
+    retry_tenant = client.post(
+        "/api/v1/sync/push",
+        headers=headers,
+        json={"operations": [tenant_op]},
+    )
+    assert retry_tenant.status_code == 200, retry_tenant.text
+    assert retry_tenant.json()["results"][0]["status"] == "synced"
+    assert retry_tenant.json()["results"][0]["entity_id"] == tenant["id"]
+    detail = client.get(f"/api/v1/tenants/{tenant['id']}", headers=headers).json()
+    assert detail["name"] == "Edición posterior T"
+    assert detail["discount"] == "9000.00"
+
+
+def test_sync_pull_reports_removed_tenants_after_api_delete(client) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+    lease = create_lease(client, headers)
+    property_ = create_property(client, headers)
+    tenant = create_tenant(client, headers, lease["id"], property_["id"])
+
+    initial = client.post("/api/v1/sync/pull", headers=headers, json={}).json()
+    assert [item["id"] for item in initial["tenants"]] == [tenant["id"]]
+    assert initial["removed_tenant_ids"] == []
+
+    before_delete = (datetime.now(UTC) - timedelta(minutes=5)).isoformat().replace(
+        "+00:00",
+        "Z",
+    )
+    deleted = client.delete(f"/api/v1/tenants/{tenant['id']}", headers=headers)
+    assert deleted.status_code == 204, deleted.text
+
+    delta = client.post(
+        "/api/v1/sync/pull",
+        headers=headers,
+        json={"since": before_delete},
+    ).json()
+    assert delta["tenants"] == []
+    assert delta["removed_tenant_ids"] == [tenant["id"]]
+
+    full = client.post("/api/v1/sync/pull", headers=headers, json={}).json()
+    assert full["tenants"] == []
+    assert full["removed_tenant_ids"] == [tenant["id"]]
+
+    future = (datetime.now(UTC) + timedelta(days=1)).isoformat().replace("+00:00", "Z")
+    empty = client.post(
+        "/api/v1/sync/pull",
+        headers=headers,
+        json={"since": future},
+    ).json()
+    assert empty["removed_tenant_ids"] == []
+
+
+def test_sync_push_tenant_delete_emits_tombstone(client) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+    lease = create_lease(client, headers)
+    property_ = create_property(client, headers)
+    tenant = create_tenant(client, headers, lease["id"], property_["id"])
+
+    before_delete = (datetime.now(UTC) - timedelta(minutes=5)).isoformat().replace(
+        "+00:00",
+        "Z",
+    )
+    remove = client.post(
+        "/api/v1/sync/push",
+        headers=headers,
+        json={
+            "operations": [
+                {
+                    "idempotency_key": secrets.token_hex(16),
+                    "entity_type": "tenant",
+                    "operation": "delete",
+                    "entity_id": tenant["id"],
+                }
+            ]
+        },
+    )
+    assert remove.status_code == 200, remove.text
+    assert remove.json()["results"][0]["status"] == "synced"
+
+    pull = client.post(
+        "/api/v1/sync/pull",
+        headers=headers,
+        json={"since": before_delete},
+    ).json()
+    assert pull["tenants"] == []
+    assert pull["removed_tenant_ids"] == [tenant["id"]]

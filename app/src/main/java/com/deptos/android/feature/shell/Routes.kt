@@ -15,7 +15,7 @@ data object PropertiesRoute
 data object LeasesRoute
 
 @Serializable
-data object TenantsRoute
+data class TenantsRoute(val openLocalId: String? = null)
 
 @Serializable
 data object DashboardRoute

@@ -100,8 +100,20 @@ def create_deposit(
     payload: SecurityDepositCreateIn,
     context: TenantWriter,
     db: DbSession,
+    idempotency_key: IdempotencyKeyHeader = None,
 ) -> SecurityDepositOut:
-    return tenant_service.create_deposit(db, context.realm, tenant_id, payload)
+    request = idempotency.request_from_header(
+        idempotency_key,
+        method="POST",
+        path=f"{_TENANTS_PATH}/{tenant_id}/deposits",
+    )
+    return tenant_service.create_deposit(
+        db,
+        context.realm,
+        tenant_id,
+        payload,
+        idempotency_request=request,
+    )
 
 
 @router.post("/{tenant_id}/renew", response_model=TenantOut)

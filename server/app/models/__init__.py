@@ -5,6 +5,7 @@ from app.models.login_attempt import LoginAttempt
 from app.models.property import Property, PropertyKind
 from app.models.realm import Realm
 from app.models.refresh_token import RefreshToken
+from app.models.sync_tombstone import SyncTombstone
 from app.models.tenant import (
     PaymentType,
     SecurityDepositEntry,
@@ -29,6 +30,7 @@ __all__ = [
     "RefreshToken",
     "SecurityDepositEntry",
     "SecurityDepositKind",
+    "SyncTombstone",
     "Tenant",
     "TenantContact",
     "TenantProperty",

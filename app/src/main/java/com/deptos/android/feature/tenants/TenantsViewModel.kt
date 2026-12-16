@@ -18,6 +18,7 @@ import com.deptos.android.domain.repository.TenantRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.math.BigDecimal
 import java.time.LocalDate
+import java.util.UUID
 import javax.inject.Inject
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -69,6 +70,8 @@ class TenantsViewModel @Inject constructor(
 ) : ViewModel() {
     private var listJob: Job? = null
     private var detailJob: Job? = null
+    private var depositAttemptKey: String? = null
+    private var depositAttemptSignature: String? = null
 
     private val _uiState = MutableStateFlow(
         TenantsUiState(
@@ -85,7 +88,13 @@ class TenantsViewModel @Inject constructor(
 
     init {
         observeList()
-        restoreDetail()
+        val openLocalId = savedStateHandle.get<String>(OPEN_LOCAL_ID_KEY)?.takeIf { it.isNotBlank() }
+        if (openLocalId != null) {
+            savedStateHandle[OPEN_LOCAL_ID_KEY] = null
+            openDetail(openLocalId)
+        } else {
+            restoreDetail()
+        }
         viewModelScope.launch {
             leaseRepository.observeLeases().collect { leases ->
                 _uiState.update { it.copy(leases = leases) }
@@ -324,9 +333,26 @@ class TenantsViewModel @Inject constructor(
             return
         }
         _uiState.update { it.copy(depositSaving = true, error = null) }
+        val signature = listOf(
+            tenantLocalId,
+            draft.kind.wire,
+            draft.amount.trim(),
+            draft.date.trim(),
+            draft.paymentType.wire,
+            draft.reference.orEmpty().trim(),
+        ).joinToString("|")
+        val key = if (depositAttemptSignature == signature) {
+            depositAttemptKey ?: UUID.randomUUID().toString()
+        } else {
+            UUID.randomUUID().toString()
+        }
+        depositAttemptSignature = signature
+        depositAttemptKey = key
         viewModelScope.launch {
-            repository.addDeposit(tenantLocalId, draft)
+            repository.addDeposit(tenantLocalId, draft, key)
                 .onSuccess {
+                    depositAttemptKey = null
+                    depositAttemptSignature = null
                     _uiState.update { it.copy(depositSaving = false, error = null) }
                 }
                 .onFailure { failure ->
@@ -446,6 +472,7 @@ class TenantsViewModel @Inject constructor(
         const val FORM_VISIBLE_KEY = "tenant_form_visible"
         const val EDITING_KEY = "tenant_editing_local_id"
         const val DETAIL_KEY = "tenant_detail_local_id"
+        const val OPEN_LOCAL_ID_KEY = "openLocalId"
         val DATE_REGEX = Regex("^\\d{4}-\\d{2}-\\d{2}$")
         val MAX_VAT_RATIO = BigDecimal("9999.99")
     }

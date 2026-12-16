@@ -5,10 +5,12 @@ import com.deptos.android.domain.model.RealmRole
 import com.deptos.android.domain.model.UserAccount
 import com.deptos.android.domain.navigation.NavSection
 import com.deptos.android.domain.navigation.visibleSections
+import com.deptos.android.feature.shell.TenantsRoute
 import com.deptos.android.testing.collaboratorUser
 import com.deptos.android.testing.ownerUser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -99,5 +101,14 @@ class NavSectionTest {
         assertTrue(NavSection.SEARCH.isVisibleFor(conRealmView))
         assertFalse(NavSection.DASHBOARD.isVisibleFor(conRealmView))
         assertTrue(NavSection.DASHBOARD.isVisibleFor(collaboratorUser()))
+    }
+
+    @Test
+    fun `la ruta de inquilinos transporta el local id opcional`() {
+        val route = TenantsRoute(openLocalId = "local-21")
+
+        assertEquals("local-21", route.openLocalId)
+        assertNull(TenantsRoute().openLocalId)
+        assertEquals(TenantsRoute(), TenantsRoute(openLocalId = null))
     }
 }

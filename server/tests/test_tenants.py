@@ -867,3 +867,235 @@ def test_tenants_require_authentication(client) -> None:
     assert client.delete("/api/v1/tenants/1").status_code == 401
     assert client.post("/api/v1/tenants/1/renew").status_code == 401
     assert client.post("/api/v1/tenants/1/deposits", json={}).status_code == 401
+
+
+def test_renew_tenant_rejects_occupancy_conflict_and_keeps_tenant_intact(client) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+    lease = create_lease(client, headers, number_of_terms=1, time_range="months")
+    property_ = create_property(client, headers)
+
+    first = create_tenant(
+        client,
+        headers,
+        lease["id"],
+        property_["id"],
+        name="Primero",
+        begin_date="2026-01-01",
+        end_date="2026-06-30",
+    )
+    second = create_tenant(
+        client,
+        headers,
+        lease["id"],
+        property_["id"],
+        name="Segundo",
+        begin_date="2026-07-01",
+        end_date="2026-12-31",
+    )
+
+    conflict = client.post(f"/api/v1/tenants/{first['id']}/renew", headers=headers)
+    assert conflict.status_code == 409, conflict.text
+    error = conflict.json()["error"]
+    assert error["code"] == "CONFLICT_PROPERTY_OCCUPIED"
+    assert error["details"]["property_id"] == property_["id"]
+
+    intact = client.get(f"/api/v1/tenants/{first['id']}", headers=headers).json()
+    assert intact["end_date"] == "2026-06-30"
+    assert intact["renewal_count"] == 0
+    assert intact["last_renewed_at"] is None
+
+    renewed = client.post(f"/api/v1/tenants/{second['id']}/renew", headers=headers)
+    assert renewed.status_code == 200, renewed.text
+    assert renewed.json()["end_date"] == "2027-01-31"
+    assert renewed.json()["renewal_count"] == 1
+
+
+def test_renew_respects_explicit_property_exit_date(client) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+    lease = create_lease(client, headers, number_of_terms=12, time_range="months")
+    property_ = create_property(client, headers)
+
+    first = create_tenant(
+        client,
+        headers,
+        lease["id"],
+        property_["id"],
+        name="Con salida",
+        begin_date="2026-01-01",
+        end_date="2026-06-30",
+        properties=[
+            {
+                "property_id": property_["id"],
+                "rent": "1000",
+                "exit_date": "2026-06-30",
+            }
+        ],
+    )
+    create_tenant(
+        client,
+        headers,
+        lease["id"],
+        property_["id"],
+        name="Entrante",
+        begin_date="2026-07-01",
+        end_date="2026-12-31",
+    )
+
+    renewed = client.post(f"/api/v1/tenants/{first['id']}/renew", headers=headers)
+    assert renewed.status_code == 200, renewed.text
+    assert renewed.json()["end_date"] == "2027-06-30"
+
+
+def test_patch_tenant_validates_merged_date_range(client) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+    lease = create_lease(client, headers)
+    property_ = create_property(client, headers)
+    tenant = create_tenant(
+        client,
+        headers,
+        lease["id"],
+        property_["id"],
+        begin_date="2026-01-01",
+        end_date="2026-06-30",
+    )
+    url = f"/api/v1/tenants/{tenant['id']}"
+
+    invalid_end = client.patch(url, headers=headers, json={"end_date": "2025-12-31"})
+    assert invalid_end.status_code == 400, invalid_end.text
+    assert invalid_end.json()["error"]["code"] == "INVALID_DATE_RANGE"
+
+    invalid_begin = client.patch(url, headers=headers, json={"begin_date": "2026-07-01"})
+    assert invalid_begin.status_code == 400, invalid_begin.text
+    assert invalid_begin.json()["error"]["code"] == "INVALID_DATE_RANGE"
+
+    unchanged = client.get(url, headers=headers).json()
+    assert unchanged["begin_date"] == "2026-01-01"
+    assert unchanged["end_date"] == "2026-06-30"
+
+    equal_dates = client.patch(url, headers=headers, json={"begin_date": "2026-06-30"})
+    assert equal_dates.status_code == 200, equal_dates.text
+    assert equal_dates.json()["begin_date"] == "2026-06-30"
+    assert equal_dates.json()["end_date"] == "2026-06-30"
+
+    invalid_after_equal = client.patch(url, headers=headers, json={"end_date": "2026-06-29"})
+    assert invalid_after_equal.status_code == 400, invalid_after_equal.text
+    assert invalid_after_equal.json()["error"]["code"] == "INVALID_DATE_RANGE"
+
+
+def test_renew_hours_term_must_advance_at_least_one_day(client) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+    short_lease = create_lease(client, headers, number_of_terms=12, time_range="hours")
+    full_day_lease = create_lease(client, headers, number_of_terms=24, time_range="hours")
+    prop1 = create_property(client, headers, name="P1")
+    prop2 = create_property(client, headers, name="P2")
+
+    short_tenant = create_tenant(
+        client,
+        headers,
+        short_lease["id"],
+        prop1["id"],
+        begin_date="2026-01-01",
+        end_date="2026-06-30",
+    )
+    rejected = client.post(
+        f"/api/v1/tenants/{short_tenant['id']}/renew",
+        headers=headers,
+    )
+    assert rejected.status_code == 400, rejected.text
+    assert rejected.json()["error"]["code"] == "INVALID_RENEWAL_TERM"
+    intact = client.get(f"/api/v1/tenants/{short_tenant['id']}", headers=headers).json()
+    assert intact["end_date"] == "2026-06-30"
+    assert intact["renewal_count"] == 0
+    assert intact["last_renewed_at"] is None
+
+    full_day_tenant = create_tenant(
+        client,
+        headers,
+        full_day_lease["id"],
+        prop2["id"],
+        begin_date="2026-01-01",
+        end_date="2026-06-30",
+    )
+    accepted = client.post(
+        f"/api/v1/tenants/{full_day_tenant['id']}/renew",
+        headers=headers,
+    )
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["end_date"] == "2026-07-01"
+    assert accepted.json()["renewal_count"] == 1
+
+
+def test_deposit_create_is_idempotent_with_header(client) -> None:
+    owner = signup_owner(client)
+    auth = bearer(owner["access_token"])
+    lease = create_lease(client, auth)
+    property_ = create_property(client, auth)
+    tenant = create_tenant(client, auth, lease["id"], property_["id"])
+    url = f"/api/v1/tenants/{tenant['id']}/deposits"
+    headers = {**auth, "Idempotency-Key": secrets.token_hex(16)}
+    payload = {
+        "kind": "entry",
+        "amount": "500000",
+        "date": "2026-01-05",
+        "payment_type": "transfer",
+        "reference": "TRX-IDEM",
+    }
+
+    first = client.post(url, headers=headers, json=payload)
+    assert first.status_code == 201, first.text
+    second = client.post(url, headers=headers, json=payload)
+    assert second.status_code == 201, second.text
+    assert second.json()["id"] == first.json()["id"]
+    assert second.json() == first.json()
+
+    detail = client.get(f"/api/v1/tenants/{tenant['id']}", headers=auth).json()
+    assert len(detail["deposits"]) == 1
+    assert detail["deposit_balance"] == "500000.00"
+
+
+def test_tenant_row_lock_is_requested_on_mutations(
+    client,
+    db_session: Session,
+    monkeypatch,
+) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+    lease = create_lease(client, headers)
+    property_ = create_property(client, headers)
+    tenant = create_tenant(client, headers, lease["id"], property_["id"])
+    url = f"/api/v1/tenants/{tenant['id']}"
+
+    locked_statements: list[str] = []
+    original_scalar = db_session.scalar
+
+    def spy_scalar(statement, *args, **kwargs):
+        if getattr(statement, "_for_update_arg", None) is not None:
+            locked_statements.append(str(statement))
+        return original_scalar(statement, *args, **kwargs)
+
+    monkeypatch.setattr(db_session, "scalar", spy_scalar)
+
+    patched = client.patch(url, headers=headers, json={"name": "Con lock"})
+    assert patched.status_code == 200, patched.text
+    renewed = client.post(f"{url}/renew", headers=headers)
+    assert renewed.status_code == 200, renewed.text
+    deposited = client.post(
+        f"{url}/deposits",
+        headers=headers,
+        json={
+            "kind": "entry",
+            "amount": "100",
+            "date": "2026-01-01",
+            "payment_type": "cash",
+        },
+    )
+    assert deposited.status_code == 201, deposited.text
+    blocked_delete = client.delete(url, headers=headers)
+    assert blocked_delete.status_code == 409, blocked_delete.text
+
+    assert len(locked_statements) == 4
+    assert all("FROM tenants" in statement for statement in locked_statements)

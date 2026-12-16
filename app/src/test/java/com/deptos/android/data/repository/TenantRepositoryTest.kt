@@ -29,10 +29,16 @@ import com.deptos.android.testing.tenantJson
 import com.deptos.android.testing.tenantPageJson
 import com.deptos.android.testing.testJson
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -189,6 +195,7 @@ class TenantRepositoryTest {
         assertEquals(5, first.serverId)
         assertEquals(listOf("Nuevo"), first.contacts.map { it.name })
         assertEquals(listOf(7), first.properties.map { it.propertyId })
+        val firstOp = database.pendingSyncOpDao().allFifo().single()
 
         repository.update(
             "local-5",
@@ -205,6 +212,8 @@ class TenantRepositoryTest {
         val ops = database.pendingSyncOpDao().allFifo()
         assertEquals(1, ops.size)
         assertEquals("UPDATE", ops.single().operation)
+        assertTrue(ops.single().id != firstOp.id)
+        assertEquals(firstOp.idempotencyKey, ops.single().idempotencyKey)
         assertTrue(ops.single().payloadJson.contains("Renombrado 2"))
         assertTrue(ops.single().payloadJson.contains("\"property_id\":8"))
         val stored = database.tenantDao().fullByLocalId("local-5")
@@ -308,6 +317,7 @@ class TenantRepositoryTest {
         assertNotNull(pulled)
         assertEquals("Nuevo servidor", pulled?.name)
         assertNotNull(UUID.fromString(pulled?.localId))
+        assertEquals("local-22", repository.findLocalIdByServerId(22))
         assertEquals("2026-12-02T10:00:00Z", syncState.lastSyncAt(SyncEntityType.TENANT))
     }
 
@@ -395,6 +405,9 @@ class TenantRepositoryTest {
         val request = server.takeRequest()
         assertEquals("POST", request.method)
         assertEquals("/api/v1/tenants/21/deposits", request.target)
+        val headerKey = request.headers["Idempotency-Key"]
+        assertNotNull(headerKey)
+        assertNotNull(UUID.fromString(headerKey))
         assertTrue(request.bodyText().contains("\"kind\":\"refund\""))
         assertTrue(request.bodyText().contains("\"payment_type\":\"cash\""))
         val stored = database.tenantDao().fullByLocalId("local-21")
@@ -489,5 +502,127 @@ class TenantRepositoryTest {
         assertEquals("TENANT_TERMINATED", failure.code)
         assertTrue(failure.message.orEmpty().contains("terminado"))
         assertFalse(database.tenantDao().all().isEmpty())
+    }
+
+    @Test
+    fun `addDeposit envia Idempotency-Key y reusa la misma key al reintentar`() = runBlocking {
+        seedTenant(localId = "local-21", serverId = 21)
+        val key = UUID.randomUUID().toString()
+        val draft = SecurityDepositDraft(
+            kind = SecurityDepositKind.ENTRY,
+            amount = "100000.00",
+            date = "2026-01-05",
+            paymentType = PaymentType.TRANSFER,
+        )
+        server.enqueue(
+            MockResponse(
+                code = 503,
+                headers = jsonHeaders(),
+                body = errorJson("UNAVAILABLE", "Servicio no disponible"),
+            ),
+        )
+        server.enqueue(
+            MockResponse(
+                code = 201,
+                headers = jsonHeaders(),
+                body = """{"id":31,"kind":"entry","amount":"100000.00","date":"2026-01-05","payment_type":"transfer","reference":null,"created_at":"2026-01-05T10:00:00Z","updated_at":"2026-01-05T10:00:00Z"}""",
+            ),
+        )
+
+        val first = repository.addDeposit("local-21", draft, key)
+        assertTrue(first.isFailure)
+        val firstRequest = server.takeRequest()
+        assertEquals("POST", firstRequest.method)
+        assertEquals("/api/v1/tenants/21/deposits", firstRequest.target)
+        assertEquals(key, firstRequest.headers["Idempotency-Key"])
+
+        val retry = repository.addDeposit("local-21", draft, key).getOrThrow()
+        val retryRequest = server.takeRequest()
+        assertEquals("POST", retryRequest.method)
+        assertEquals(key, retryRequest.headers["Idempotency-Key"])
+        assertEquals(31, retry.id)
+        assertEquals(1, database.tenantDao().fullByLocalId("local-21")?.deposits?.size)
+    }
+
+    @Test
+    fun `renew con cambios pendientes falla sin tocar la cola ni llamar al server`() = runBlocking {
+        seedTenant(localId = "local-21", serverId = 21)
+        repository.update(
+            "local-21",
+            TenantDraft(
+                leaseId = 3,
+                name = "Pendiente",
+                beginDate = "2026-01-01",
+                endDate = "2026-12-31",
+                properties = listOf(TenantPropertyDraft(propertyId = 5, rent = "100.00")),
+            ),
+        ).getOrThrow()
+        val pending = database.pendingSyncOpDao().allFifo().single()
+
+        val failure = repository.renew("local-21").exceptionOrNull()
+
+        assertTrue(failure is ApiFailure.Validation)
+        assertTrue(failure?.message.orEmpty().contains("cambios pendientes"))
+        assertEquals(0, server.requestCount)
+        val after = database.pendingSyncOpDao().allFifo().single()
+        assertEquals(pending.id, after.id)
+        assertEquals(pending.payloadJson, after.payloadJson)
+    }
+
+    @Test
+    fun `renew con edicion durante el request conserva la edicion y actualiza contadores`() = runBlocking {
+        seedTenant(localId = "local-21", serverId = 21, name = "Original")
+        val renewEntered = CountDownLatch(1)
+        val releaseRenew = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val target = request.target.orEmpty()
+                return when {
+                    target == "/api/v1/tenants/21/renew" && request.method == "POST" -> {
+                        renewEntered.countDown()
+                        if (!releaseRenew.await(5, TimeUnit.SECONDS)) {
+                            throw AssertionError("No se liberó el renew")
+                        }
+                        MockResponse(
+                            code = 200,
+                            headers = jsonHeaders(),
+                            body = tenantJson(
+                                id = 21,
+                                name = "Renovado",
+                                renewalCount = 2,
+                                contactsJson = """[{"id":8,"name":"Contacto Nuevo","email":null,"phone1":null,"phone2":null}]""",
+                            ),
+                        )
+                    }
+                    else -> MockResponse(code = 404)
+                }
+            }
+        }
+
+        val renewJob = async(Dispatchers.IO) { repository.renew("local-21") }
+        assertTrue(renewEntered.await(5, TimeUnit.SECONDS))
+        repository.update(
+            "local-21",
+            TenantDraft(
+                leaseId = 3,
+                name = "Editado durante renovacion",
+                beginDate = "2026-01-01",
+                endDate = "2026-12-31",
+                contacts = listOf(TenantContactDraft(name = "Contacto Editado")),
+                properties = listOf(TenantPropertyDraft(propertyId = 5, rent = "100.00")),
+            ),
+        ).getOrThrow()
+        val pendingDuring = database.pendingSyncOpDao().allFifo().single()
+        releaseRenew.countDown()
+        assertTrue(renewJob.await().isSuccess)
+
+        val stored = database.tenantDao().fullByLocalId("local-21")
+        assertEquals("Editado durante renovacion", stored?.tenant?.name)
+        assertEquals(SyncStatus.PENDING_UPDATE.wire, stored?.tenant?.syncStatus)
+        assertEquals(2, stored?.tenant?.renewalCount)
+        assertEquals(listOf("Contacto Editado"), stored?.contacts?.map { it.name })
+        val pendingAfter = database.pendingSyncOpDao().allFifo().single()
+        assertEquals(pendingDuring.id, pendingAfter.id)
+        assertTrue(pendingAfter.payloadJson.contains("Editado durante renovacion"))
     }
 }

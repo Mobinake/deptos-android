@@ -3,8 +3,12 @@ package com.deptos.android.core.sync
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.deptos.android.core.network.SessionTokens
 import com.deptos.android.data.local.DeptosDatabase
 import com.deptos.android.data.local.PropertyEntity
+import com.deptos.android.data.local.RoomSessionLocalStore
+import com.deptos.android.data.local.TenantEntity
+import com.deptos.android.data.local.TenantPropertyEntity
 import com.deptos.android.data.repository.DefaultLeaseRepository
 import com.deptos.android.data.repository.DefaultPropertyRepository
 import com.deptos.android.data.repository.DefaultTenantRepository
@@ -25,6 +29,7 @@ import com.deptos.android.testing.sampleTenantDraft
 import com.deptos.android.testing.tenantJson
 import com.deptos.android.testing.testJson
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
@@ -59,6 +64,7 @@ class SyncEngineTest {
     private lateinit var engine: SyncEngine
     private val trigger = RecordingSyncTrigger()
     private val syncState = MemorySyncStateStorage()
+    private val tokens = SessionTokens()
 
     @Before
     fun setUp() {
@@ -77,6 +83,7 @@ class SyncEngineTest {
             syncState = syncState,
             syncTrigger = trigger,
             json = testJson,
+            sessionTokens = tokens,
         )
         leaseRepository = DefaultLeaseRepository(
             api = api,
@@ -86,6 +93,7 @@ class SyncEngineTest {
             syncState = syncState,
             syncTrigger = trigger,
             json = testJson,
+            sessionTokens = tokens,
         )
         tenantRepository = DefaultTenantRepository(
             api = api,
@@ -95,9 +103,11 @@ class SyncEngineTest {
             syncState = syncState,
             syncTrigger = trigger,
             json = testJson,
+            sessionTokens = tokens,
         )
         engine = SyncEngine(
             api = api,
+            db = database,
             propertyDao = database.propertyDao(),
             leaseDao = database.leaseDao(),
             tenantDao = database.tenantDao(),
@@ -106,6 +116,7 @@ class SyncEngineTest {
             leaseRepository = leaseRepository,
             tenantRepository = tenantRepository,
             json = testJson,
+            sessionTokens = tokens,
         )
     }
 
@@ -678,6 +689,302 @@ class SyncEngineTest {
 
     private fun tenantProps(): String =
         """[{"id":2,"property_id":5,"rent":"1500000.00","expenses":[],"entry_date":null,"exit_date":null}]"""
+
+    private fun emptyPage(): MockResponse = MockResponse(
+        code = 200,
+        headers = jsonHeaders(),
+        body = """{"items":[],"total":0,"limit":200,"offset":0}""",
+    )
+
+    private fun seedSyncedTenant(localId: String, serverId: Int, name: String = "Original") {
+        runBlocking {
+            database.tenantDao().replaceWithChildren(
+                entity = TenantEntity(
+                    localId = localId,
+                    serverId = serverId,
+                    reference = "REF-$serverId",
+                    leaseId = 3,
+                    name = name,
+                    beginDate = "2026-01-01",
+                    endDate = "2026-12-31",
+                    status = "active",
+                    syncStatus = SyncStatus.SYNCED.wire,
+                    createdAt = "2026-12-01T10:00:00Z",
+                    updatedAt = "2026-12-01T10:00:00Z",
+                ),
+                contacts = emptyList(),
+                properties = listOf(
+                    TenantPropertyEntity(
+                        tenantLocalId = localId,
+                        propertyId = 5,
+                        rent = "1500000.00",
+                    ),
+                ),
+                deposits = emptyList(),
+            )
+        }
+    }
+
+    @Test
+    fun `edicion de inquilino durante PATCH en vuelo no se pierde ni se revierte`() = runBlocking {
+        seedSyncedTenant(localId = "local-21", serverId = 21)
+        tenantRepository.update("local-21", sampleTenantDraft(name = "Edit 1")).getOrThrow()
+        val oldOp = database.pendingSyncOpDao().allFifo().single()
+
+        val patchEntered = CountDownLatch(1)
+        val releasePatch = CountDownLatch(1)
+        val patchBodies = CopyOnWriteArrayList<String>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val target = request.target.orEmpty()
+                return when {
+                    target.startsWith("/api/v1/tenants/21") && request.method == "PATCH" -> {
+                        patchBodies += request.bodyText()
+                        if (patchBodies.size == 1) {
+                            patchEntered.countDown()
+                            if (!releasePatch.await(5, TimeUnit.SECONDS)) {
+                                throw AssertionError("No se liberó el PATCH de inquilinos")
+                            }
+                            MockResponse(
+                                code = 200,
+                                headers = jsonHeaders(),
+                                body = tenantJson(
+                                    id = 21,
+                                    name = "Edit 1",
+                                    contactsJson = "[]",
+                                    propertiesJson = tenantProps(),
+                                ),
+                            )
+                        } else {
+                            MockResponse(
+                                code = 200,
+                                headers = jsonHeaders(),
+                                body = tenantJson(
+                                    id = 21,
+                                    name = "Edit 2",
+                                    contactsJson = "[]",
+                                    propertiesJson = tenantProps(),
+                                ),
+                            )
+                        }
+                    }
+                    request.method == "GET" -> emptyPage()
+                    else -> MockResponse(code = 404)
+                }
+            }
+        }
+
+        val syncJob = async(Dispatchers.IO) { engine.sync() }
+        assertTrue(patchEntered.await(5, TimeUnit.SECONDS))
+        tenantRepository.update("local-21", sampleTenantDraft(name = "Edit 2")).getOrThrow()
+        val newOp = database.pendingSyncOpDao().latestForLocal("local-21")
+        assertNotNull(newOp)
+        assertTrue(oldOp.id != newOp!!.id)
+        assertTrue(newOp.payloadJson.contains("Edit 2"))
+        releasePatch.countDown()
+        assertFalse(syncJob.await())
+
+        val mid = database.tenantDao().fullByLocalId("local-21")
+        assertEquals("Edit 2", mid?.tenant?.name)
+        assertEquals(21, mid?.tenant?.serverId)
+        assertEquals(SyncStatus.PENDING_UPDATE.wire, mid?.tenant?.syncStatus)
+        assertEquals(newOp.id, database.pendingSyncOpDao().latestForLocal("local-21")?.id)
+
+        assertFalse(engine.sync())
+        assertEquals(2, patchBodies.size)
+        assertTrue(patchBodies[1].contains("Edit 2"))
+        val final = database.tenantDao().fullByLocalId("local-21")
+        assertEquals("Edit 2", final?.tenant?.name)
+        assertEquals(SyncStatus.SYNCED.wire, final?.tenant?.syncStatus)
+        assertTrue(database.pendingSyncOpDao().allFifo().isEmpty())
+    }
+
+    @Test
+    fun `edicion de propiedad durante POST en vuelo conserva la edicion y convierte la op a UPDATE`() = runBlocking {
+        val created = propertyRepository.create(
+            PropertyDraft(name = "Original", type = PropertyKind.APARTMENT),
+        ).getOrThrow()
+        val oldOp = database.pendingSyncOpDao().allFifo().single()
+
+        val postEntered = CountDownLatch(1)
+        val releasePost = CountDownLatch(1)
+        val bodies = CopyOnWriteArrayList<String>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val target = request.target.orEmpty()
+                return when {
+                    target.startsWith("/api/v1/properties") && request.method == "POST" -> {
+                        bodies += request.bodyText()
+                        postEntered.countDown()
+                        if (!releasePost.await(5, TimeUnit.SECONDS)) {
+                            throw AssertionError("No se liberó el POST de propiedades")
+                        }
+                        MockResponse(
+                            code = 201,
+                            headers = jsonHeaders(),
+                            body = propertyJson(id = 77, name = "Original"),
+                        )
+                    }
+                    target.startsWith("/api/v1/properties/77") && request.method == "PATCH" -> {
+                        bodies += request.bodyText()
+                        MockResponse(
+                            code = 200,
+                            headers = jsonHeaders(),
+                            body = propertyJson(id = 77, name = "Editada en vuelo"),
+                        )
+                    }
+                    request.method == "GET" -> emptyPage()
+                    else -> MockResponse(code = 404)
+                }
+            }
+        }
+
+        val syncJob = async(Dispatchers.IO) { engine.sync() }
+        assertTrue(postEntered.await(5, TimeUnit.SECONDS))
+        propertyRepository.update(
+            created.localId,
+            PropertyDraft(name = "Editada en vuelo", type = PropertyKind.OFFICE),
+        ).getOrThrow()
+        val newOp = database.pendingSyncOpDao().latestForLocal(created.localId)
+        assertNotNull(newOp)
+        assertTrue(oldOp.id != newOp!!.id)
+        releasePost.countDown()
+        assertFalse(syncJob.await())
+
+        val mid = database.propertyDao().byLocalId(created.localId)
+        assertEquals("Editada en vuelo", mid?.name)
+        assertEquals(77, mid?.serverId)
+        assertEquals(SyncStatus.PENDING_UPDATE.wire, mid?.syncStatus)
+        val pending = database.pendingSyncOpDao().latestForLocal(created.localId)
+        assertEquals("UPDATE", pending?.operation)
+
+        assertFalse(engine.sync())
+        val final = database.propertyDao().byLocalId(created.localId)
+        assertEquals("Editada en vuelo", final?.name)
+        assertEquals(SyncStatus.SYNCED.wire, final?.syncStatus)
+        assertTrue(database.pendingSyncOpDao().allFifo().isEmpty())
+        assertTrue(bodies.last().contains("Editada en vuelo"))
+    }
+
+    @Test
+    fun `503 durante edicion en vuelo no revierte el payload nuevo`() = runBlocking {
+        seedSyncedTenant(localId = "local-21", serverId = 21)
+        tenantRepository.update("local-21", sampleTenantDraft(name = "Viejo")).getOrThrow()
+        val oldOp = database.pendingSyncOpDao().allFifo().single()
+
+        val patchEntered = CountDownLatch(1)
+        val releasePatch = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val target = request.target.orEmpty()
+                return when {
+                    target.startsWith("/api/v1/tenants/21") && request.method == "PATCH" -> {
+                        patchEntered.countDown()
+                        if (!releasePatch.await(5, TimeUnit.SECONDS)) {
+                            throw AssertionError("No se liberó el PATCH de inquilinos")
+                        }
+                        MockResponse(
+                            code = 503,
+                            headers = jsonHeaders(),
+                            body = errorJson("UNAVAILABLE", "Servicio no disponible"),
+                        )
+                    }
+                    else -> MockResponse(code = 404)
+                }
+            }
+        }
+
+        val syncJob = async(Dispatchers.IO) { engine.sync() }
+        assertTrue(patchEntered.await(5, TimeUnit.SECONDS))
+        tenantRepository.update("local-21", sampleTenantDraft(name = "Nuevo")).getOrThrow()
+        val newOp = database.pendingSyncOpDao().latestForLocal("local-21")
+        assertNotNull(newOp)
+        assertTrue(oldOp.id != newOp!!.id)
+        releasePatch.countDown()
+        assertTrue(syncJob.await())
+
+        val stored = database.tenantDao().fullByLocalId("local-21")
+        assertEquals("Nuevo", stored?.tenant?.name)
+        assertEquals(SyncStatus.PENDING_UPDATE.wire, stored?.tenant?.syncStatus)
+        val pending = database.pendingSyncOpDao().latestForLocal("local-21")
+        assertEquals(newOp.id, pending?.id)
+        assertTrue(pending?.payloadJson.orEmpty().contains("Nuevo"))
+        assertEquals(0, pending?.retryCount)
+        assertNull(pending?.lastError)
+    }
+
+    @Test
+    fun `logout durante request en vuelo descarta la respuesta y no repuebla inquilinos`() = runBlocking {
+        tenantRepository.create(sampleTenantDraft(name = "Privado")).getOrThrow()
+        val postEntered = CountDownLatch(1)
+        val releasePost = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val target = request.target.orEmpty()
+                return when {
+                    target.startsWith("/api/v1/tenants") && request.method == "POST" -> {
+                        postEntered.countDown()
+                        if (!releasePost.await(5, TimeUnit.SECONDS)) {
+                            throw AssertionError("No se liberó el POST de inquilinos")
+                        }
+                        MockResponse(
+                            code = 201,
+                            headers = jsonHeaders(),
+                            body = tenantJson(id = 77, name = "Privado"),
+                        )
+                    }
+                    else -> MockResponse(code = 404)
+                }
+            }
+        }
+
+        val syncJob = async(Dispatchers.IO) { engine.sync() }
+        assertTrue(postEntered.await(5, TimeUnit.SECONDS))
+        val before = tokens.sessionId
+        RoomSessionLocalStore(database, tokens).clearLocalData()
+        assertTrue(tokens.sessionId > before)
+        releasePost.countDown()
+        assertFalse(syncJob.await())
+
+        assertTrue(database.tenantDao().all().isEmpty())
+        assertTrue(database.pendingSyncOpDao().allFifo().isEmpty())
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun `respuesta de pull tras logout no repuebla inquilinos`() = runBlocking {
+        val tenantsEntered = CountDownLatch(1)
+        val releaseTenants = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val target = request.target.orEmpty()
+                return when {
+                    target.startsWith("/api/v1/tenants") && request.method == "GET" -> {
+                        tenantsEntered.countDown()
+                        if (!releaseTenants.await(5, TimeUnit.SECONDS)) {
+                            throw AssertionError("No se liberó el GET de inquilinos")
+                        }
+                        MockResponse(
+                            code = 200,
+                            headers = jsonHeaders(),
+                            body = """{"items":[${tenantJson(id = 31, name = "Remoto")}],"total":1,"limit":200,"offset":0}""",
+                        )
+                    }
+                    request.method == "GET" -> emptyPage()
+                    else -> MockResponse(code = 404)
+                }
+            }
+        }
+
+        val syncJob = async(Dispatchers.IO) { engine.sync() }
+        assertTrue(tenantsEntered.await(5, TimeUnit.SECONDS))
+        RoomSessionLocalStore(database, tokens).clearLocalData()
+        releaseTenants.countDown()
+        assertFalse(syncJob.await())
+
+        assertTrue(database.tenantDao().all().isEmpty())
+        assertNull(database.tenantDao().byServerId(31))
+    }
 
     @Test
     fun `dos sync concurrentes se serializan y no duplican el push`() = runBlocking {

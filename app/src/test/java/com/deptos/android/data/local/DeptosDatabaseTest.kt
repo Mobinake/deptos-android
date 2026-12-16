@@ -4,6 +4,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.deptos.android.core.network.SessionTokens
 import com.deptos.android.domain.model.RealmRole
 import com.deptos.android.testing.TestData
 import com.deptos.android.testing.ownerUser
@@ -108,6 +109,64 @@ class DeptosDatabaseTest {
         assertNull(database.userSessionDao().get())
         assertNull(database.realmDao().byId(10))
         assertNull(database.realmDao().observe().first())
+    }
+
+    @Test
+    fun `clearLocalData limpia tablas de trabajo y avanza la generacion de sesion`() = runTest {
+        val tokens = SessionTokens()
+        val store = RoomSessionLocalStore(database, tokens)
+        database.propertyDao().upsert(
+            PropertyEntity(
+                localId = "p1",
+                name = "Depto",
+                type = "apartment",
+                status = "vacant",
+                syncStatus = "PENDING_CREATE",
+                createdAt = "2026-12-01T10:00:00Z",
+                updatedAt = "2026-12-01T10:00:00Z",
+            ),
+        )
+        database.leaseDao().upsert(
+            LeaseEntity(
+                localId = "l1",
+                name = "Mensual",
+                numberOfTerms = 12,
+                timeRange = "months",
+                syncStatus = "SYNCED",
+                createdAt = "2026-12-01T10:00:00Z",
+                updatedAt = "2026-12-01T10:00:00Z",
+            ),
+        )
+        database.pendingSyncOpDao().insert(
+            PendingSyncOpEntity(
+                localId = "p1",
+                entityType = "PROPERTY",
+                operation = "CREATE",
+                payloadJson = "{}",
+                idempotencyKey = "key-1",
+                createdAt = 1L,
+            ),
+        )
+        database.tenantDao().upsert(
+            TenantEntity(
+                localId = "t1",
+                leaseId = 3,
+                name = "Inquilino",
+                beginDate = "2026-01-01",
+                endDate = "2026-12-31",
+                createdAt = "2026-12-01T10:00:00Z",
+                updatedAt = "2026-12-01T10:00:00Z",
+            ),
+        )
+        val before = tokens.sessionId
+
+        store.clearLocalData()
+
+        assertTrue(tokens.sessionId > before)
+        assertTrue(database.propertyDao().all().isEmpty())
+        assertTrue(database.leaseDao().all().isEmpty())
+        assertTrue(database.pendingSyncOpDao().allFifo().isEmpty())
+        assertTrue(database.tenantDao().all().isEmpty())
     }
 
     @Test

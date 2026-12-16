@@ -17,6 +17,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+data class OpenTenantRequest(
+    val localId: String?,
+    val serverId: Int? = null,
+)
+
 data class DashboardUiState(
     val loading: Boolean = true,
     val contracts: List<ContractNearRenewal> = emptyList(),
@@ -26,6 +31,7 @@ data class DashboardUiState(
     val renewing: Boolean = false,
     val renewedTenantName: String? = null,
     val error: ApiFailure? = null,
+    val openTenantRequest: OpenTenantRequest? = null,
 )
 
 @HiltViewModel
@@ -108,6 +114,36 @@ class DashboardViewModel @Inject constructor(
                     }
                 }
         }
+    }
+
+    fun openTenant(contract: ContractNearRenewal) {
+        val directLocalId = contract.tenantLocalId?.takeIf { it.isNotBlank() }
+        if (directLocalId != null) {
+            _uiState.update {
+                it.copy(openTenantRequest = OpenTenantRequest(localId = directLocalId))
+            }
+            return
+        }
+        val serverId = contract.tenantServerId
+        if (serverId == null) {
+            _uiState.update { it.copy(openTenantRequest = OpenTenantRequest(localId = null)) }
+            return
+        }
+        viewModelScope.launch {
+            val localId = tenantRepository.findLocalIdByServerId(serverId)
+            _uiState.update {
+                it.copy(
+                    openTenantRequest = OpenTenantRequest(
+                        localId = localId,
+                        serverId = serverId,
+                    ),
+                )
+            }
+        }
+    }
+
+    fun consumeOpenTenant() {
+        _uiState.update { it.copy(openTenantRequest = null) }
     }
 
     fun clearError() {

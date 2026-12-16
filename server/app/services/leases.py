@@ -12,7 +12,7 @@ from app.models.tenant import Tenant
 from app.schemas.common import Page
 from app.schemas.lease import LeaseCreateIn, LeaseOut, LeasePatchIn
 from app.services import idempotency
-from app.services.querying import as_utc
+from app.services.querying import overlap_cutoff
 
 
 def to_lease_out(lease: Lease) -> LeaseOut:
@@ -36,7 +36,8 @@ def _conditions(
     if active is not None:
         conditions.append(Lease.active.is_(active))
     if updated_since is not None:
-        conditions.append(Lease.updated_at > as_utc(updated_since))
+        # why: el corte exacto puede saltear filas que commitean tarde — #11
+        conditions.append(Lease.updated_at > overlap_cutoff(updated_since))
     return conditions
 
 

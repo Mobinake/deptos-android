@@ -3,6 +3,7 @@ package com.deptos.android.data.repository
 import androidx.room.withTransaction
 import com.deptos.android.core.datastore.SyncStateStorage
 import com.deptos.android.core.network.ApiFailure
+import com.deptos.android.core.network.SessionTokens
 import com.deptos.android.core.network.toApiFailure
 import com.deptos.android.core.sync.SyncTrigger
 import com.deptos.android.data.local.DeptosDatabase
@@ -30,6 +31,8 @@ import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 
 @Singleton
@@ -41,212 +44,283 @@ class DefaultTenantRepository @Inject constructor(
     private val syncState: SyncStateStorage,
     private val syncTrigger: SyncTrigger,
     private val json: Json,
+    private val sessionTokens: SessionTokens = SessionTokens(),
 ) : TenantRepository {
+    private val mutationMutex = Mutex()
+    private val onlineMutex = Mutex()
+
     override fun observeTenants(query: String, status: TenantStatus?): Flow<List<Tenant>> =
         dao.observeFiltered(query.trim(), status?.wire).map { rows -> rows.map { it.toDomainBasic() } }
 
     override fun observeTenant(localId: String): Flow<Tenant?> =
         dao.observeFull(localId).map { it?.toDomain() }
 
-    override suspend fun create(draft: TenantDraft): Result<Tenant> = localCall {
-        val localId = UUID.randomUUID().toString()
-        val entity = draft.toEntity(
-            localId = localId,
-            now = nowIso(),
-            syncStatus = SyncStatus.PENDING_CREATE,
-        )
-        val created = db.withTransaction {
-            dao.replaceWithChildren(
-                entity = entity,
-                contacts = draft.toContactEntities(localId),
-                properties = draft.toPropertyEntities(localId),
-                deposits = emptyList(),
-            )
-            enqueue(
+    override suspend fun create(draft: TenantDraft): Result<Tenant> = mutationMutex.withLock {
+        localCall {
+            val localId = UUID.randomUUID().toString()
+            val entity = draft.toEntity(
                 localId = localId,
-                operation = SyncOperation.CREATE,
-                payloadJson = json.encodeToString(draft.toWriteDto()),
-                idempotencyKey = UUID.randomUUID().toString(),
+                now = nowIso(),
+                syncStatus = SyncStatus.PENDING_CREATE,
             )
-            dao.fullByLocalId(localId)?.toDomain() ?: entity.toDomainBasic()
-        }
-        syncTrigger.requestSync()
-        created
-    }
-
-    override suspend fun update(localId: String, draft: TenantDraft): Result<Tenant> = localCall {
-        val updated = db.withTransaction {
-            val existing = dao.fullByLocalId(localId) ?: failNotFound()
-            val currentStatus = SyncStatus.fromWire(existing.tenant.syncStatus)
-            val targetStatus = when (currentStatus) {
-                SyncStatus.PENDING_CREATE -> SyncStatus.PENDING_CREATE
-                SyncStatus.FAILED_CONFLICT -> SyncStatus.FAILED_CONFLICT
-                else -> SyncStatus.PENDING_UPDATE
-            }
-            val changed = draft.applyTo(existing.tenant).copy(
-                syncStatus = targetStatus.wire,
-                updatedAt = nowIso(),
-            )
-            dao.replaceEditableChildren(
-                entity = changed,
-                contacts = draft.toContactEntities(localId),
-                properties = draft.toPropertyEntities(localId),
-            )
-            val payload = json.encodeToString(draft.toWriteDto())
-            val pending = opDao.latestForLocal(localId)
-            if (pending != null && pending.operation != SyncOperation.DELETE.wire) {
-                opDao.update(pending.copy(payloadJson = payload))
-            } else {
-                if (pending != null) opDao.deleteForLocal(localId)
-                val operation = if (existing.tenant.serverId == null) SyncOperation.CREATE else SyncOperation.UPDATE
-                enqueue(localId, operation, payload, UUID.randomUUID().toString())
-            }
-            dao.fullByLocalId(localId)?.toDomain() ?: changed.toDomainBasic()
-        }
-        syncTrigger.requestSync()
-        updated
-    }
-
-    override suspend fun delete(localId: String): Result<Unit> = localCall {
-        db.withTransaction {
-            val existing = dao.fullByLocalId(localId) ?: failNotFound()
-            opDao.deleteForLocal(localId)
-            if (existing.tenant.serverId == null) {
-                dao.deleteByLocalId(localId)
-            } else {
+            val created = db.withTransaction {
+                dao.replaceWithChildren(
+                    entity = entity,
+                    contacts = draft.toContactEntities(localId),
+                    properties = draft.toPropertyEntities(localId),
+                    deposits = emptyList(),
+                )
                 enqueue(
                     localId = localId,
-                    operation = SyncOperation.DELETE,
-                    payloadJson = json.encodeToString(existing.toServerDto()),
+                    operation = SyncOperation.CREATE,
+                    payloadJson = json.encodeToString(draft.toWriteDto()),
                     idempotencyKey = UUID.randomUUID().toString(),
                 )
-                dao.deleteByLocalId(localId)
+                dao.fullByLocalId(localId)?.toDomain() ?: entity.toDomainBasic()
             }
+            syncTrigger.requestSync()
+            created
         }
-        syncTrigger.requestSync()
     }
 
-    override suspend fun retryConflict(localId: String): Result<Unit> = localCall {
-        db.withTransaction {
-            val existing = dao.fullByLocalId(localId) ?: failNotFound()
-            val pending = opDao.latestForLocal(localId)
-            if (pending == null) {
-                val operation = if (existing.tenant.serverId == null) SyncOperation.CREATE else SyncOperation.UPDATE
-                val status = if (existing.tenant.serverId == null) {
-                    SyncStatus.PENDING_CREATE
-                } else {
-                    SyncStatus.PENDING_UPDATE
+    override suspend fun update(localId: String, draft: TenantDraft): Result<Tenant> = mutationMutex.withLock {
+        localCall {
+            val updated = db.withTransaction {
+                val existing = dao.fullByLocalId(localId) ?: failNotFound()
+                val currentStatus = SyncStatus.fromWire(existing.tenant.syncStatus)
+                val targetStatus = when (currentStatus) {
+                    SyncStatus.PENDING_CREATE -> SyncStatus.PENDING_CREATE
+                    SyncStatus.FAILED_CONFLICT -> SyncStatus.FAILED_CONFLICT
+                    else -> SyncStatus.PENDING_UPDATE
                 }
-                dao.upsert(existing.tenant.copy(syncStatus = status.wire))
-                enqueue(
-                    localId = localId,
-                    operation = operation,
-                    payloadJson = json.encodeToString(existing.toWriteDto()),
-                    idempotencyKey = UUID.randomUUID().toString(),
+                val changed = draft.applyTo(existing.tenant).copy(
+                    syncStatus = targetStatus.wire,
+                    updatedAt = nowIso(),
                 )
-            } else if (pending.operation == SyncOperation.DELETE.wire) {
-                opDao.update(pending.copy(retryCount = 0, lastError = null))
-                dao.deleteByLocalId(localId)
-            } else {
-                val status = if (existing.tenant.serverId == null) {
-                    SyncStatus.PENDING_CREATE
+                dao.replaceEditableChildren(
+                    entity = changed,
+                    contacts = draft.toContactEntities(localId),
+                    properties = draft.toPropertyEntities(localId),
+                )
+                val payload = json.encodeToString(draft.toWriteDto())
+                val pending = opDao.latestForLocal(localId)
+                val operation = if (existing.tenant.serverId == null) SyncOperation.CREATE else SyncOperation.UPDATE
+                if (pending != null && pending.operation != SyncOperation.DELETE.wire) {
+                    opDao.deleteById(pending.id)
+                    enqueue(localId, operation, payload, pending.idempotencyKey)
                 } else {
-                    SyncStatus.PENDING_UPDATE
+                    if (pending != null) opDao.deleteForLocal(localId)
+                    enqueue(localId, operation, payload, UUID.randomUUID().toString())
                 }
-                dao.upsert(existing.tenant.copy(syncStatus = status.wire))
-                opDao.update(pending.copy(retryCount = 0, lastError = null))
+                dao.fullByLocalId(localId)?.toDomain() ?: changed.toDomainBasic()
             }
+            syncTrigger.requestSync()
+            updated
         }
-        syncTrigger.requestSync()
+    }
+
+    override suspend fun delete(localId: String): Result<Unit> = mutationMutex.withLock {
+        localCall {
+            db.withTransaction {
+                val existing = dao.fullByLocalId(localId) ?: failNotFound()
+                opDao.deleteForLocal(localId)
+                if (existing.tenant.serverId == null) {
+                    dao.deleteByLocalId(localId)
+                } else {
+                    enqueue(
+                        localId = localId,
+                        operation = SyncOperation.DELETE,
+                        payloadJson = json.encodeToString(existing.toServerDto()),
+                        idempotencyKey = UUID.randomUUID().toString(),
+                    )
+                    dao.deleteByLocalId(localId)
+                }
+            }
+            syncTrigger.requestSync()
+        }
+    }
+
+    override suspend fun retryConflict(localId: String): Result<Unit> = mutationMutex.withLock {
+        localCall {
+            db.withTransaction {
+                val existing = dao.fullByLocalId(localId) ?: failNotFound()
+                val pending = opDao.latestForLocal(localId)
+                if (pending == null) {
+                    val operation = if (existing.tenant.serverId == null) SyncOperation.CREATE else SyncOperation.UPDATE
+                    val status = if (existing.tenant.serverId == null) {
+                        SyncStatus.PENDING_CREATE
+                    } else {
+                        SyncStatus.PENDING_UPDATE
+                    }
+                    dao.upsert(existing.tenant.copy(syncStatus = status.wire))
+                    enqueue(
+                        localId = localId,
+                        operation = operation,
+                        payloadJson = json.encodeToString(existing.toWriteDto()),
+                        idempotencyKey = UUID.randomUUID().toString(),
+                    )
+                } else if (pending.operation == SyncOperation.DELETE.wire) {
+                    opDao.update(pending.copy(retryCount = 0, lastError = null))
+                    dao.deleteByLocalId(localId)
+                } else {
+                    val status = if (existing.tenant.serverId == null) {
+                        SyncStatus.PENDING_CREATE
+                    } else {
+                        SyncStatus.PENDING_UPDATE
+                    }
+                    dao.upsert(existing.tenant.copy(syncStatus = status.wire))
+                    opDao.update(pending.copy(retryCount = 0, lastError = null))
+                }
+            }
+            syncTrigger.requestSync()
+        }
     }
 
     override suspend fun addDeposit(
         tenantLocalId: String,
         draft: SecurityDepositDraft,
-    ): Result<SecurityDeposit> = localCall {
-        val existing = dao.byLocalId(tenantLocalId) ?: failNotFound()
-        val serverId = existing.serverId
-            ?: throw ApiFailure.Validation("El inquilino debe sincronizarse antes de registrar depósitos")
-        val dto = try {
-            api.addDeposit(serverId, draft.toCreateDto())
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Throwable) {
-            throw mapOnlineFailure(error, "Se necesita conexión para registrar depósitos")
-        }
-        val deposit = dto.toEntity(tenantLocalId)
-        db.withTransaction {
-            dao.insertDeposit(deposit)
-            val balance = computeBalance(dao.depositsFor(tenantLocalId))
-            val current = dao.byLocalId(tenantLocalId) ?: existing
-            dao.upsert(current.copy(depositBalance = balance, updatedAt = nowIso()))
-        }
-        dto.toDomain()
-    }
-
-    override suspend fun renew(tenantLocalId: String): Result<Tenant> = localCall {
-        val existing = dao.fullByLocalId(tenantLocalId) ?: failNotFound()
-        val serverId = existing.tenant.serverId
-            ?: throw ApiFailure.Validation("El inquilino debe sincronizarse antes de renovar")
-        val dto = try {
-            api.renewTenant(serverId)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Throwable) {
-            throw mapOnlineFailure(error, "Se necesita conexión para renovar")
-        }
-        db.withTransaction {
-            dao.replaceWithChildren(
-                entity = dto.toEntity(localId = tenantLocalId, syncStatus = SyncStatus.SYNCED),
-                contacts = dto.toContactEntities(tenantLocalId),
-                properties = dto.toPropertyEntities(tenantLocalId),
-                deposits = dto.toDepositEntities(tenantLocalId),
-            )
-            opDao.deleteForLocal(tenantLocalId)
-        }
-        dao.fullByLocalId(tenantLocalId)?.toDomain()
-            ?: dto.toEntity(localId = tenantLocalId, syncStatus = SyncStatus.SYNCED).toDomainBasic()
-    }
-
-    override suspend fun pullDelta(): Result<Unit> = localCall {
-        val since = syncState.lastSyncAt(SyncEntityType.TENANT)
-        var offset = 0
-        var maxUpdated: String? = null
-        while (true) {
-            val page = api.tenants(limit = PAGE_LIMIT, offset = offset, updatedSince = since)
-            page.items.forEach { dto ->
-                maxUpdated = maxIso(maxUpdated, dto.updatedAt)
-                upsertFromServer(dto)
+        idempotencyKey: String?,
+    ): Result<SecurityDeposit> = onlineMutex.withLock {
+        localCall {
+            val key = idempotencyKey?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
+            val serverId = mutationMutex.withLock {
+                val existing = dao.byLocalId(tenantLocalId) ?: failNotFound()
+                existing.serverId
+                    ?: throw ApiFailure.Validation("El inquilino debe sincronizarse antes de registrar depósitos")
             }
-            offset += page.items.size
-            if (page.items.isEmpty() || offset >= page.total) break
+            val dto = try {
+                api.addDeposit(serverId, key, draft.toCreateDto())
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                throw mapOnlineFailure(error, "Se necesita conexión para registrar depósitos")
+            }
+            mutationMutex.withLock {
+                val current = dao.byLocalId(tenantLocalId) ?: failNotFound()
+                db.withTransaction {
+                    dao.insertDeposit(dto.toEntity(tenantLocalId))
+                    val balance = computeBalance(dao.depositsFor(tenantLocalId))
+                    val latest = dao.byLocalId(tenantLocalId) ?: current
+                    dao.upsert(latest.copy(depositBalance = balance, updatedAt = nowIso()))
+                }
+            }
+            dto.toDomain()
         }
-        maxUpdated?.let { syncState.setLastSyncAt(SyncEntityType.TENANT, it) }
     }
+
+    override suspend fun renew(tenantLocalId: String): Result<Tenant> = onlineMutex.withLock {
+        localCall {
+            val snapshot = mutationMutex.withLock {
+                val existing = dao.fullByLocalId(tenantLocalId) ?: failNotFound()
+                val currentStatus = SyncStatus.fromWire(existing.tenant.syncStatus)
+                val pending = opDao.latestForLocal(tenantLocalId)
+                if (pending != null || currentStatus != SyncStatus.SYNCED) {
+                    throw ApiFailure.Validation(
+                        "Hay cambios pendientes de sincronizar el inquilino antes de renovar",
+                        "TENANT_PENDING_CHANGES",
+                    )
+                }
+                val serverId = existing.tenant.serverId
+                    ?: throw ApiFailure.Validation("El inquilino debe sincronizarse antes de renovar")
+                RenewalSnapshot(
+                    serverId = serverId,
+                    status = existing.tenant.syncStatus,
+                    updatedAt = existing.tenant.updatedAt,
+                )
+            }
+            val dto = try {
+                api.renewTenant(snapshot.serverId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                throw mapOnlineFailure(error, "Se necesita conexión para renovar")
+            }
+            mutationMutex.withLock {
+                val latest = dao.fullByLocalId(tenantLocalId) ?: failNotFound()
+                val pendingNow = opDao.latestForLocal(tenantLocalId)
+                val changedDuringRequest = pendingNow != null ||
+                    latest.tenant.syncStatus != snapshot.status ||
+                    latest.tenant.updatedAt != snapshot.updatedAt ||
+                    SyncStatus.fromWire(latest.tenant.syncStatus) != SyncStatus.SYNCED
+                db.withTransaction {
+                    if (changedDuringRequest) {
+                        dao.upsert(
+                            latest.tenant.copy(
+                                serverId = dto.id,
+                                renewalCount = dto.renewalCount,
+                                lastRenewedAt = dto.lastRenewedAt,
+                            ),
+                        )
+                    } else {
+                        dao.upsert(dto.toEntity(localId = tenantLocalId, syncStatus = SyncStatus.SYNCED))
+                        dao.deleteContactsFor(tenantLocalId)
+                        dao.insertContacts(dto.toContactEntities(tenantLocalId))
+                        dao.deletePropertiesFor(tenantLocalId)
+                        dao.insertProperties(dto.toPropertyEntities(tenantLocalId))
+                        dao.deleteDepositsFor(tenantLocalId)
+                        dao.insertDeposits(dto.toDepositEntities(tenantLocalId))
+                        opDao.deleteForLocal(tenantLocalId)
+                    }
+                }
+                dao.fullByLocalId(tenantLocalId)?.toDomain()
+                    ?: dto.toEntity(localId = tenantLocalId, syncStatus = SyncStatus.SYNCED).toDomainBasic()
+            }
+        }
+    }
+
+    override suspend fun pullDelta(): Result<Unit> = onlineMutex.withLock {
+        localCall {
+            val sessionId = sessionTokens.sessionId
+            val since = syncState.lastSyncAt(SyncEntityType.TENANT)
+            var offset = 0
+            var maxUpdated: String? = null
+            while (true) {
+                if (sessionTokens.sessionId != sessionId) return@localCall
+                val page = api.tenants(limit = PAGE_LIMIT, offset = offset, updatedSince = since)
+                if (sessionTokens.sessionId != sessionId) return@localCall
+                page.items.forEach { dto ->
+                    if (sessionTokens.sessionId == sessionId) {
+                        maxUpdated = maxIso(maxUpdated, dto.updatedAt)
+                        upsertFromServer(dto)
+                    }
+                }
+                offset += page.items.size
+                if (page.items.isEmpty() || offset >= page.total) break
+            }
+            if (sessionTokens.sessionId == sessionId) {
+                maxUpdated?.let { syncState.setLastSyncAt(SyncEntityType.TENANT, it) }
+            }
+        }
+    }
+
+    override suspend fun findLocalIdByServerId(serverId: Int): String? =
+        dao.byServerId(serverId)?.localId
 
     private suspend fun upsertFromServer(dto: TenantDto) {
-        db.withTransaction {
-            val existing = dao.byServerId(dto.id)
-            when {
-                existing == null -> {
-                    val localId = UUID.randomUUID().toString()
-                    dao.replaceWithChildren(
-                        entity = dto.toEntity(localId = localId, syncStatus = SyncStatus.SYNCED),
-                        contacts = dto.toContactEntities(localId),
-                        properties = dto.toPropertyEntities(localId),
-                        deposits = dto.toDepositEntities(localId),
-                    )
+        mutationMutex.withLock {
+            db.withTransaction {
+                val existing = dao.byServerId(dto.id)
+                when {
+                    existing == null -> {
+                        val localId = UUID.randomUUID().toString()
+                        dao.replaceWithChildren(
+                            entity = dto.toEntity(localId = localId, syncStatus = SyncStatus.SYNCED),
+                            contacts = dto.toContactEntities(localId),
+                            properties = dto.toPropertyEntities(localId),
+                            deposits = dto.toDepositEntities(localId),
+                        )
+                    }
+                    SyncStatus.fromWire(existing.syncStatus) == SyncStatus.SYNCED -> {
+                        val localId = existing.localId
+                        dao.replaceWithChildren(
+                            entity = dto.toEntity(localId = localId, syncStatus = SyncStatus.SYNCED),
+                            contacts = dto.toContactEntities(localId),
+                            properties = dto.toPropertyEntities(localId),
+                            deposits = dto.toDepositEntities(localId),
+                        )
+                    }
+                    else -> Unit
                 }
-                SyncStatus.fromWire(existing.syncStatus) == SyncStatus.SYNCED -> {
-                    val localId = existing.localId
-                    dao.replaceWithChildren(
-                        entity = dto.toEntity(localId = localId, syncStatus = SyncStatus.SYNCED),
-                        contacts = dto.toContactEntities(localId),
-                        properties = dto.toPropertyEntities(localId),
-                        deposits = dto.toDepositEntities(localId),
-                    )
-                }
-                else -> Unit
             }
         }
     }
@@ -297,6 +371,12 @@ class DefaultTenantRepository @Inject constructor(
     } catch (error: Throwable) {
         Result.failure(error.toApiFailure())
     }
+
+    private data class RenewalSnapshot(
+        val serverId: Int,
+        val status: String,
+        val updatedAt: String,
+    )
 
     private companion object {
         const val PAGE_LIMIT = 200

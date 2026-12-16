@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -10,6 +11,7 @@ from app.core.errors import DomainError
 from app.models.lease import Lease
 from app.models.property import Property
 from app.models.realm import Realm
+from app.models.sync_tombstone import SyncTombstone
 from app.models.tenant import Tenant
 from app.schemas.common import utc_isoformat
 from app.schemas.lease import LeaseCreateIn, LeasePatchIn
@@ -26,7 +28,7 @@ from app.services import idempotency
 from app.services import leases as lease_service
 from app.services import properties as property_service
 from app.services import tenants as tenant_service
-from app.services.querying import as_utc
+from app.services.querying import overlap_cutoff
 
 _SYNC_PUSH_PATH = "/api/v1/sync/push"
 
@@ -36,27 +38,70 @@ class _OperationResult:
     entity_id: int | None
 
 
+def _apply_update(
+    db: Session,
+    realm: Realm,
+    op: SyncPushOpIn,
+    mutate: Callable[[], int],
+) -> _OperationResult:
+    # why: reintentos de update no deben re-aplicar la mutación — #11
+    request = idempotency.request_from_header(
+        op.idempotency_key,
+        method="PATCH",
+        path=_SYNC_PUSH_PATH,
+    )
+    if request is not None:
+        replayed = idempotency.replay(db, realm.id, request)
+        if replayed is not None:
+            stored = replayed.body.get("entity_id", op.entity_id)
+            return _OperationResult(entity_id=int(stored) if stored is not None else None)
+    entity_id = mutate()
+    if request is not None:
+        idempotency.record(
+            db,
+            realm.id,
+            request,
+            status_code=200,
+            body={"entity_id": entity_id, "status": "synced"},
+        )
+    return _OperationResult(entity_id=entity_id)
+
+
 def pull_sync(db: Session, realm: Realm, since: datetime | None) -> SyncPullOut:
     now = datetime.now(UTC)
 
     property_query = select(Property).where(Property.realm_id == realm.id)
     lease_query = select(Lease).where(Lease.realm_id == realm.id)
     tenant_query = select(Tenant).where(Tenant.realm_id == realm.id)
+    tombstone_query = (
+        select(SyncTombstone.entity_id)
+        .distinct()
+        .where(
+            SyncTombstone.realm_id == realm.id,
+            SyncTombstone.entity_type == "tenant",
+        )
+    )
     if since is not None:
-        cutoff = as_utc(since)
+        # why: el corte exacto puede saltear filas que commitean tarde — #11
+        cutoff = overlap_cutoff(since)
         property_query = property_query.where(Property.updated_at > cutoff)
         lease_query = lease_query.where(Lease.updated_at > cutoff)
         tenant_query = tenant_query.where(Tenant.updated_at > cutoff)
+        tombstone_query = tombstone_query.where(SyncTombstone.deleted_at > cutoff)
 
     properties = list(db.scalars(property_query.order_by(Property.id)).all())
     leases = list(db.scalars(lease_query.order_by(Lease.id)).all())
     tenants = list(db.scalars(tenant_query.order_by(Tenant.id)).all())
+    removed_tenant_ids = list(
+        db.scalars(tombstone_query.order_by(SyncTombstone.entity_id)).all()
+    )
 
     return SyncPullOut(
         server_time=utc_isoformat(now),
         properties=[property_service.to_property_out(item) for item in properties],
         leases=[lease_service.to_lease_out(item) for item in leases],
         tenants=tenant_service._serialize_tenants(db, tenants),
+        removed_tenant_ids=removed_tenant_ids,
     )
 
 
@@ -83,14 +128,18 @@ def _apply_operation(
             )
             return _OperationResult(entity_id=int(outcome.body["id"]))
         if op.operation == "update":
-            result = property_service.update_property(
+            return _apply_update(
                 db,
                 realm,
-                entity_id,
-                PropertyPatchIn.model_validate(payload),
-                commit=False,
+                op,
+                lambda: property_service.update_property(
+                    db,
+                    realm,
+                    entity_id,
+                    PropertyPatchIn.model_validate(payload),
+                    commit=False,
+                ).id,
             )
-            return _OperationResult(entity_id=result.id)
         property_service.delete_property(db, realm, entity_id, commit=False)
         return _OperationResult(entity_id=op.entity_id)
 
@@ -110,14 +159,18 @@ def _apply_operation(
             )
             return _OperationResult(entity_id=int(outcome.body["id"]))
         if op.operation == "update":
-            result = lease_service.update_lease(
+            return _apply_update(
                 db,
                 realm,
-                entity_id,
-                LeasePatchIn.model_validate(payload),
-                commit=False,
+                op,
+                lambda: lease_service.update_lease(
+                    db,
+                    realm,
+                    entity_id,
+                    LeasePatchIn.model_validate(payload),
+                    commit=False,
+                ).id,
             )
-            return _OperationResult(entity_id=result.id)
         lease_service.delete_lease(db, realm, entity_id, commit=False)
         return _OperationResult(entity_id=op.entity_id)
 
@@ -136,14 +189,18 @@ def _apply_operation(
         )
         return _OperationResult(entity_id=int(outcome.body["id"]))
     if op.operation == "update":
-        result = tenant_service.update_tenant(
+        return _apply_update(
             db,
             realm,
-            entity_id,
-            TenantPatchIn.model_validate(payload),
-            commit=False,
+            op,
+            lambda: tenant_service.update_tenant(
+                db,
+                realm,
+                entity_id,
+                TenantPatchIn.model_validate(payload),
+                commit=False,
+            ).id,
         )
-        return _OperationResult(entity_id=result.id)
     tenant_service.delete_tenant(db, realm, entity_id, commit=False)
     return _OperationResult(entity_id=op.entity_id)
 
