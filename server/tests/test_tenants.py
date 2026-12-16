@@ -1133,3 +1133,97 @@ def test_tenant_row_lock_is_requested_on_mutations(
 
     assert len(locked_statements) == 4
     assert all("FROM tenants" in statement for statement in locked_statements)
+
+
+def test_tenant_property_rejects_exit_date_before_entry_date(client) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+    lease = create_lease(client, headers)
+    property_ = create_property(client, headers)
+
+    invalid_property = {
+        "property_id": property_["id"],
+        "rent": "1000",
+        "entry_date": "2026-07-01",
+        "exit_date": "2026-05-31",
+    }
+    create_response = client.post(
+        "/api/v1/tenants",
+        headers=headers,
+        json=tenant_payload(lease["id"], property_["id"], properties=[invalid_property]),
+    )
+    assert create_response.status_code == 422, create_response.text
+    assert create_response.json()["error"]["code"] == "VALIDATION_ERROR"
+
+    tenant = create_tenant(
+        client,
+        headers,
+        lease["id"],
+        property_["id"],
+        begin_date="2026-01-01",
+        end_date="2026-12-31",
+    )
+    patch_response = client.patch(
+        f"/api/v1/tenants/{tenant['id']}",
+        headers=headers,
+        json={"properties": [invalid_property]},
+    )
+    assert patch_response.status_code == 422, patch_response.text
+    assert patch_response.json()["error"]["code"] == "VALIDATION_ERROR"
+
+    detail = client.get(f"/api/v1/tenants/{tenant['id']}", headers=headers).json()
+    assert detail["properties"][0]["entry_date"] is None
+    assert detail["properties"][0]["exit_date"] is None
+
+
+def test_tenant_property_allows_equal_or_single_dates(client) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+    lease = create_lease(client, headers)
+    prop_equal = create_property(client, headers, name="P-igual")
+    prop_entry = create_property(client, headers, name="P-entrada")
+    prop_exit = create_property(client, headers, name="P-salida")
+
+    for property_, entry_date, exit_date in (
+        (prop_equal, "2026-07-01", "2026-07-01"),
+        (prop_entry, "2026-07-01", None),
+        (prop_exit, None, "2026-05-31"),
+    ):
+        tenant_property = {"property_id": property_["id"], "rent": "1000"}
+        if entry_date is not None:
+            tenant_property["entry_date"] = entry_date
+        if exit_date is not None:
+            tenant_property["exit_date"] = exit_date
+        response = client.post(
+            "/api/v1/tenants",
+            headers=headers,
+            json=tenant_payload(
+                lease["id"],
+                property_["id"],
+                begin_date="2026-01-01",
+                end_date="2026-12-31",
+                properties=[tenant_property],
+            ),
+        )
+        assert response.status_code == 201, response.text
+        assert response.json()["properties"][0]["entry_date"] == entry_date
+        assert response.json()["properties"][0]["exit_date"] == exit_date
+
+    tenant = client.get("/api/v1/tenants", headers=headers).json()["items"][0]
+    patched = client.patch(
+        f"/api/v1/tenants/{tenant['id']}",
+        headers=headers,
+        json={
+            "properties": [
+                {
+                    "property_id": prop_equal["id"],
+                    "rent": "1000",
+                    "entry_date": "2026-07-01",
+                    "exit_date": "2026-07-01",
+                }
+            ]
+        },
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["properties"][0]["entry_date"] == "2026-07-01"
+    assert patched.json()["properties"][0]["exit_date"] == "2026-07-01"

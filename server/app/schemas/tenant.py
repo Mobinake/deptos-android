@@ -87,6 +87,16 @@ class TenantPropertyIn(BaseModel):
     def _normalize_decimal(cls, value: Any) -> Decimal | None:
         return as_decimal(value)
 
+    @model_validator(mode="after")
+    def _validate_date_range(self) -> "TenantPropertyIn":
+        if (
+            self.entry_date is not None
+            and self.exit_date is not None
+            and self.exit_date < self.entry_date
+        ):
+            raise ValueError("exit_date no puede ser anterior a entry_date.")
+        return self
+
 
 class TenantPropertyOut(BaseModel):
     id: int

@@ -24,6 +24,7 @@ import com.deptos.android.data.remote.dto.SignupStatusDto
 import com.deptos.android.data.remote.dto.SyncPullRequestDto
 import com.deptos.android.data.remote.dto.SyncPullResponseDto
 import com.deptos.android.data.remote.dto.TokenResponseDto
+import kotlinx.serialization.json.JsonElement
 import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.GET
@@ -92,7 +93,7 @@ interface DeptosApi {
     @PATCH("api/v1/properties/{id}")
     suspend fun updateProperty(
         @Path("id") id: Int,
-        @Body body: PropertyWriteDto,
+        @Body body: JsonElement,
     ): PropertyDto
 
     @DELETE("api/v1/properties/{id}")
@@ -115,7 +116,7 @@ interface DeptosApi {
     @PATCH("api/v1/leases/{id}")
     suspend fun updateLease(
         @Path("id") id: Int,
-        @Body body: LeaseWriteDto,
+        @Body body: JsonElement,
     ): LeaseDto
 
     @DELETE("api/v1/leases/{id}")
@@ -139,7 +140,7 @@ interface DeptosApi {
     @PATCH("api/v1/tenants/{id}")
     suspend fun updateTenant(
         @Path("id") id: Int,
-        @Body body: TenantWriteDto,
+        @Body body: JsonElement,
     ): TenantDto
 
     @DELETE("api/v1/tenants/{id}")

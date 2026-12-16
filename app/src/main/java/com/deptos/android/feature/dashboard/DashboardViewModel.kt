@@ -13,6 +13,7 @@ import com.deptos.android.domain.repository.TenantRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.UUID
 import javax.inject.Inject
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -45,6 +46,8 @@ class DashboardViewModel @Inject constructor(
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(DashboardUiState(canWrite = canWrite(auth.state.value)))
     val uiState: StateFlow<DashboardUiState> = _uiState.asStateFlow()
+    private var openTenantLookupJob: Job? = null
+    private var openTenantSelection = 0L
 
     init {
         viewModelScope.launch {
@@ -128,6 +131,9 @@ class DashboardViewModel @Inject constructor(
     }
 
     fun openTenant(contract: ContractNearRenewal) {
+        openTenantLookupJob?.cancel()
+        openTenantLookupJob = null
+        val selection = ++openTenantSelection
         val directLocalId = contract.tenantLocalId?.takeIf { it.isNotBlank() }
         if (directLocalId != null) {
             _uiState.update {
@@ -140,8 +146,9 @@ class DashboardViewModel @Inject constructor(
             _uiState.update { it.copy(openTenantRequest = OpenTenantRequest(localId = null)) }
             return
         }
-        viewModelScope.launch {
+        openTenantLookupJob = viewModelScope.launch {
             val localId = tenantRepository.findLocalIdByServerId(serverId)
+            if (selection != openTenantSelection) return@launch
             _uiState.update {
                 it.copy(
                     openTenantRequest = OpenTenantRequest(
@@ -154,6 +161,9 @@ class DashboardViewModel @Inject constructor(
     }
 
     fun consumeOpenTenant() {
+        openTenantSelection += 1
+        openTenantLookupJob?.cancel()
+        openTenantLookupJob = null
         _uiState.update { it.copy(openTenantRequest = null) }
     }
 

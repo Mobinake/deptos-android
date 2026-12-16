@@ -1,5 +1,6 @@
 package com.deptos.android.domain.repository
 
+import com.deptos.android.data.remote.dto.SyncPullResponseDto
 import com.deptos.android.domain.model.SecurityDeposit
 import com.deptos.android.domain.model.SecurityDepositDraft
 import com.deptos.android.domain.model.Tenant
@@ -29,6 +30,8 @@ interface TenantRepository {
     suspend fun renew(tenantLocalId: String, idempotencyKey: String? = null): Result<Tenant>
 
     suspend fun pullDelta(): Result<Unit>
+
+    suspend fun applyPull(response: SyncPullResponseDto): Result<Unit>
 
     suspend fun findLocalIdByServerId(serverId: Int): String?
 }

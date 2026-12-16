@@ -1,5 +1,6 @@
 package com.deptos.android.domain.repository
 
+import com.deptos.android.data.remote.dto.SyncPullResponseDto
 import com.deptos.android.domain.model.Property
 import com.deptos.android.domain.model.PropertyDraft
 import com.deptos.android.domain.model.PropertyKind
@@ -19,4 +20,6 @@ interface PropertyRepository {
     suspend fun retryConflict(localId: String): Result<Unit>
 
     suspend fun pullDelta(): Result<Unit>
+
+    suspend fun applyPull(response: SyncPullResponseDto): Result<Unit>
 }

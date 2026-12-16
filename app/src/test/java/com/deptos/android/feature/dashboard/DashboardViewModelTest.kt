@@ -13,6 +13,7 @@ import com.deptos.android.testing.sampleTenant
 import java.io.IOException
 import java.time.LocalDate
 import java.time.ZoneOffset
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -230,6 +231,33 @@ class DashboardViewModelTest {
         assertTrue(request != null)
         assertNull(request?.localId)
         assertEquals(21, request?.serverId)
+    }
+
+    @Test
+    fun `ver ficha cancela el lookup anterior cuando se elige otro contrato`() = runTest {
+        val search = FakeSearchRepository(initialNear = listOf(contract(localId = null)))
+        val tenants = FakeTenantRepository(listOf(sampleTenant(localId = "local-21", serverId = 21)))
+        val gate = CompletableDeferred<Unit>()
+        tenants.findGate = gate
+        val vm = viewModel(search, tenants)
+
+        vm.openTenant(contract(localId = null))
+        val second = ContractNearRenewal(
+            tenantServerId = 22,
+            tenantLocalId = "local-22",
+            tenantName = "Otro",
+            reference = "REF-22",
+            endDate = endDate,
+            daysRemaining = 2,
+            propertyNames = listOf("Depto Norte"),
+        )
+        vm.openTenant(second)
+        assertEquals("local-22", vm.uiState.value.openTenantRequest?.localId)
+        gate.complete(Unit)
+
+        val request = vm.uiState.value.openTenantRequest
+        assertEquals("local-22", request?.localId)
+        assertNull(request?.serverId)
     }
 
     @Test

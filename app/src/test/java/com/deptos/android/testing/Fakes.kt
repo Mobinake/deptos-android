@@ -12,6 +12,7 @@ import com.deptos.android.core.session.SessionStorage
 import com.deptos.android.core.session.SignupRequest
 import com.deptos.android.core.session.StoredSession
 import com.deptos.android.core.sync.SyncTrigger
+import com.deptos.android.data.remote.dto.SyncPullResponseDto
 import com.deptos.android.domain.model.Address
 import com.deptos.android.domain.model.BankInfo
 import com.deptos.android.domain.model.CompanyInfo
@@ -525,6 +526,8 @@ class FakePropertyRepository(initial: List<Property> = emptyList()) : PropertyRe
     }
 
     override suspend fun pullDelta(): Result<Unit> = Result.success(Unit)
+
+    override suspend fun applyPull(response: SyncPullResponseDto): Result<Unit> = Result.success(Unit)
 }
 
 class FakeLeaseRepository(initial: List<Lease> = emptyList()) : LeaseRepository {
@@ -612,6 +615,8 @@ class FakeLeaseRepository(initial: List<Lease> = emptyList()) : LeaseRepository 
     }
 
     override suspend fun pullDelta(): Result<Unit> = Result.success(Unit)
+
+    override suspend fun applyPull(response: SyncPullResponseDto): Result<Unit> = Result.success(Unit)
 }
 
 fun sampleTenant(
@@ -693,6 +698,7 @@ class FakeTenantRepository(initial: List<Tenant> = emptyList()) : TenantReposito
     var deleteGate: CompletableDeferred<Unit>? = null
     var renewGate: CompletableDeferred<Unit>? = null
     var depositGate: CompletableDeferred<Unit>? = null
+    var findGate: CompletableDeferred<Unit>? = null
 
     override fun observeTenants(query: String, status: TenantStatus?): Flow<List<Tenant>> =
         items.map { list ->
@@ -845,8 +851,12 @@ class FakeTenantRepository(initial: List<Tenant> = emptyList()) : TenantReposito
 
     override suspend fun pullDelta(): Result<Unit> = Result.success(Unit)
 
-    override suspend fun findLocalIdByServerId(serverId: Int): String? =
-        items.value.firstOrNull { it.serverId == serverId }?.localId
+    override suspend fun applyPull(response: SyncPullResponseDto): Result<Unit> = Result.success(Unit)
+
+    override suspend fun findLocalIdByServerId(serverId: Int): String? {
+        findGate?.await()
+        return items.value.firstOrNull { it.serverId == serverId }?.localId
+    }
 }
 
 class FakeSearchRepository(

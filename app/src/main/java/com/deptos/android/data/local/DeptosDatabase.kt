@@ -122,6 +122,10 @@ object DatabaseMigrations {
         override fun migrate(db: SupportSQLiteDatabase) {
             db.execSQL("ALTER TABLE `pending_sync_ops` ADD COLUMN `dispatched_at` INTEGER")
             db.execSQL("ALTER TABLE `pending_sync_ops` ADD COLUMN `server_id` INTEGER")
+            db.execSQL(
+                "UPDATE `pending_sync_ops` SET `dispatched_at` = COALESCE(`created_at`, 1) " +
+                    "WHERE `dispatched_at` IS NULL",
+            )
         }
     }
 }

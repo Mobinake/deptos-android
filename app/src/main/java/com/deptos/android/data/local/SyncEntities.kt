@@ -166,6 +166,12 @@ interface PendingSyncOpDao {
     @Query("SELECT * FROM pending_sync_ops ORDER BY id ASC")
     suspend fun allFifo(): List<PendingSyncOpEntity>
 
+    @Query("SELECT * FROM pending_sync_ops WHERE id > :afterId ORDER BY id ASC LIMIT 1")
+    suspend fun nextOpAfter(afterId: Long): PendingSyncOpEntity?
+
+    @Query("SELECT MAX(id) FROM pending_sync_ops")
+    suspend fun maxId(): Long?
+
     @Query("SELECT * FROM pending_sync_ops WHERE local_id = :localId ORDER BY id DESC LIMIT 1")
     suspend fun latestForLocal(localId: String): PendingSyncOpEntity?
 
@@ -203,6 +209,12 @@ interface PendingSyncOpDao {
 
     @Query("UPDATE pending_sync_ops SET dispatched_at = :dispatchedAt WHERE id = :id AND dispatched_at IS NULL")
     suspend fun markDispatched(id: Long, dispatchedAt: Long)
+
+    @Query(
+        "UPDATE pending_sync_ops SET dispatched_at = :dispatchedAt " +
+            "WHERE id = :id AND payload_json = :payloadJson",
+    )
+    suspend fun markDispatched(id: Long, dispatchedAt: Long, payloadJson: String): Int
 
     @Query("UPDATE pending_sync_ops SET payload_json = :payloadJson, retry_count = 0, last_error = NULL WHERE id = :id")
     suspend fun replacePayload(id: Long, payloadJson: String): Int

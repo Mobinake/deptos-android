@@ -9,6 +9,8 @@ import com.deptos.android.data.local.LeaseDao
 import com.deptos.android.data.local.LeaseEntity
 import com.deptos.android.data.local.PendingSyncOpDao
 import com.deptos.android.data.local.PendingSyncOpEntity
+import com.deptos.android.data.remote.dto.LeaseDto
+import com.deptos.android.data.remote.dto.SyncPullResponseDto
 import com.deptos.android.domain.model.LeaseDraft
 import com.deptos.android.domain.model.LeaseTimeRange
 import com.deptos.android.domain.model.SyncEntityType
@@ -441,6 +443,43 @@ class LeaseRepositoryTest {
         job.await()
 
         assertNull(syncState.lastSyncAt(SyncEntityType.LEASE))
+    }
+
+    @Test
+    fun `applyPull procesa plantillas, borrados remotos y avanza el cursor`() = runBlocking {
+        syncState.setLastSyncAt(SyncEntityType.LEASE, "2026-12-01T00:00:00Z", syncState.generation())
+        database.leaseDao().upsert(
+            LeaseEntity(
+                localId = "lease-8",
+                serverId = 8,
+                name = "Borrar",
+                numberOfTerms = 12,
+                timeRange = "months",
+                active = true,
+                autoRenew = false,
+                syncStatus = SyncStatus.SYNCED.wire,
+                createdAt = "2026-12-01T10:00:00Z",
+                updatedAt = "2026-12-01T10:00:00Z",
+            ),
+        )
+        val response = SyncPullResponseDto(
+            serverTime = "2026-12-04T08:15:00Z",
+            leases = listOf(
+                LeaseDto(
+                    id = 3,
+                    name = "Mensual 12",
+                    numberOfTerms = 12,
+                    timeRange = "months",
+                ),
+            ),
+            removedLeaseIds = listOf(8),
+        )
+
+        repository.applyPull(response).getOrThrow()
+
+        assertNull(database.leaseDao().byServerId(8))
+        assertNotNull(database.leaseDao().byServerId(3))
+        assertEquals("2026-12-04T08:15:00Z", syncState.lastSyncAt(SyncEntityType.LEASE))
     }
 }
 

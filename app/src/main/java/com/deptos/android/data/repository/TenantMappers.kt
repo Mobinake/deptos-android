@@ -27,8 +27,12 @@ import com.deptos.android.domain.model.TenantDraft
 import com.deptos.android.domain.model.TenantProperty
 import com.deptos.android.domain.model.TenantPropertyDraft
 import com.deptos.android.domain.model.TenantStatus
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.buildJsonObject
 
 private val expenseJson: Json = Json {
     ignoreUnknownKeys = true
@@ -196,6 +200,56 @@ internal fun TenantDraft.toPropertyEntities(localId: String): List<TenantPropert
             exitDate = property.exitDate.tenantCleanOrNull(),
         )
     }
+
+internal fun TenantDraft.toPatchJson(json: Json, existing: TenantWithChildren): JsonObject {
+    val current = existing.toWriteDto()
+    val next = toWriteDto()
+    return buildJsonObject {
+        putDiff("reference", current.reference, next.reference)
+        putDiff("lease_id", current.leaseId, next.leaseId)
+        putDiffValue("name", current.name, next.name)
+        putDiff("is_company", current.isCompany, next.isCompany)
+        putDiff("company", current.company, next.company)
+        putDiff("manager", current.manager, next.manager)
+        putDiff("legal_form", current.legalForm, next.legalForm)
+        putDiff("tax_id", current.taxId, next.taxId)
+        putDiff("capital", current.capital, next.capital)
+        putDiff("street1", current.street1, next.street1)
+        putDiff("street2", current.street2, next.street2)
+        putDiff("zip_code", current.zipCode, next.zipCode)
+        putDiff("city", current.city, next.city)
+        putDiff("state", current.state, next.state)
+        putDiff("country", current.country, next.country)
+        putDiffValue("begin_date", current.beginDate, next.beginDate)
+        putDiffValue("end_date", current.endDate, next.endDate)
+        putDiff("is_vat", current.isVat, next.isVat)
+        putDiffValue("vat_ratio", current.vatRatio, next.vatRatio)
+        putDiffValue("discount", current.discount, next.discount)
+        putDiff(
+            "expected_security_deposit",
+            current.expectedSecurityDeposit,
+            next.expectedSecurityDeposit,
+        )
+        if (next.contacts != current.contacts) {
+            put(
+                "contacts",
+                json.encodeToJsonElement(
+                    ListSerializer(TenantContactWriteDto.serializer()),
+                    next.contacts,
+                ),
+            )
+        }
+        if (next.properties != current.properties) {
+            put(
+                "properties",
+                json.encodeToJsonElement(
+                    ListSerializer(TenantPropertyWriteDto.serializer()),
+                    next.properties,
+                ),
+            )
+        }
+    }
+}
 
 internal fun TenantDraft.toWriteDto(): TenantWriteDto = TenantWriteDto(
     reference = reference.tenantCleanOrNull(),

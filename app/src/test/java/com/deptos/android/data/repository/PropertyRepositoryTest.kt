@@ -9,6 +9,8 @@ import com.deptos.android.data.local.PendingSyncOpDao
 import com.deptos.android.data.local.PropertyDao
 import com.deptos.android.data.local.PendingSyncOpEntity
 import com.deptos.android.data.local.PropertyEntity
+import com.deptos.android.data.remote.dto.PropertyDto
+import com.deptos.android.data.remote.dto.SyncPullResponseDto
 import com.deptos.android.domain.model.Property
 import com.deptos.android.domain.model.PropertyDraft
 import com.deptos.android.domain.model.PropertyKind
@@ -482,6 +484,72 @@ class PropertyRepositoryTest {
         release.countDown()
         job.await()
 
+        assertNull(syncState.lastSyncAt(SyncEntityType.PROPERTY))
+    }
+
+    @Test
+    fun `editar dos veces campos distintos acumula ambos en el payload UPDATE`() = runBlocking {
+        seedSynced(serverId = 5, localId = "local-5")
+        repository.update(
+            "local-5",
+            PropertyDraft(name = "Depto", type = PropertyKind.APARTMENT, price = "2000.00", surface = "40.00"),
+        ).getOrThrow()
+        repository.update(
+            "local-5",
+            PropertyDraft(
+                name = "Depto",
+                type = PropertyKind.APARTMENT,
+                price = "2000.00",
+                surface = "40.00",
+                city = "Asunción",
+            ),
+        ).getOrThrow()
+
+        val ops = database.pendingSyncOpDao().allFifo()
+        assertEquals(1, ops.size)
+        assertEquals("UPDATE", ops.single().operation)
+        assertTrue(ops.single().payloadJson.contains("\"price\":\"2000.00\""))
+        assertTrue(ops.single().payloadJson.contains("\"city\":\"Asunción\""))
+    }
+
+    @Test
+    fun `applyPull procesa propiedades, borrados remotos y avanza el cursor`() = runBlocking {
+        syncState.setLastSyncAt(SyncEntityType.PROPERTY, "2026-12-01T00:00:00Z", syncState.generation())
+        seedSynced(serverId = 6, localId = "local-6")
+        val response = SyncPullResponseDto(
+            serverTime = "2026-12-05T10:00:00Z",
+            properties = listOf(PropertyDto(id = 11, name = "Remota", type = "apartment")),
+            removedPropertyIds = listOf(6),
+        )
+
+        repository.applyPull(response).getOrThrow()
+
+        assertNull(database.propertyDao().byServerId(6))
+        assertNotNull(database.propertyDao().byServerId(11))
+        assertEquals("2026-12-05T10:00:00Z", syncState.lastSyncAt(SyncEntityType.PROPERTY))
+    }
+
+    @Test
+    fun `applyPull con fallo al aplicar no avanza el cursor`() = runBlocking {
+        val failingDao = object : PropertyDao by database.propertyDao() {
+            override suspend fun byServerId(serverId: Int): PropertyEntity? =
+                throw IOException("falla la lectura")
+        }
+        val failing = DefaultPropertyRepository(
+            api = deptosApi(server.url("/")),
+            db = database,
+            dao = failingDao,
+            opDao = database.pendingSyncOpDao(),
+            syncState = syncState,
+            syncTrigger = trigger,
+            json = testJson,
+        )
+        val response = SyncPullResponseDto(
+            serverTime = "2026-12-06T10:00:00Z",
+            properties = listOf(PropertyDto(id = 12, name = "Remota", type = "apartment")),
+        )
+
+        assertTrue(failing.applyPull(response).isFailure)
         assertNull(syncState.lastSyncAt(SyncEntityType.PROPERTY))
     }
 }

@@ -333,6 +333,28 @@ class DeptosDatabaseTest {
     }
 
     @Test
+    fun `markDispatched condicional solo reclama la op si el payload coincide`() = runTest {
+        val id = database.pendingSyncOpDao().insert(
+            PendingSyncOpEntity(
+                localId = "p-1",
+                entityType = "PROPERTY",
+                operation = "CREATE",
+                payloadJson = "{\"name\":\"Depto\"}",
+                idempotencyKey = "key-1",
+                createdAt = 5L,
+            ),
+        )
+
+        assertEquals(0, database.pendingSyncOpDao().markDispatched(id, 10L, "{\"name\":\"Otro\"}"))
+        assertNull(database.pendingSyncOpDao().allFifo().single().dispatchedAt)
+        assertEquals(1, database.pendingSyncOpDao().markDispatched(id, 20L, "{\"name\":\"Depto\"}"))
+        assertEquals(20L, database.pendingSyncOpDao().allFifo().single().dispatchedAt)
+        assertEquals(1, database.pendingSyncOpDao().markDispatched(id, 30L, "{\"name\":\"Depto\"}"))
+        database.pendingSyncOpDao().deleteById(id)
+        assertEquals(0, database.pendingSyncOpDao().markDispatched(id, 40L, "{\"name\":\"Depto\"}"))
+    }
+
+    @Test
     fun `migracion 3 a 4 agrega dispatched_at y server_id conservando las operaciones`() = runTest {
         val context: Context = ApplicationProvider.getApplicationContext()
         val name = "migration-3-4-" + UUID.randomUUID().toString().take(8) + ".db"
@@ -432,10 +454,12 @@ class DeptosDatabaseTest {
             assertEquals("CREATE", op.operation)
             assertEquals("{\"name\":\"Depto\"}", op.payloadJson)
             assertEquals(2, op.retryCount)
-            assertNull(op.dispatchedAt)
+            assertEquals(5L, op.dispatchedAt)
             assertNull(op.serverId)
 
-            migrated.pendingSyncOpDao().markDispatched(op.id, 99L)
+            migrated.pendingSyncOpDao().markDispatched(op.id, 77L)
+            assertEquals(5L, migrated.pendingSyncOpDao().allFifo().single().dispatchedAt)
+            assertEquals(1, migrated.pendingSyncOpDao().markDispatched(op.id, 99L, op.payloadJson))
             migrated.pendingSyncOpDao().assignServerId(op.id, 42, "{\"id\":42}")
             val updated = migrated.pendingSyncOpDao().allFifo().single()
             assertEquals(99L, updated.dispatchedAt)

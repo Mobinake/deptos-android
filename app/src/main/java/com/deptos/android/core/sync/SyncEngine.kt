@@ -1,6 +1,7 @@
 package com.deptos.android.core.sync
 
 import androidx.room.withTransaction
+import com.deptos.android.core.datastore.SyncStateStorage
 import com.deptos.android.core.network.ApiFailure
 import com.deptos.android.core.network.SessionTokens
 import com.deptos.android.core.network.toApiFailure
@@ -15,6 +16,7 @@ import com.deptos.android.data.remote.dto.LeaseDto
 import com.deptos.android.data.remote.dto.LeaseWriteDto
 import com.deptos.android.data.remote.dto.PropertyDto
 import com.deptos.android.data.remote.dto.PropertyWriteDto
+import com.deptos.android.data.remote.dto.SyncPullRequestDto
 import com.deptos.android.data.remote.dto.TenantDto
 import com.deptos.android.data.remote.dto.TenantWriteDto
 import com.deptos.android.data.repository.toContactEntities
@@ -34,6 +36,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 
 @Singleton
 class SyncEngine @Inject constructor(
@@ -48,6 +51,7 @@ class SyncEngine @Inject constructor(
     private val tenantRepository: TenantRepository,
     private val json: Json,
     private val sessionTokens: SessionTokens = SessionTokens(),
+    private val syncState: SyncStateStorage? = null,
 ) {
     private val syncMutex = Mutex()
 
@@ -56,6 +60,15 @@ class SyncEngine @Inject constructor(
         val syncSessionId = sessionTokens.sessionId
         if (pushPending(syncSessionId)) return@withLock true
         if (!sessionActive(syncSessionId)) return@withLock false
+        val state = syncState
+        if (state != null) {
+            val propertyCursor = state.lastSyncAt(SyncEntityType.PROPERTY)
+            val leaseCursor = state.lastSyncAt(SyncEntityType.LEASE)
+            val tenantCursor = state.lastSyncAt(SyncEntityType.TENANT)
+            if (propertyCursor == leaseCursor && leaseCursor == tenantCursor) {
+                return@withLock pullSnapshot(syncSessionId, propertyCursor)
+            }
+        }
         val propertyPull = propertyRepository.pullDelta()
         if (!sessionActive(syncSessionId)) return@withLock false
         val leasePull = leaseRepository.pullDelta()
@@ -70,13 +83,36 @@ class SyncEngine @Inject constructor(
         failures.any { isRetryable(it.toApiFailure()) }
     }
 
+    private suspend fun pullSnapshot(syncSessionId: Long, cursor: String?): Boolean {
+        val response = try {
+            api.syncPull(SyncPullRequestDto(since = cursor))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            return isRetryable(error.toApiFailure())
+        }
+        if (!sessionActive(syncSessionId)) return false
+        val propertyResult = propertyRepository.applyPull(response)
+        if (!sessionActive(syncSessionId)) return false
+        val leaseResult = leaseRepository.applyPull(response)
+        if (!sessionActive(syncSessionId)) return false
+        val tenantResult = tenantRepository.applyPull(response)
+        if (!sessionActive(syncSessionId)) return false
+        val failures = listOfNotNull(
+            propertyResult.exceptionOrNull(),
+            leaseResult.exceptionOrNull(),
+            tenantResult.exceptionOrNull(),
+        )
+        return failures.any { isRetryable(it.toApiFailure()) }
+    }
+
     private suspend fun pushPending(syncSessionId: Long): Boolean {
-        val initialIds = opDao.allFifo().map { it.id }.toSet()
-        val attempted = mutableSetOf<Long>()
+        val initialMaxId = opDao.maxId() ?: 0L
+        var lastId = 0L
         while (true) {
-            val op = opDao.allFifo().firstOrNull { it.id !in attempted } ?: return false
-            attempted += op.id
-            if (op.id !in initialIds && op.operation != SyncOperation.DELETE.wire) continue
+            val op = opDao.nextOpAfter(lastId) ?: return false
+            lastId = op.id
+            if (op.id > initialMaxId && op.operation != SyncOperation.DELETE.wire) continue
             if (!sessionActive(syncSessionId)) return false
             val shouldRetry = when (SyncEntityType.fromWire(op.entityType)) {
                 SyncEntityType.PROPERTY -> processProperty(op, syncSessionId)
@@ -89,6 +125,13 @@ class SyncEngine @Inject constructor(
             }
             if (shouldRetry) return true
         }
+    }
+
+    private suspend fun claimOp(op: PendingSyncOpEntity, syncSessionId: Long): Boolean {
+        if (!sessionActive(syncSessionId)) return false
+        val claimed = opDao.markDispatched(op.id, System.currentTimeMillis(), op.payloadJson)
+        if (claimed == 0) return false
+        return sessionActive(syncSessionId)
     }
 
     private suspend fun processProperty(op: PendingSyncOpEntity, syncSessionId: Long): Boolean {
@@ -110,8 +153,7 @@ class SyncEngine @Inject constructor(
             when (operation) {
                 SyncOperation.CREATE -> {
                     val body = json.decodeFromString<PropertyWriteDto>(op.payloadJson)
-                    if (!sessionActive(syncSessionId)) return false
-                    opDao.markDispatched(op.id, System.currentTimeMillis())
+                    if (!claimOp(op, syncSessionId)) return false
                     val response = api.createProperty(op.idempotencyKey, body)
                     if (sessionActive(syncSessionId)) persistPropertySuccess(op, response, syncSessionId)
                 }
@@ -121,17 +163,15 @@ class SyncEngine @Inject constructor(
                         markPropertyConflict(op, "Propiedad sin server_id para actualizar")
                         return false
                     }
-                    val body = json.decodeFromString<PropertyWriteDto>(op.payloadJson)
-                    if (!sessionActive(syncSessionId)) return false
-                    opDao.markDispatched(op.id, System.currentTimeMillis())
+                    val body = json.parseToJsonElement(op.payloadJson).jsonObject
+                    if (!claimOp(op, syncSessionId)) return false
                     val response = api.updateProperty(serverId, body)
                     if (sessionActive(syncSessionId)) persistPropertySuccess(op, response, syncSessionId)
                 }
                 SyncOperation.DELETE -> {
                     val snapshot = json.decodeFromString<PropertyDto>(op.payloadJson)
                     val serverId = entity?.serverId ?: op.serverId ?: snapshot.id
-                    if (!sessionActive(syncSessionId)) return false
-                    opDao.markDispatched(op.id, System.currentTimeMillis())
+                    if (!claimOp(op, syncSessionId)) return false
                     api.deleteProperty(serverId)
                     if (sessionActive(syncSessionId)) {
                         db.withTransaction { opDao.deleteIfPayloadMatches(op.id, op.payloadJson) }
@@ -217,8 +257,11 @@ class SyncEngine @Inject constructor(
                 false
             }
             isConflict(failure) || (!isRetryable(failure)) -> {
-                if (operation == SyncOperation.DELETE) restorePropertySnapshot(op)
-                else markPropertyConflict(op, failure.message ?: "Conflicto")
+                when {
+                    operation == SyncOperation.DELETE -> restorePropertySnapshot(op)
+                    opDao.hasPendingDeleteForLocal(op.localId) -> opDao.deleteForLocal(op.localId)
+                    else -> markPropertyConflict(op, failure.message ?: "Conflicto")
+                }
                 false
             }
             else -> {
@@ -286,8 +329,7 @@ class SyncEngine @Inject constructor(
             when (operation) {
                 SyncOperation.CREATE -> {
                     val body = json.decodeFromString<LeaseWriteDto>(op.payloadJson)
-                    if (!sessionActive(syncSessionId)) return false
-                    opDao.markDispatched(op.id, System.currentTimeMillis())
+                    if (!claimOp(op, syncSessionId)) return false
                     val response = api.createLease(op.idempotencyKey, body)
                     if (sessionActive(syncSessionId)) persistLeaseSuccess(op, response, syncSessionId)
                 }
@@ -297,17 +339,15 @@ class SyncEngine @Inject constructor(
                         markLeaseConflict(op, "Plantilla sin server_id para actualizar")
                         return false
                     }
-                    val body = json.decodeFromString<LeaseWriteDto>(op.payloadJson)
-                    if (!sessionActive(syncSessionId)) return false
-                    opDao.markDispatched(op.id, System.currentTimeMillis())
+                    val body = json.parseToJsonElement(op.payloadJson).jsonObject
+                    if (!claimOp(op, syncSessionId)) return false
                     val response = api.updateLease(serverId, body)
                     if (sessionActive(syncSessionId)) persistLeaseSuccess(op, response, syncSessionId)
                 }
                 SyncOperation.DELETE -> {
                     val snapshot = json.decodeFromString<LeaseDto>(op.payloadJson)
                     val serverId = entity?.serverId ?: op.serverId ?: snapshot.id
-                    if (!sessionActive(syncSessionId)) return false
-                    opDao.markDispatched(op.id, System.currentTimeMillis())
+                    if (!claimOp(op, syncSessionId)) return false
                     api.deleteLease(serverId)
                     if (sessionActive(syncSessionId)) {
                         db.withTransaction { opDao.deleteIfPayloadMatches(op.id, op.payloadJson) }
@@ -383,8 +423,11 @@ class SyncEngine @Inject constructor(
                 false
             }
             isConflict(failure) || (!isRetryable(failure)) -> {
-                if (operation == SyncOperation.DELETE) restoreLeaseSnapshot(op)
-                else markLeaseConflict(op, failure.message ?: "Conflicto")
+                when {
+                    operation == SyncOperation.DELETE -> restoreLeaseSnapshot(op)
+                    opDao.hasPendingDeleteForLocal(op.localId) -> opDao.deleteForLocal(op.localId)
+                    else -> markLeaseConflict(op, failure.message ?: "Conflicto")
+                }
                 false
             }
             else -> {
@@ -452,8 +495,7 @@ class SyncEngine @Inject constructor(
             when (operation) {
                 SyncOperation.CREATE -> {
                     val body = json.decodeFromString<TenantWriteDto>(op.payloadJson)
-                    if (!sessionActive(syncSessionId)) return false
-                    opDao.markDispatched(op.id, System.currentTimeMillis())
+                    if (!claimOp(op, syncSessionId)) return false
                     val response = api.createTenant(op.idempotencyKey, body)
                     if (sessionActive(syncSessionId)) persistTenantSuccess(op, response, syncSessionId)
                 }
@@ -463,17 +505,15 @@ class SyncEngine @Inject constructor(
                         markTenantConflict(op, "Inquilino sin server_id para actualizar")
                         return false
                     }
-                    val body = json.decodeFromString<TenantWriteDto>(op.payloadJson)
-                    if (!sessionActive(syncSessionId)) return false
-                    opDao.markDispatched(op.id, System.currentTimeMillis())
+                    val body = json.parseToJsonElement(op.payloadJson).jsonObject
+                    if (!claimOp(op, syncSessionId)) return false
                     val response = api.updateTenant(serverId, body)
                     if (sessionActive(syncSessionId)) persistTenantSuccess(op, response, syncSessionId)
                 }
                 SyncOperation.DELETE -> {
                     val snapshot = json.decodeFromString<TenantDto>(op.payloadJson)
                     val serverId = entity?.serverId ?: op.serverId ?: snapshot.id
-                    if (!sessionActive(syncSessionId)) return false
-                    opDao.markDispatched(op.id, System.currentTimeMillis())
+                    if (!claimOp(op, syncSessionId)) return false
                     api.deleteTenant(serverId)
                     if (sessionActive(syncSessionId)) {
                         db.withTransaction { opDao.deleteIfPayloadMatches(op.id, op.payloadJson) }
@@ -567,8 +607,11 @@ class SyncEngine @Inject constructor(
                 false
             }
             isConflict(failure) || (!isRetryable(failure)) -> {
-                if (operation == SyncOperation.DELETE) restoreTenantSnapshot(op)
-                else markTenantConflict(op, failure.message ?: "Conflicto")
+                when {
+                    operation == SyncOperation.DELETE -> restoreTenantSnapshot(op)
+                    opDao.hasPendingDeleteForLocal(op.localId) -> opDao.deleteForLocal(op.localId)
+                    else -> markTenantConflict(op, failure.message ?: "Conflicto")
+                }
                 false
             }
             else -> {

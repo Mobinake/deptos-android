@@ -12,6 +12,7 @@ import com.deptos.android.data.local.PropertyDao
 import com.deptos.android.data.remote.DeptosApi
 import com.deptos.android.data.remote.dto.PropertyDto
 import com.deptos.android.data.remote.dto.SyncPullRequestDto
+import com.deptos.android.data.remote.dto.SyncPullResponseDto
 import com.deptos.android.domain.model.Property
 import com.deptos.android.domain.model.PropertyDraft
 import com.deptos.android.domain.model.PropertyKind
@@ -26,6 +27,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -80,25 +82,40 @@ class DefaultPropertyRepository @Inject constructor(
                 updatedAt = nowIso(),
             )
             dao.upsert(changed)
-            val payload = json.encodeToString(draft.toWriteDto())
+            val createPayload = json.encodeToString(draft.toWriteDto())
+            val delta = draft.toPatchJson(existing)
             val ops = opDao.opsForLocal(localId)
             val createOp = ops.firstOrNull { it.operation == SyncOperation.CREATE.wire }
             val pending = ops.lastOrNull()
+            val priorPatch = ops.lastOrNull { it.operation == SyncOperation.UPDATE.wire }
+                ?.let { op ->
+                    runCatching { json.parseToJsonElement(op.payloadJson).jsonObject }.getOrNull()
+                }
+            val patchPayload = json.encodeToString(
+                JsonObject.serializer(),
+                mergePatch(priorPatch, delta),
+            )
             if (createOp != null) {
                 opDao.deleteUpdatesForLocal(localId)
                 if (createOp.dispatchedAt == null) {
-                    opDao.replacePayload(createOp.id, payload)
+                    opDao.replacePayload(createOp.id, createPayload)
                 } else {
-                    enqueue(localId, SyncOperation.UPDATE, payload, UUID.randomUUID().toString())
+                    enqueue(localId, SyncOperation.UPDATE, patchPayload, UUID.randomUUID().toString())
                 }
             } else if (pending != null && pending.operation != SyncOperation.DELETE.wire) {
                 opDao.deleteById(pending.id)
-                val operation = if (existing.serverId == null) SyncOperation.CREATE else SyncOperation.UPDATE
-                enqueue(localId, operation, payload, pending.idempotencyKey)
+                if (existing.serverId == null) {
+                    enqueue(localId, SyncOperation.CREATE, createPayload, pending.idempotencyKey)
+                } else {
+                    enqueue(localId, SyncOperation.UPDATE, patchPayload, pending.idempotencyKey)
+                }
             } else {
                 if (pending != null) opDao.deleteForLocal(localId)
-                val operation = if (existing.serverId == null) SyncOperation.CREATE else SyncOperation.UPDATE
-                enqueue(localId, operation, payload, UUID.randomUUID().toString())
+                if (existing.serverId == null) {
+                    enqueue(localId, SyncOperation.CREATE, createPayload, UUID.randomUUID().toString())
+                } else {
+                    enqueue(localId, SyncOperation.UPDATE, patchPayload, UUID.randomUUID().toString())
+                }
             }
             changed
         }
@@ -178,12 +195,26 @@ class DefaultPropertyRepository @Inject constructor(
         if (sessionTokens.sessionId != sessionId) return@localCall
         val response = api.syncPull(SyncPullRequestDto(since = since))
         if (sessionTokens.sessionId != sessionId) return@localCall
-        response.properties.forEach { dto ->
-            if (sessionTokens.sessionId != sessionId) return@localCall
+        applyPropertyPull(response, sessionId, generation)
+    }
+
+    override suspend fun applyPull(response: SyncPullResponseDto): Result<Unit> = localCall {
+        val sessionId = sessionTokens.sessionId
+        val generation = syncState.generation()
+        applyPropertyPull(response, sessionId, generation)
+    }
+
+    private suspend fun applyPropertyPull(
+        response: SyncPullResponseDto,
+        sessionId: Long,
+        generation: Long,
+    ) {
+        for (dto in response.properties) {
+            if (sessionTokens.sessionId != sessionId) return
             upsertFromServer(dto, sessionId)
         }
         if (response.removedPropertyIds.isNotEmpty()) {
-            if (sessionTokens.sessionId != sessionId) return@localCall
+            if (sessionTokens.sessionId != sessionId) return
             db.withTransaction {
                 if (sessionTokens.sessionId != sessionId) return@withTransaction
                 response.removedPropertyIds.forEach { serverId -> removePulled(serverId) }

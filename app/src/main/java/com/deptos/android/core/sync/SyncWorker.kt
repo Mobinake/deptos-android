@@ -1,6 +1,7 @@
 package com.deptos.android.core.sync
 
 import android.content.Context
+import android.util.Log
 import androidx.hilt.work.HiltWorker
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
@@ -31,6 +32,7 @@ class SyncWorker @AssistedInject constructor(
     companion object {
         const val NAME = "deptos-sync"
         const val PERIODIC_NAME = "deptos-sync-periodic"
+        const val TAG = "SyncScheduler"
     }
 }
 
@@ -50,7 +52,8 @@ class SyncScheduler @Inject constructor(
                 .build()
             WorkManager.getInstance(context)
                 .enqueueUniqueWork(SyncWorker.NAME, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            Log.w(SyncWorker.TAG, "No se pudo programar el sync", error)
         }
     }
 

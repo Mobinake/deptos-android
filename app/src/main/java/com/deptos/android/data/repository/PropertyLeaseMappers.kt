@@ -15,6 +15,8 @@ import com.deptos.android.domain.model.PropertyKind
 import com.deptos.android.domain.model.SyncStatus
 import java.time.Instant
 import java.time.format.DateTimeFormatter
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
 
 internal fun nowIso(): String = DateTimeFormatter.ISO_INSTANT.format(Instant.now())
 
@@ -92,6 +94,39 @@ internal fun PropertyDraft.applyTo(existing: PropertyEntity): PropertyEntity = e
     country = country.cleanOrNull(),
     price = price.cleanOrNull(),
 )
+
+internal fun PropertyDraft.toPatchJson(existing: PropertyEntity): JsonObject {
+    val current = existing.toWriteDto()
+    val next = toWriteDto()
+    return buildJsonObject {
+        putDiffValue("name", current.name, next.name)
+        putDiffValue("type", current.type, next.type)
+        putDiff("description", current.description, next.description)
+        putDiff("surface", current.surface, next.surface)
+        putDiff("phone", current.phone, next.phone)
+        putDiff("digicode", current.digicode, next.digicode)
+        putDiff("street1", current.street1, next.street1)
+        putDiff("street2", current.street2, next.street2)
+        putDiff("zip_code", current.zipCode, next.zipCode)
+        putDiff("city", current.city, next.city)
+        putDiff("state", current.state, next.state)
+        putDiff("country", current.country, next.country)
+        putDiff("price", current.price, next.price)
+    }
+}
+
+internal fun LeaseDraft.toPatchJson(existing: LeaseEntity): JsonObject {
+    val current = existing.toWriteDto()
+    val next = toWriteDto()
+    return buildJsonObject {
+        putDiffValue("name", current.name, next.name)
+        putDiff("description", current.description, next.description)
+        putDiff("number_of_terms", current.numberOfTerms, next.numberOfTerms)
+        putDiff("time_range", current.timeRange, next.timeRange)
+        putDiff("active", current.active, next.active)
+        putDiff("auto_renew", current.autoRenew, next.autoRenew)
+    }
+}
 
 internal fun PropertyDraft.toWriteDto(): PropertyWriteDto = PropertyWriteDto(
     name = name.trim(),
