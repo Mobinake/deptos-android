@@ -15,6 +15,9 @@ data object PropertiesRoute
 data object LeasesRoute
 
 @Serializable
+data object TenantsRoute
+
+@Serializable
 data object OrganizationRoute
 
 @Serializable

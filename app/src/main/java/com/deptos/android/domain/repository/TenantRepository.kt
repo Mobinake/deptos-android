@@ -1,0 +1,28 @@
+package com.deptos.android.domain.repository
+
+import com.deptos.android.domain.model.SecurityDeposit
+import com.deptos.android.domain.model.SecurityDepositDraft
+import com.deptos.android.domain.model.Tenant
+import com.deptos.android.domain.model.TenantDraft
+import com.deptos.android.domain.model.TenantStatus
+import kotlinx.coroutines.flow.Flow
+
+interface TenantRepository {
+    fun observeTenants(query: String = "", status: TenantStatus? = null): Flow<List<Tenant>>
+
+    fun observeTenant(localId: String): Flow<Tenant?>
+
+    suspend fun create(draft: TenantDraft): Result<Tenant>
+
+    suspend fun update(localId: String, draft: TenantDraft): Result<Tenant>
+
+    suspend fun delete(localId: String): Result<Unit>
+
+    suspend fun retryConflict(localId: String): Result<Unit>
+
+    suspend fun addDeposit(tenantLocalId: String, draft: SecurityDepositDraft): Result<SecurityDeposit>
+
+    suspend fun renew(tenantLocalId: String): Result<Tenant>
+
+    suspend fun pullDelta(): Result<Unit>
+}

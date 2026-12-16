@@ -1,0 +1,311 @@
+package com.deptos.android.feature.tenants
+
+import androidx.lifecycle.SavedStateHandle
+import app.cash.turbine.test
+import com.deptos.android.core.network.ApiFailure
+import com.deptos.android.core.session.SessionState
+import com.deptos.android.domain.model.PaymentType
+import com.deptos.android.domain.model.SecurityDepositDraft
+import com.deptos.android.domain.model.SecurityDepositKind
+import com.deptos.android.domain.model.SyncStatus
+import com.deptos.android.domain.model.TenantStatus
+import com.deptos.android.testing.FakeAuthGateway
+import com.deptos.android.testing.FakeLeaseRepository
+import com.deptos.android.testing.FakePropertyRepository
+import com.deptos.android.testing.FakeTenantRepository
+import com.deptos.android.testing.collaboratorUser
+import com.deptos.android.testing.ownerUser
+import com.deptos.android.testing.sampleLease
+import com.deptos.android.testing.sampleProperty
+import com.deptos.android.testing.sampleTenant
+import com.deptos.android.testing.testJson
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class TenantsViewModelTest {
+    private val dispatcher = UnconfinedTestDispatcher()
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(dispatcher)
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    private fun viewModel(
+        repository: FakeTenantRepository,
+        state: SessionState = SessionState.LoggedIn(ownerUser()),
+        handle: SavedStateHandle = SavedStateHandle(),
+    ) = TenantsViewModel(
+        repository = repository,
+        leaseRepository = FakeLeaseRepository(listOf(sampleLease(serverId = 3, name = "Mensual"))),
+        propertyRepository = FakePropertyRepository(listOf(sampleProperty(serverId = 5, name = "Depto Centro"))),
+        auth = FakeAuthGateway(initialState = state),
+        savedStateHandle = handle,
+        json = testJson,
+    )
+
+    private fun validForm() = TenantForm(
+        name = "Inquilino Centro",
+        leaseId = "3",
+        beginDate = "2026-01-01",
+        endDate = "2026-12-31",
+        contacts = listOf(TenantContactForm(name = "Contacto Uno", phone1 = "0981")),
+        properties = listOf(
+            TenantPropertyForm(
+                propertyId = "5",
+                rent = "1500000.00",
+                expenses = listOf(ExpenseForm(title = "Expensas", amount = "100000.00")),
+            ),
+        ),
+    )
+
+    @Test
+    fun `observa inquilinos y filtra por busqueda y estado con Turbine`() = runTest {
+        val repository = FakeTenantRepository(
+            listOf(
+                sampleTenant(localId = "t1", name = "Ana Activa", status = TenantStatus.ACTIVE),
+                sampleTenant(localId = "t2", name = "Bruno Terminado", status = TenantStatus.TERMINATED),
+            ),
+        )
+        val viewModel = viewModel(repository)
+
+        viewModel.uiState.test {
+            val state = awaitItem()
+            assertFalse(state.loading)
+            assertEquals(2, state.tenants.size)
+            assertTrue(state.canWrite)
+        }
+
+        viewModel.onQueryChange("bruno")
+        viewModel.uiState.test {
+            val state = awaitItem()
+            assertEquals("bruno", state.query)
+            assertEquals(listOf("t2"), state.tenants.map { it.localId })
+        }
+
+        viewModel.onQueryChange("")
+        viewModel.onStatusFilterChange(TenantStatus.ACTIVE)
+        viewModel.uiState.test {
+            val state = awaitItem()
+            assertEquals(TenantStatus.ACTIVE, state.statusFilter)
+            assertEquals(listOf("t1"), state.tenants.map { it.localId })
+        }
+    }
+
+    @Test
+    fun `validar formulario no llama al repositorio y guardar crea borrador completo`() = runTest {
+        val repository = FakeTenantRepository()
+        val viewModel = viewModel(repository)
+
+        viewModel.openCreateForm()
+        viewModel.onFormChange(TenantForm(name = " ", leaseId = "", beginDate = "2026-13-01", endDate = "2026-01-01"))
+        viewModel.submit()
+
+        assertTrue(repository.created.isEmpty())
+        val invalid = viewModel.uiState.value
+        assertTrue(invalid.nameError)
+        assertTrue(invalid.leaseError)
+        assertTrue(invalid.datesError)
+        assertTrue(invalid.propertiesError)
+
+        viewModel.onFormChange(validForm())
+        viewModel.submit()
+
+        val draft = repository.created.single()
+        assertEquals("Inquilino Centro", draft.name)
+        assertEquals(3, draft.leaseId)
+        assertEquals("2026-01-01", draft.beginDate)
+        assertEquals(listOf("Contacto Uno"), draft.contacts.map { it.name })
+        assertEquals(listOf(5), draft.properties.map { it.propertyId })
+        assertEquals("100000.00", draft.properties.single().expenses.single().amount)
+        assertFalse(viewModel.uiState.value.formVisible)
+        assertNull(viewModel.uiState.value.editingLocalId)
+    }
+
+    @Test
+    fun `el formulario sobrevive a process death con SavedStateHandle`() = runTest {
+        val repository = FakeTenantRepository()
+        val handle = SavedStateHandle()
+        val first = viewModel(repository, handle = handle)
+        first.openCreateForm()
+        first.onFormChange(
+            validForm().copy(name = "Borrador", contacts = listOf(TenantContactForm(name = "Contacto"))),
+        )
+
+        val recreated = viewModel(repository, handle = handle)
+
+        assertTrue(recreated.uiState.value.formVisible)
+        assertEquals("Borrador", recreated.uiState.value.form.name)
+        assertEquals("3", recreated.uiState.value.form.leaseId)
+        assertEquals(listOf("Contacto"), recreated.uiState.value.form.contacts.map { it.name })
+    }
+
+    @Test
+    fun `el colaborador sin tenant_write no puede crear ni guardar`() = runTest {
+        val repository = FakeTenantRepository(listOf(sampleTenant(localId = "t1")))
+        val viewModel = viewModel(repository, state = SessionState.LoggedIn(collaboratorUser()))
+
+        viewModel.openCreateForm()
+        viewModel.onFormChange(validForm())
+        viewModel.submit()
+
+        assertFalse(viewModel.uiState.value.canWrite)
+        assertFalse(viewModel.uiState.value.formVisible)
+        assertTrue(repository.created.isEmpty())
+    }
+
+    @Test
+    fun `detalle permite editar y eliminar inquilino`() = runTest {
+        val tenant = sampleTenant(localId = "t1", serverId = 5, name = "Original")
+        val repository = FakeTenantRepository(listOf(tenant))
+        val viewModel = viewModel(repository)
+
+        viewModel.openDetail("t1")
+        assertEquals("Original", viewModel.uiState.value.detail?.name)
+
+        viewModel.openEditForm(tenant)
+        assertEquals("Original", viewModel.uiState.value.form.name)
+        viewModel.onFormChange(viewModel.uiState.value.form.copy(name = "Renombrado"))
+        viewModel.submit()
+
+        assertEquals("t1", repository.updated.single().first)
+        assertEquals("Renombrado", repository.updated.single().second.name)
+
+        viewModel.openDetail("t1")
+        viewModel.deleteTenant("t1")
+
+        assertEquals(listOf("t1"), repository.deleted)
+        assertNull(viewModel.uiState.value.detailLocalId)
+    }
+
+    @Test
+    fun `renovar exige confirmacion y luego llama al repositorio`() = runTest {
+        val repository = FakeTenantRepository(listOf(sampleTenant(localId = "t1", serverId = 21, renewalCount = 0)))
+        val viewModel = viewModel(repository)
+        viewModel.openDetail("t1")
+
+        viewModel.requestRenew("t1")
+        assertEquals("t1", viewModel.uiState.value.pendingRenewLocalId)
+        assertTrue(repository.renewed.isEmpty())
+
+        viewModel.confirmRenew()
+
+        assertEquals(listOf("t1"), repository.renewed)
+        assertNull(viewModel.uiState.value.pendingRenewLocalId)
+        assertFalse(viewModel.uiState.value.renewing)
+        assertEquals(1, viewModel.uiState.value.detail?.renewalCount)
+    }
+
+    @Test
+    fun `cancelar confirmacion de renovacion no llama al repositorio`() = runTest {
+        val repository = FakeTenantRepository(listOf(sampleTenant(localId = "t1", serverId = 21)))
+        val viewModel = viewModel(repository)
+        viewModel.openDetail("t1")
+
+        viewModel.requestRenew("t1")
+        viewModel.cancelRenew()
+
+        assertNull(viewModel.uiState.value.pendingRenewLocalId)
+        assertTrue(repository.renewed.isEmpty())
+    }
+
+    @Test
+    fun `error 409 al renovar queda en el estado`() = runTest {
+        val repository = FakeTenantRepository(listOf(sampleTenant(localId = "t1", serverId = 21)))
+        repository.renewResult = Result.failure(
+            ApiFailure.Conflict("El inquilino está terminado", "TENANT_TERMINATED"),
+        )
+        val viewModel = viewModel(repository)
+        viewModel.openDetail("t1")
+
+        viewModel.requestRenew("t1")
+        viewModel.confirmRenew()
+
+        val error = viewModel.uiState.value.error
+        assertTrue(error is ApiFailure.Conflict)
+        assertEquals("TENANT_TERMINATED", (error as ApiFailure.Conflict).code)
+        assertFalse(viewModel.uiState.value.renewing)
+    }
+
+    @Test
+    fun `error 409 al agregar deposito queda en el estado y el exito registra borrador`() = runTest {
+        val repository = FakeTenantRepository(listOf(sampleTenant(localId = "t1", serverId = 21)))
+        repository.addDepositResult = Result.failure(
+            ApiFailure.Conflict("El reintegro supera el saldo", "DEPOSIT_REFUND_EXCEEDS_BALANCE"),
+        )
+        val viewModel = viewModel(repository)
+        viewModel.openDetail("t1")
+        val draft = SecurityDepositDraft(
+            kind = SecurityDepositKind.REFUND,
+            amount = "500000.00",
+            date = "2026-06-01",
+            paymentType = PaymentType.CASH,
+        )
+
+        viewModel.addDeposit("t1", draft)
+
+        val error = viewModel.uiState.value.error
+        assertTrue(error is ApiFailure.Conflict)
+        assertEquals("DEPOSIT_REFUND_EXCEEDS_BALANCE", (error as ApiFailure.Conflict).code)
+        assertFalse(viewModel.uiState.value.depositSaving)
+        assertEquals("t1", repository.deposits.single().first)
+
+        repository.addDepositResult = null
+        viewModel.clearError()
+        viewModel.addDeposit("t1", draft)
+
+        assertNull(viewModel.uiState.value.error)
+        assertEquals(1, viewModel.uiState.value.detail?.deposits?.size)
+    }
+
+    @Test
+    fun `deposito con importe o fecha invalidos no llama al repositorio`() = runTest {
+        val repository = FakeTenantRepository(listOf(sampleTenant(localId = "t1", serverId = 21)))
+        val viewModel = viewModel(repository)
+        viewModel.openDetail("t1")
+
+        viewModel.addDeposit(
+            "t1",
+            SecurityDepositDraft(
+                kind = SecurityDepositKind.ENTRY,
+                amount = "abc",
+                date = "2026-99-99",
+                paymentType = PaymentType.CASH,
+            ),
+        )
+
+        assertTrue(viewModel.uiState.value.error is ApiFailure.Validation)
+        assertTrue(repository.deposits.isEmpty())
+    }
+
+    @Test
+    fun `conflicto de sync se muestra y reintentar lo notifica al repositorio`() = runTest {
+        val conflicted = sampleTenant(localId = "t1", syncStatus = SyncStatus.FAILED_CONFLICT)
+        val repository = FakeTenantRepository(listOf(conflicted))
+        val viewModel = viewModel(repository)
+
+        viewModel.openDetail("t1")
+        assertEquals(SyncStatus.FAILED_CONFLICT, viewModel.uiState.value.detail?.syncStatus)
+
+        viewModel.retryConflict("t1")
+
+        assertEquals(listOf("t1"), repository.retried)
+        assertEquals(SyncStatus.PENDING_CREATE, viewModel.uiState.value.detail?.syncStatus)
+    }
+}

@@ -10,6 +10,10 @@ import com.deptos.android.data.remote.dto.MemberDto
 import com.deptos.android.data.remote.dto.PageDto
 import com.deptos.android.data.remote.dto.PropertyDto
 import com.deptos.android.data.remote.dto.PropertyWriteDto
+import com.deptos.android.data.remote.dto.SecurityDepositCreateDto
+import com.deptos.android.data.remote.dto.SecurityDepositDto
+import com.deptos.android.data.remote.dto.TenantDto
+import com.deptos.android.data.remote.dto.TenantWriteDto
 import com.deptos.android.data.remote.dto.RealmDto
 import com.deptos.android.data.remote.dto.RealmUpdateDto
 import com.deptos.android.data.remote.dto.RefreshRequestDto
@@ -112,4 +116,37 @@ interface DeptosApi {
 
     @DELETE("api/v1/leases/{id}")
     suspend fun deleteLease(@Path("id") id: Int)
+
+    @GET("api/v1/tenants")
+    suspend fun tenants(
+        @Query("limit") limit: Int = 200,
+        @Query("offset") offset: Int = 0,
+        @Query("q") q: String? = null,
+        @Query("status") status: String? = null,
+        @Query("updated_since") updatedSince: String? = null,
+    ): PageDto<TenantDto>
+
+    @POST("api/v1/tenants")
+    suspend fun createTenant(
+        @Header("Idempotency-Key") idempotencyKey: String,
+        @Body body: TenantWriteDto,
+    ): TenantDto
+
+    @PATCH("api/v1/tenants/{id}")
+    suspend fun updateTenant(
+        @Path("id") id: Int,
+        @Body body: TenantWriteDto,
+    ): TenantDto
+
+    @DELETE("api/v1/tenants/{id}")
+    suspend fun deleteTenant(@Path("id") id: Int)
+
+    @POST("api/v1/tenants/{id}/deposits")
+    suspend fun addDeposit(
+        @Path("id") id: Int,
+        @Body body: SecurityDepositCreateDto,
+    ): SecurityDepositDto
+
+    @POST("api/v1/tenants/{id}/renew")
+    suspend fun renewTenant(@Path("id") id: Int): TenantDto
 }

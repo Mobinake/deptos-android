@@ -28,12 +28,24 @@ import com.deptos.android.domain.model.Property
 import com.deptos.android.domain.model.PropertyDraft
 import com.deptos.android.domain.model.PropertyKind
 import com.deptos.android.domain.model.RealmRole
+import com.deptos.android.domain.model.SecurityDeposit
+import com.deptos.android.domain.model.SecurityDepositDraft
+import com.deptos.android.domain.model.SecurityDepositKind
 import com.deptos.android.domain.model.SyncEntityType
 import com.deptos.android.domain.model.SyncStatus
+import com.deptos.android.domain.model.Tenant
+import com.deptos.android.domain.model.TenantContact
+import com.deptos.android.domain.model.TenantContactDraft
+import com.deptos.android.domain.model.TenantDraft
+import com.deptos.android.domain.model.TenantProperty
+import com.deptos.android.domain.model.TenantPropertyDraft
+import com.deptos.android.domain.model.TenantStatus
+import com.deptos.android.domain.model.PaymentType
 import com.deptos.android.domain.model.UserAccount
 import com.deptos.android.domain.repository.LeaseRepository
 import com.deptos.android.domain.repository.PropertyRepository
 import com.deptos.android.domain.repository.RealmRepository
+import com.deptos.android.domain.repository.TenantRepository
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
@@ -192,7 +204,12 @@ fun collaboratorUser(id: Int = 2, realmId: Int = 10): UserAccount = UserAccount(
     lastname = "Org",
     realmId = realmId,
     role = RealmRole.COLLABORATOR,
-    permissions = setOf(Permissions.REALM_VIEW, Permissions.PROPERTY_VIEW, Permissions.LEASE_VIEW),
+    permissions = setOf(
+        Permissions.REALM_VIEW,
+        Permissions.PROPERTY_VIEW,
+        Permissions.LEASE_VIEW,
+        Permissions.TENANT_VIEW,
+    ),
 )
 
 class FakeAuthGateway(
@@ -559,6 +576,233 @@ class FakeLeaseRepository(initial: List<Lease> = emptyList()) : LeaseRepository 
             }
         }
         return Result.success(Unit)
+    }
+
+    override suspend fun pullDelta(): Result<Unit> = Result.success(Unit)
+}
+
+fun sampleTenant(
+    localId: String = "tenant-" + UUID.randomUUID().toString().take(8),
+    serverId: Int? = null,
+    reference: String? = null,
+    leaseId: Int = 3,
+    name: String = "Inquilino " + UUID.randomUUID().toString().take(4),
+    isCompany: Boolean = false,
+    company: String? = null,
+    beginDate: String = "2026-01-01",
+    endDate: String = "2026-12-31",
+    status: TenantStatus = TenantStatus.ACTIVE,
+    depositBalance: String = "0.00",
+    renewalCount: Int = 0,
+    contacts: List<TenantContact> = emptyList(),
+    properties: List<TenantProperty> = listOf(
+        TenantProperty(propertyId = 5, rent = "1500000.00"),
+    ),
+    deposits: List<SecurityDeposit> = emptyList(),
+    syncStatus: SyncStatus = SyncStatus.SYNCED,
+): Tenant = Tenant(
+    localId = localId,
+    serverId = serverId,
+    reference = reference,
+    leaseId = leaseId,
+    name = name,
+    isCompany = isCompany,
+    company = company,
+    beginDate = beginDate,
+    endDate = endDate,
+    status = status,
+    depositBalance = depositBalance,
+    renewalCount = renewalCount,
+    contacts = contacts,
+    properties = properties,
+    deposits = deposits,
+    syncStatus = syncStatus,
+)
+
+fun sampleTenantDraft(
+    name: String = "Inquilino " + UUID.randomUUID().toString().take(4),
+    leaseId: Int = 3,
+    reference: String? = null,
+    beginDate: String = "2026-01-01",
+    endDate: String = "2026-12-31",
+    contacts: List<TenantContactDraft> = listOf(TenantContactDraft(name = "Contacto Principal")),
+    properties: List<TenantPropertyDraft> = listOf(
+        TenantPropertyDraft(propertyId = 5, rent = "1500000.00"),
+    ),
+): TenantDraft = TenantDraft(
+    reference = reference,
+    leaseId = leaseId,
+    name = name,
+    beginDate = beginDate,
+    endDate = endDate,
+    contacts = contacts,
+    properties = properties,
+)
+
+class FakeTenantRepository(initial: List<Tenant> = emptyList()) : TenantRepository {
+    private val items = MutableStateFlow(initial)
+    val created = mutableListOf<TenantDraft>()
+    val updated = mutableListOf<Pair<String, TenantDraft>>()
+    val deleted = mutableListOf<String>()
+    val retried = mutableListOf<String>()
+    val deposits = mutableListOf<Pair<String, SecurityDepositDraft>>()
+    val renewed = mutableListOf<String>()
+    var createResult: Result<Tenant>? = null
+    var updateResult: Result<Tenant>? = null
+    var deleteResult: Result<Unit>? = null
+    var retryResult: Result<Unit>? = null
+    var addDepositResult: Result<SecurityDeposit>? = null
+    var renewResult: Result<Tenant>? = null
+    var createGate: CompletableDeferred<Unit>? = null
+    var updateGate: CompletableDeferred<Unit>? = null
+    var deleteGate: CompletableDeferred<Unit>? = null
+    var renewGate: CompletableDeferred<Unit>? = null
+    var depositGate: CompletableDeferred<Unit>? = null
+
+    override fun observeTenants(query: String, status: TenantStatus?): Flow<List<Tenant>> =
+        items.map { list ->
+            list.filter { tenant ->
+                val matchesQuery = query.isBlank() ||
+                    tenant.name.contains(query, ignoreCase = true) ||
+                    tenant.reference.orEmpty().contains(query, ignoreCase = true) ||
+                    tenant.company.orEmpty().contains(query, ignoreCase = true) ||
+                    tenant.city.orEmpty().contains(query, ignoreCase = true)
+                val matchesStatus = status == null || tenant.status == status
+                matchesQuery && matchesStatus
+            }
+        }
+
+    override fun observeTenant(localId: String): Flow<Tenant?> =
+        items.map { list -> list.firstOrNull { it.localId == localId } }
+
+    override suspend fun create(draft: TenantDraft): Result<Tenant> {
+        created += draft
+        createGate?.await()
+        createResult?.let { return it }
+        val entity = Tenant(
+            localId = "tenant-" + UUID.randomUUID().toString().take(8),
+            reference = draft.reference,
+            leaseId = draft.leaseId,
+            name = draft.name,
+            isCompany = draft.isCompany,
+            company = draft.company,
+            beginDate = draft.beginDate,
+            endDate = draft.endDate,
+            isVat = draft.isVat,
+            vatRatio = draft.vatRatio,
+            discount = draft.discount,
+            contacts = draft.contacts.map { TenantContact(name = it.name, email = it.email) },
+            properties = draft.properties.map {
+                TenantProperty(
+                    propertyId = it.propertyId,
+                    rent = it.rent,
+                    expenses = it.expenses,
+                    entryDate = it.entryDate,
+                    exitDate = it.exitDate,
+                )
+            },
+            syncStatus = SyncStatus.PENDING_CREATE,
+        )
+        items.value = items.value + entity
+        return Result.success(entity)
+    }
+
+    override suspend fun update(localId: String, draft: TenantDraft): Result<Tenant> {
+        updated += localId to draft
+        updateGate?.await()
+        updateResult?.let { return it }
+        val existing = items.value.firstOrNull { it.localId == localId }
+            ?: return Result.failure(com.deptos.android.core.network.ApiFailure.NotFound())
+        val updatedEntity = existing.copy(
+            reference = draft.reference,
+            leaseId = draft.leaseId,
+            name = draft.name,
+            isCompany = draft.isCompany,
+            company = draft.company,
+            beginDate = draft.beginDate,
+            endDate = draft.endDate,
+            isVat = draft.isVat,
+            vatRatio = draft.vatRatio,
+            discount = draft.discount,
+            contacts = draft.contacts.map { TenantContact(name = it.name, email = it.email) },
+            properties = draft.properties.map {
+                TenantProperty(
+                    propertyId = it.propertyId,
+                    rent = it.rent,
+                    expenses = it.expenses,
+                    entryDate = it.entryDate,
+                    exitDate = it.exitDate,
+                )
+            },
+            syncStatus = if (existing.syncStatus == SyncStatus.FAILED_CONFLICT) {
+                SyncStatus.FAILED_CONFLICT
+            } else {
+                SyncStatus.PENDING_UPDATE
+            },
+        )
+        items.value = items.value.map { if (it.localId == localId) updatedEntity else it }
+        return Result.success(updatedEntity)
+    }
+
+    override suspend fun delete(localId: String): Result<Unit> {
+        deleted += localId
+        deleteGate?.await()
+        deleteResult?.let { return it }
+        items.value = items.value.filterNot { it.localId == localId }
+        return Result.success(Unit)
+    }
+
+    override suspend fun retryConflict(localId: String): Result<Unit> {
+        retried += localId
+        retryResult?.let { return it }
+        items.value = items.value.map {
+            if (it.localId == localId) {
+                it.copy(
+                    syncStatus = if (it.serverId == null) SyncStatus.PENDING_CREATE else SyncStatus.PENDING_UPDATE,
+                )
+            } else {
+                it
+            }
+        }
+        return Result.success(Unit)
+    }
+
+    override suspend fun addDeposit(
+        tenantLocalId: String,
+        draft: SecurityDepositDraft,
+    ): Result<SecurityDeposit> {
+        deposits += tenantLocalId to draft
+        depositGate?.await()
+        addDepositResult?.let { return it }
+        val existing = items.value.firstOrNull { it.localId == tenantLocalId }
+            ?: return Result.failure(com.deptos.android.core.network.ApiFailure.NotFound())
+        val created = SecurityDeposit(
+            id = 900 + existing.deposits.size,
+            kind = draft.kind,
+            amount = draft.amount,
+            date = draft.date,
+            paymentType = draft.paymentType,
+            reference = draft.reference,
+        )
+        items.value = items.value.map {
+            if (it.localId == tenantLocalId) it.copy(deposits = it.deposits + created) else it
+        }
+        return Result.success(created)
+    }
+
+    override suspend fun renew(tenantLocalId: String): Result<Tenant> {
+        renewed += tenantLocalId
+        renewGate?.await()
+        renewResult?.let { return it }
+        val existing = items.value.firstOrNull { it.localId == tenantLocalId }
+            ?: return Result.failure(com.deptos.android.core.network.ApiFailure.NotFound())
+        val renewedTenant = existing.copy(
+            renewalCount = existing.renewalCount + 1,
+            status = TenantStatus.ACTIVE,
+            syncStatus = SyncStatus.SYNCED,
+        )
+        items.value = items.value.map { if (it.localId == tenantLocalId) renewedTenant else it }
+        return Result.success(renewedTenant)
     }
 
     override suspend fun pullDelta(): Result<Unit> = Result.success(Unit)

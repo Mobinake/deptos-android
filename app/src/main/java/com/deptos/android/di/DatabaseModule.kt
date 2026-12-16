@@ -8,6 +8,7 @@ import com.deptos.android.data.local.LeaseDao
 import com.deptos.android.data.local.PendingSyncOpDao
 import com.deptos.android.data.local.PropertyDao
 import com.deptos.android.data.local.RealmDao
+import com.deptos.android.data.local.TenantDao
 import com.deptos.android.data.local.UserSessionDao
 import dagger.Module
 import dagger.Provides
@@ -23,7 +24,7 @@ object DatabaseModule {
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): DeptosDatabase =
         Room.databaseBuilder(context, DeptosDatabase::class.java, "deptos.db")
-            .addMigrations(DatabaseMigrations.MIGRATION_1_2)
+            .addMigrations(DatabaseMigrations.MIGRATION_1_2, DatabaseMigrations.MIGRATION_2_3)
             .build()
 
     @Provides
@@ -40,4 +41,7 @@ object DatabaseModule {
 
     @Provides
     fun providePendingSyncOpDao(db: DeptosDatabase): PendingSyncOpDao = db.pendingSyncOpDao()
+
+    @Provides
+    fun provideTenantDao(db: DeptosDatabase): TenantDao = db.tenantDao()
 }

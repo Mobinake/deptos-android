@@ -28,6 +28,7 @@ class NavSectionTest {
         assertFalse(sections.contains(NavSection.ACCESS))
         assertTrue(sections.contains(NavSection.PROPERTIES))
         assertTrue(sections.contains(NavSection.LEASES))
+        assertTrue(sections.contains(NavSection.TENANTS))
         assertTrue(sections.contains(NavSection.SETTINGS))
     }
 
@@ -49,6 +50,19 @@ class NavSectionTest {
         val user = UserAccount(id = 4, email = "solo-ajustes@deptos.test", role = RealmRole.COLLABORATOR)
 
         assertEquals(listOf(NavSection.SETTINGS), visibleSections(user))
+    }
+
+    @Test
+    fun `inquilinos requiere el permiso tenant_view`() {
+        val user = UserAccount(
+            id = 5,
+            email = "inquilinos@deptos.test",
+            role = RealmRole.COLLABORATOR,
+            permissions = setOf(Permissions.PROPERTY_VIEW),
+        )
+
+        assertFalse(NavSection.TENANTS.isVisibleFor(user))
+        assertTrue(NavSection.TENANTS.isVisibleFor(collaboratorUser()))
     }
 
     @Test

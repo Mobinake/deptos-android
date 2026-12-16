@@ -26,5 +26,6 @@ class RoomSessionLocalStore @Inject constructor(
     override suspend fun clearLocalData() {
         database.userSessionDao().clear()
         database.realmDao().clear()
+        database.tenantDao().clear()
     }
 }

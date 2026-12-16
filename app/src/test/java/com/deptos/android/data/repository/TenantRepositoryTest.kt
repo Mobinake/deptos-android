@@ -1,0 +1,493 @@
+package com.deptos.android.data.repository
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.deptos.android.core.network.ApiFailure
+import com.deptos.android.data.local.DeptosDatabase
+import com.deptos.android.data.local.SecurityDepositEntity
+import com.deptos.android.data.local.TenantContactEntity
+import com.deptos.android.data.local.TenantEntity
+import com.deptos.android.data.local.TenantPropertyEntity
+import com.deptos.android.domain.model.Expense
+import com.deptos.android.domain.model.PaymentType
+import com.deptos.android.domain.model.SecurityDepositDraft
+import com.deptos.android.domain.model.SecurityDepositKind
+import com.deptos.android.domain.model.SyncEntityType
+import com.deptos.android.domain.model.SyncStatus
+import com.deptos.android.domain.model.TenantContactDraft
+import com.deptos.android.domain.model.TenantDraft
+import com.deptos.android.domain.model.TenantPropertyDraft
+import com.deptos.android.domain.model.TenantStatus
+import com.deptos.android.testing.MemorySyncStateStorage
+import com.deptos.android.testing.RecordingSyncTrigger
+import com.deptos.android.testing.bodyText
+import com.deptos.android.testing.deptosApi
+import com.deptos.android.testing.errorJson
+import com.deptos.android.testing.jsonHeaders
+import com.deptos.android.testing.tenantJson
+import com.deptos.android.testing.tenantPageJson
+import com.deptos.android.testing.testJson
+import java.util.UUID
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class TenantRepositoryTest {
+    private lateinit var server: MockWebServer
+    private lateinit var database: DeptosDatabase
+    private lateinit var repository: DefaultTenantRepository
+    private val trigger = RecordingSyncTrigger()
+    private val syncState = MemorySyncStateStorage()
+
+    @Before
+    fun setUp() {
+        server = MockWebServer()
+        server.start()
+        val context: Context = ApplicationProvider.getApplicationContext()
+        database = Room.inMemoryDatabaseBuilder(context, DeptosDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        repository = DefaultTenantRepository(
+            api = deptosApi(server.url("/")),
+            db = database,
+            dao = database.tenantDao(),
+            opDao = database.pendingSyncOpDao(),
+            syncState = syncState,
+            syncTrigger = trigger,
+            json = testJson,
+        )
+    }
+
+    @After
+    fun tearDown() {
+        database.close()
+        runCatching { server.close() }
+    }
+
+    private fun seedTenant(
+        localId: String,
+        serverId: Int?,
+        name: String = "Inquilino",
+        syncStatus: String = SyncStatus.SYNCED.wire,
+        contacts: List<TenantContactEntity> = emptyList(),
+        properties: List<TenantPropertyEntity> = emptyList(),
+        deposits: List<SecurityDepositEntity> = emptyList(),
+    ) = runBlocking {
+        database.tenantDao().replaceWithChildren(
+            entity = TenantEntity(
+                localId = localId,
+                serverId = serverId,
+                reference = "REF",
+                leaseId = 3,
+                name = name,
+                beginDate = "2026-01-01",
+                endDate = "2026-12-31",
+                status = TenantStatus.ACTIVE.wire,
+                depositBalance = "0.00",
+                syncStatus = syncStatus,
+                createdAt = "2026-12-01T10:00:00Z",
+                updatedAt = "2026-12-01T10:00:00Z",
+            ),
+            contacts = contacts,
+            properties = properties,
+            deposits = deposits,
+        )
+    }
+
+    @Test
+    fun `crear offline guarda padre e hijos en Room encola CREATE y programa sync`() = runBlocking {
+        val draft = TenantDraft(
+            reference = "REF-1",
+            leaseId = 3,
+            name = "Inquilino Centro",
+            isCompany = true,
+            company = "Empresa SA",
+            beginDate = "2026-01-01",
+            endDate = "2026-12-31",
+            isVat = true,
+            vatRatio = "10.00",
+            discount = "50000.00",
+            expectedSecurityDeposit = "1500000.00",
+            contacts = listOf(
+                TenantContactDraft(name = "Contacto Uno", email = "uno@deptos.test", phone1 = "0981"),
+            ),
+            properties = listOf(
+                TenantPropertyDraft(
+                    propertyId = 5,
+                    rent = "1500000.00",
+                    expenses = listOf(Expense(title = "Expensas", amount = "100000.00")),
+                    entryDate = "2026-01-01",
+                ),
+            ),
+        )
+
+        val created = repository.create(draft).getOrThrow()
+
+        assertEquals(SyncStatus.PENDING_CREATE, created.syncStatus)
+        assertNull(created.serverId)
+        assertEquals(1, created.contacts.size)
+        assertEquals(1, created.properties.size)
+        assertEquals("100000.00", created.properties.single().expenses.single().amount)
+        assertEquals(1, trigger.calls)
+        assertEquals(0, server.requestCount)
+
+        val stored = database.tenantDao().fullByLocalId(created.localId)
+        assertNotNull(stored)
+        assertEquals(SyncStatus.PENDING_CREATE.wire, stored?.tenant?.syncStatus)
+        assertEquals(1, stored?.contacts?.size)
+        assertEquals(1, stored?.properties?.size)
+        assertTrue(stored!!.properties.single().expensesJson.contains("Expensas"))
+
+        val ops = database.pendingSyncOpDao().allFifo()
+        assertEquals(1, ops.size)
+        assertEquals("TENANT", ops.single().entityType)
+        assertEquals("CREATE", ops.single().operation)
+        assertEquals(created.localId, ops.single().localId)
+        assertNotNull(UUID.fromString(ops.single().idempotencyKey))
+        assertTrue(ops.single().payloadJson.contains("\"lease_id\":3"))
+        assertTrue(ops.single().payloadJson.contains("\"property_id\":5"))
+        assertTrue(ops.single().payloadJson.contains("\"name\":\"Contacto Uno\""))
+        assertTrue(ops.single().payloadJson.contains("\"expected_security_deposit\":\"1500000.00\""))
+    }
+
+    @Test
+    fun `editar offline reemplaza contactos y propiedades y mantiene una sola operacion`() = runBlocking {
+        seedTenant(
+            localId = "local-5",
+            serverId = 5,
+            contacts = listOf(TenantContactEntity(tenantLocalId = "local-5", name = "Viejo")),
+        )
+
+        val first = repository.update(
+            "local-5",
+            TenantDraft(
+                leaseId = 4,
+                name = "Renombrado",
+                beginDate = "2026-02-01",
+                endDate = "2026-12-31",
+                contacts = listOf(TenantContactDraft(name = "Nuevo")),
+                properties = listOf(TenantPropertyDraft(propertyId = 7, rent = "2000.00")),
+            ),
+        ).getOrThrow()
+
+        assertEquals(SyncStatus.PENDING_UPDATE, first.syncStatus)
+        assertEquals(5, first.serverId)
+        assertEquals(listOf("Nuevo"), first.contacts.map { it.name })
+        assertEquals(listOf(7), first.properties.map { it.propertyId })
+
+        repository.update(
+            "local-5",
+            TenantDraft(
+                leaseId = 4,
+                name = "Renombrado 2",
+                beginDate = "2026-02-01",
+                endDate = "2026-12-31",
+                contacts = emptyList(),
+                properties = listOf(TenantPropertyDraft(propertyId = 8, rent = "2500.50")),
+            ),
+        ).getOrThrow()
+
+        val ops = database.pendingSyncOpDao().allFifo()
+        assertEquals(1, ops.size)
+        assertEquals("UPDATE", ops.single().operation)
+        assertTrue(ops.single().payloadJson.contains("Renombrado 2"))
+        assertTrue(ops.single().payloadJson.contains("\"property_id\":8"))
+        val stored = database.tenantDao().fullByLocalId("local-5")
+        assertTrue(stored!!.contacts.isEmpty())
+        assertEquals(listOf(8), stored.properties.map { it.propertyId })
+        assertEquals("PENDING_UPDATE", stored.tenant.syncStatus)
+    }
+
+    @Test
+    fun `borrar sincronizado encola DELETE con snapshot de hijos y borrar pendiente lo elimina local`() = runBlocking {
+        seedTenant(
+            localId = "local-8",
+            serverId = 8,
+            contacts = listOf(TenantContactEntity(tenantLocalId = "local-8", name = "Contacto")),
+            properties = listOf(
+                TenantPropertyEntity(tenantLocalId = "local-8", propertyId = 5, rent = "1000.00"),
+            ),
+        )
+
+        repository.delete("local-8").getOrThrow()
+
+        assertNull(database.tenantDao().byLocalId("local-8"))
+        val ops = database.pendingSyncOpDao().allFifo()
+        assertEquals(1, ops.size)
+        assertEquals("DELETE", ops.single().operation)
+        assertTrue(ops.single().payloadJson.contains("\"id\":8"))
+        assertTrue(ops.single().payloadJson.contains("\"contacts\":["))
+
+        val created = repository.create(
+            TenantDraft(
+                leaseId = 3,
+                name = "Sin sync",
+                beginDate = "2026-01-01",
+                endDate = "2026-12-31",
+                properties = listOf(TenantPropertyDraft(propertyId = 5, rent = "100.00")),
+            ),
+        ).getOrThrow()
+        repository.delete(created.localId).getOrThrow()
+
+        val remaining = database.pendingSyncOpDao().allFifo()
+        assertEquals(1, remaining.size)
+        assertEquals("DELETE", remaining.single().operation)
+    }
+
+    @Test
+    fun `pull delta usa updated_since reemplaza hijos y preserva pendientes`() = runBlocking {
+        syncState.setLastSyncAt(SyncEntityType.TENANT, "2026-12-01T00:00:00Z")
+        seedTenant(
+            localId = "local-22",
+            serverId = 22,
+            name = "Viejo",
+            contacts = listOf(TenantContactEntity(tenantLocalId = "local-22", name = "Viejo contacto")),
+        )
+        seedTenant(
+            localId = "local-33",
+            serverId = 33,
+            name = "Local pendiente",
+            syncStatus = SyncStatus.PENDING_UPDATE.wire,
+            contacts = listOf(TenantContactEntity(tenantLocalId = "local-33", name = "Pendiente")),
+        )
+        val twoContacts =
+            """[{"id":1,"name":"Contacto A","email":null,"phone1":null,"phone2":null},{"id":2,"name":"Contacto B","email":null,"phone1":null,"phone2":null}]"""
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = tenantPageJson(
+                    tenantJson(
+                        id = 22,
+                        name = "Servidor 22",
+                        contactsJson = twoContacts,
+                        propertiesJson = """[{"id":5,"property_id":9,"rent":"2000.00","expenses":[],"entry_date":null,"exit_date":null}]""",
+                    ) + "," +
+                        tenantJson(id = 33, name = "Servidor 33", contactsJson = "[]") + "," +
+                        tenantJson(id = 11, name = "Nuevo servidor"),
+                    total = 3,
+                ),
+            ),
+        )
+
+        repository.pullDelta().getOrThrow()
+
+        val request = server.takeRequest()
+        assertEquals("GET", request.method)
+        assertTrue(request.target.orEmpty().startsWith("/api/v1/tenants?"))
+        assertTrue(request.target.orEmpty().contains("updated_since=2026-12-01"))
+        assertTrue(request.target.orEmpty().contains("limit=200"))
+
+        val updated = database.tenantDao().fullByLocalId("local-22")
+        assertEquals("Servidor 22", updated?.tenant?.name)
+        assertEquals(listOf("Contacto A", "Contacto B"), updated?.contacts?.map { it.name })
+        assertEquals(listOf(9), updated?.properties?.map { it.propertyId })
+        assertEquals(SyncStatus.SYNCED.wire, updated?.tenant?.syncStatus)
+
+        val pending = database.tenantDao().fullByLocalId("local-33")
+        assertEquals("Local pendiente", pending?.tenant?.name)
+        assertEquals(listOf("Pendiente"), pending?.contacts?.map { it.name })
+        assertEquals(SyncStatus.PENDING_UPDATE.wire, pending?.tenant?.syncStatus)
+
+        val pulled = database.tenantDao().byServerId(11)
+        assertNotNull(pulled)
+        assertEquals("Nuevo servidor", pulled?.name)
+        assertNotNull(UUID.fromString(pulled?.localId))
+        assertEquals("2026-12-02T10:00:00Z", syncState.lastSyncAt(SyncEntityType.TENANT))
+    }
+
+    @Test
+    fun `observa inquilinos filtrando por texto y estado`() = runBlocking {
+        repository.create(
+            TenantDraft(
+                leaseId = 3,
+                name = "Ana Activa",
+                city = "Asunción",
+                beginDate = "2026-01-01",
+                endDate = "2026-12-31",
+                properties = listOf(TenantPropertyDraft(propertyId = 5, rent = "100.00")),
+            ),
+        ).getOrThrow()
+        seedTenant(localId = "terminado", serverId = 44, name = "Bruno Terminado")
+        database.tenantDao().upsert(
+            database.tenantDao().byLocalId("terminado")!!.copy(status = TenantStatus.TERMINATED.wire),
+        )
+
+        assertEquals(1, repository.observeTenants("ana", null).first().size)
+        assertEquals(1, repository.observeTenants("", TenantStatus.TERMINATED).first().size)
+        val active = repository.observeTenants("", TenantStatus.ACTIVE).first().single()
+        assertEquals(active.localId, repository.observeTenant(active.localId).first()?.localId)
+    }
+
+    @Test
+    fun `addDeposit requiere server_id y registra el movimiento contra el server`() = runBlocking {
+        val pending = repository.create(
+            TenantDraft(
+                leaseId = 3,
+                name = "Sin server",
+                beginDate = "2026-01-01",
+                endDate = "2026-12-31",
+                properties = listOf(TenantPropertyDraft(propertyId = 5, rent = "100.00")),
+            ),
+        ).getOrThrow()
+        val missing = repository.addDeposit(
+            pending.localId,
+            SecurityDepositDraft(
+                kind = SecurityDepositKind.ENTRY,
+                amount = "100000.00",
+                date = "2026-01-05",
+                paymentType = PaymentType.CASH,
+            ),
+        )
+        assertTrue(missing.exceptionOrNull() is ApiFailure.Validation)
+
+        seedTenant(
+            localId = "local-21",
+            serverId = 21,
+            deposits = listOf(
+                SecurityDepositEntity(
+                    tenantLocalId = "local-21",
+                    serverId = 3,
+                    kind = "entry",
+                    amount = "1500000.00",
+                    date = "2026-01-05",
+                    paymentType = "transfer",
+                ),
+            ),
+        )
+        server.enqueue(
+            MockResponse(
+                code = 201,
+                headers = jsonHeaders(),
+                body = """{"id":31,"kind":"refund","amount":"500000.00","date":"2026-06-01","payment_type":"cash","reference":"REC-1","created_at":"2026-06-01T10:00:00Z","updated_at":"2026-06-01T10:00:00Z"}""",
+            ),
+        )
+
+        val deposit = repository.addDeposit(
+            "local-21",
+            SecurityDepositDraft(
+                kind = SecurityDepositKind.REFUND,
+                amount = "500000.00",
+                date = "2026-06-01",
+                paymentType = PaymentType.CASH,
+                reference = "REC-1",
+            ),
+        ).getOrThrow()
+
+        assertEquals(31, deposit.id)
+        assertEquals(SecurityDepositKind.REFUND, deposit.kind)
+        assertEquals(PaymentType.CASH, deposit.paymentType)
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/api/v1/tenants/21/deposits", request.target)
+        assertTrue(request.bodyText().contains("\"kind\":\"refund\""))
+        assertTrue(request.bodyText().contains("\"payment_type\":\"cash\""))
+        val stored = database.tenantDao().fullByLocalId("local-21")
+        assertEquals(2, stored?.deposits?.size)
+        assertEquals("1000000.00", stored?.tenant?.depositBalance)
+    }
+
+    @Test
+    fun `addDeposit traduce 409 a Conflict con code y mensaje`() = runBlocking {
+        seedTenant(localId = "local-21", serverId = 21)
+        server.enqueue(
+            MockResponse(
+                code = 409,
+                headers = jsonHeaders(),
+                body = errorJson("DEPOSIT_REFUND_EXCEEDS_BALANCE", "El reintegro supera el saldo"),
+            ),
+        )
+
+        val result = repository.addDeposit(
+            "local-21",
+            SecurityDepositDraft(
+                kind = SecurityDepositKind.REFUND,
+                amount = "999999.00",
+                date = "2026-06-01",
+                paymentType = PaymentType.OTHER,
+            ),
+        )
+
+        val failure = result.exceptionOrNull() as ApiFailure.Conflict
+        assertEquals("DEPOSIT_REFUND_EXCEEDS_BALANCE", failure.code)
+        assertTrue(failure.message.orEmpty().contains("reintegro"))
+    }
+
+    @Test
+    fun `renew envia POST renew y hace upsert de la respuesta en Room`() = runBlocking {
+        seedTenant(
+            localId = "local-21",
+            serverId = 21,
+            contacts = listOf(TenantContactEntity(tenantLocalId = "local-21", name = "Viejo")),
+        )
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = tenantJson(
+                    id = 21,
+                    name = "Renovado",
+                    renewalCount = 2,
+                    status = "active",
+                    contactsJson = """[{"id":8,"name":"Contacto Nuevo","email":null,"phone1":null,"phone2":null}]""",
+                ),
+            ),
+        )
+
+        val renewed = repository.renew("local-21").getOrThrow()
+
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/api/v1/tenants/21/renew", request.target)
+        assertEquals(2, renewed.renewalCount)
+        val stored = database.tenantDao().fullByLocalId("local-21")
+        assertEquals("Renovado", stored?.tenant?.name)
+        assertEquals(2, stored?.tenant?.renewalCount)
+        assertEquals(listOf("Contacto Nuevo"), stored?.contacts?.map { it.name })
+        assertEquals(SyncStatus.SYNCED.wire, stored?.tenant?.syncStatus)
+        assertTrue(database.pendingSyncOpDao().allFifo().isEmpty())
+    }
+
+    @Test
+    fun `renew sin server_id devuelve Validation y 409 devuelve Conflict`() = runBlocking {
+        val pending = repository.create(
+            TenantDraft(
+                leaseId = 3,
+                name = "Sin sync",
+                beginDate = "2026-01-01",
+                endDate = "2026-12-31",
+                properties = listOf(TenantPropertyDraft(propertyId = 5, rent = "100.00")),
+            ),
+        ).getOrThrow()
+        assertTrue(repository.renew(pending.localId).exceptionOrNull() is ApiFailure.Validation)
+
+        seedTenant(localId = "local-21", serverId = 21)
+        server.enqueue(
+            MockResponse(
+                code = 409,
+                headers = jsonHeaders(),
+                body = errorJson("TENANT_TERMINATED", "El inquilino está terminado"),
+            ),
+        )
+
+        val failure = repository.renew("local-21").exceptionOrNull() as ApiFailure.Conflict
+        assertEquals("TENANT_TERMINATED", failure.code)
+        assertTrue(failure.message.orEmpty().contains("terminado"))
+        assertFalse(database.tenantDao().all().isEmpty())
+    }
+}

@@ -37,6 +37,7 @@ import com.deptos.android.feature.access.AccessScreen
 import com.deptos.android.feature.leases.LeasesScreen
 import com.deptos.android.feature.organization.OrganizationScreen
 import com.deptos.android.feature.properties.PropertiesScreen
+import com.deptos.android.feature.tenants.TenantsScreen
 import com.deptos.android.feature.settings.SettingsScreen
 import com.deptos.android.ui.ForbiddenScreen
 import kotlinx.coroutines.launch
@@ -112,6 +113,13 @@ fun MainShell(user: UserAccount) {
                         ForbiddenScreen()
                     }
                 }
+                composable<TenantsRoute> {
+                    if (user.hasPermission(Permissions.TENANT_VIEW)) {
+                        TenantsScreen()
+                    } else {
+                        ForbiddenScreen()
+                    }
+                }
                 composable<OrganizationRoute> {
                     if (user.hasPermission(Permissions.REALM_MANAGE)) {
                         OrganizationScreen()
@@ -142,6 +150,7 @@ private fun NavBackStackEntry?.currentSection(): NavSection {
     return when {
         entry.destination.hasRoute<PropertiesRoute>() -> NavSection.PROPERTIES
         entry.destination.hasRoute<LeasesRoute>() -> NavSection.LEASES
+        entry.destination.hasRoute<TenantsRoute>() -> NavSection.TENANTS
         entry.destination.hasRoute<OrganizationRoute>() -> NavSection.ORGANIZATION
         entry.destination.hasRoute<AccessRoute>() -> NavSection.ACCESS
         else -> NavSection.SETTINGS
@@ -151,6 +160,7 @@ private fun NavBackStackEntry?.currentSection(): NavSection {
 private fun NavSection.route(): Any = when (this) {
     NavSection.PROPERTIES -> PropertiesRoute
     NavSection.LEASES -> LeasesRoute
+    NavSection.TENANTS -> TenantsRoute
     NavSection.ORGANIZATION -> OrganizationRoute
     NavSection.ACCESS -> AccessRoute
     NavSection.SETTINGS -> SettingsRoute

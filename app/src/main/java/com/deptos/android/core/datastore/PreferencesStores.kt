@@ -86,10 +86,12 @@ class SyncStateStore @Inject constructor(
     private companion object {
         val PROPERTIES_LAST_SYNC_KEY = stringPreferencesKey("last_sync_at_properties")
         val LEASES_LAST_SYNC_KEY = stringPreferencesKey("last_sync_at_leases")
+        val TENANTS_LAST_SYNC_KEY = stringPreferencesKey("last_sync_at_tenants")
 
         fun keyFor(entityType: SyncEntityType) = when (entityType) {
             SyncEntityType.PROPERTY -> PROPERTIES_LAST_SYNC_KEY
             SyncEntityType.LEASE -> LEASES_LAST_SYNC_KEY
+            SyncEntityType.TENANT -> TENANTS_LAST_SYNC_KEY
         }
     }
 
@@ -104,6 +106,7 @@ class SyncStateStore @Inject constructor(
         context.settingsDataStore.edit { preferences ->
             preferences.remove(PROPERTIES_LAST_SYNC_KEY)
             preferences.remove(LEASES_LAST_SYNC_KEY)
+            preferences.remove(TENANTS_LAST_SYNC_KEY)
         }
     }
 }
