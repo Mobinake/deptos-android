@@ -3,6 +3,9 @@ package com.deptos.android.data.repository
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.deptos.android.core.datastore.RenewalBaseline
+import com.deptos.android.core.datastore.RenewalRecord
+import com.deptos.android.core.datastore.SyncStateStorage
 import com.deptos.android.core.network.ApiFailure
 import com.deptos.android.core.network.SessionTokens
 import com.deptos.android.data.local.DeptosDatabase
@@ -32,6 +35,7 @@ import com.deptos.android.testing.jsonHeaders
 import com.deptos.android.testing.syncPullJson
 import com.deptos.android.testing.tenantJson
 import com.deptos.android.testing.testJson
+import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -84,6 +88,20 @@ class TenantRepositoryTest {
             sessionTokens = tokens,
         )
     }
+
+    private fun repositoryWith(
+        state: SyncStateStorage,
+        sessionTokens: SessionTokens = tokens,
+    ): DefaultTenantRepository = DefaultTenantRepository(
+        api = deptosApi(server.url("/")),
+        db = database,
+        dao = database.tenantDao(),
+        opDao = database.pendingSyncOpDao(),
+        syncState = state,
+        syncTrigger = trigger,
+        json = testJson,
+        sessionTokens = sessionTokens,
+    )
 
     @After
     fun tearDown() {
@@ -1020,7 +1038,7 @@ class TenantRepositoryTest {
     }
 
     @Test
-    fun `renew preserva la endDate editada por el usuario durante el request`() = runBlocking {
+    fun `renew fresco aplica la endDate del servidor aunque el usuario edite durante el request`() = runBlocking {
         seedTenant(localId = "local-21", serverId = 21, name = "Original")
         val renewEntered = CountDownLatch(1)
         val releaseRenew = CountDownLatch(1)
@@ -1066,10 +1084,9 @@ class TenantRepositoryTest {
         assertTrue(renewJob.await().isSuccess)
 
         val stored = database.tenantDao().fullByLocalId("local-21")
-        assertEquals("2028-06-30", stored?.tenant?.endDate)
+        assertEquals("2027-12-31", stored?.tenant?.endDate)
         val pending = database.pendingSyncOpDao().allFifo().single()
         assertTrue(pending.payloadJson.contains("\"end_date\":\"2028-06-30\""))
-        assertFalse(pending.payloadJson.contains("2027-12-31"))
     }
 
     @Test
@@ -1306,5 +1323,249 @@ class TenantRepositoryTest {
         assertTrue(patch.containsKey("name"))
         assertFalse(patch.containsKey("contacts"))
         assertFalse(patch.containsKey("properties"))
+    }
+
+    @Test
+    fun `renew con key legacy sin baseline no pisa nombre ni end_date locales`() = runBlocking {
+        seedTenant(localId = "local-21", serverId = 21, name = "Nombre Nuevo")
+        val current = database.tenantDao().byLocalId("local-21")!!
+        database.tenantDao().upsert(
+            current.copy(
+                name = "Nombre Nuevo",
+                endDate = "2028-06-30",
+                updatedAt = "2026-12-05T10:00:00Z",
+            ),
+        )
+        syncState.setRenewalKey("local-21", UUID.randomUUID().toString())
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = tenantJson(
+                    id = 21,
+                    name = "Snapshot Viejo",
+                    endDate = "2027-12-31",
+                    renewalCount = 2,
+                    contactsJson = "[]",
+                    propertiesJson = "[]",
+                ),
+            ),
+        )
+
+        val renewed = repository.renew("local-21").getOrThrow()
+
+        assertEquals("Nombre Nuevo", renewed.name)
+        assertEquals("2028-06-30", renewed.endDate)
+        assertEquals(2, renewed.renewalCount)
+        val stored = database.tenantDao().fullByLocalId("local-21")
+        assertEquals("Nombre Nuevo", stored?.tenant?.name)
+        assertEquals("2028-06-30", stored?.tenant?.endDate)
+        assertEquals(2, stored?.tenant?.renewalCount)
+        assertNull(syncState.renewalKey("local-21"))
+    }
+
+    @Test
+    fun `interrupcion al guardar el registro de renovacion no deja key sin baseline`() = runBlocking {
+        seedTenant(localId = "local-21", serverId = 21)
+        val interrupted = object : SyncStateStorage by syncState {
+            override suspend fun saveRenewalRecord(tenantLocalId: String, record: RenewalRecord) {
+                throw IOException("escritura interrumpida")
+            }
+        }
+        val interruptedRepository = repositoryWith(interrupted)
+
+        val failed = interruptedRepository.renew("local-21")
+
+        assertTrue(failed.isFailure)
+        assertNull(syncState.renewalRecord("local-21"))
+        assertNull(syncState.renewalKey("local-21"))
+        assertEquals(0, server.requestCount)
+
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = tenantJson(id = 21, name = "Renovado", endDate = "2027-12-31", renewalCount = 1),
+            ),
+        )
+        val renewed = repository.renew("local-21").getOrThrow()
+        assertNull(syncState.renewalKey("local-21"))
+        assertEquals("2027-12-31", renewed.endDate)
+    }
+
+    @Test
+    fun `renew fresco tras fallo previo sin commit aplica la endDate del servidor`() = runBlocking {
+        seedTenant(localId = "local-21", serverId = 21, name = "Original")
+        server.enqueue(
+            MockResponse(
+                code = 503,
+                headers = jsonHeaders(),
+                body = errorJson("UNAVAILABLE", "Servicio no disponible"),
+            ),
+        )
+
+        assertTrue(repository.renew("local-21").isFailure)
+        val firstKey = server.takeRequest().headers["Idempotency-Key"]
+        assertNotNull(firstKey)
+        val current = database.tenantDao().byLocalId("local-21")!!
+        database.tenantDao().upsert(
+            current.copy(endDate = "2027-01-31", updatedAt = "2026-12-05T10:00:00Z"),
+        )
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = tenantJson(
+                    id = 21,
+                    name = "Renovado",
+                    endDate = "2028-01-31",
+                    renewalCount = 1,
+                    contactsJson = "[]",
+                    propertiesJson = "[]",
+                ),
+            ),
+        )
+
+        val renewed = repository.renew("local-21").getOrThrow()
+
+        assertEquals(firstKey, server.takeRequest().headers["Idempotency-Key"])
+        assertEquals("2028-01-31", renewed.endDate)
+        val stored = database.tenantDao().fullByLocalId("local-21")
+        assertEquals("2028-01-31", stored?.tenant?.endDate)
+        assertEquals(1, stored?.tenant?.renewalCount)
+    }
+
+    @Test
+    fun `retry replay con edicion local de end_date preserva la edicion`() = runBlocking {
+        seedTenant(localId = "local-21", serverId = 21, name = "Original")
+        val key = UUID.randomUUID().toString()
+        syncState.saveRenewalRecord(
+            "local-21",
+            RenewalRecord(
+                key = key,
+                baseline = RenewalBaseline(
+                    endDate = "2026-12-31",
+                    updatedAt = "2026-12-01T10:00:00Z",
+                ),
+                attempts = 1,
+            ),
+        )
+        val current = database.tenantDao().byLocalId("local-21")!!
+        database.tenantDao().upsert(
+            current.copy(endDate = "2027-01-31", updatedAt = "2026-12-05T10:00:00Z"),
+        )
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = tenantJson(
+                    id = 21,
+                    name = "Renovado",
+                    endDate = "2027-12-31",
+                    renewalCount = 1,
+                    contactsJson = "[]",
+                    propertiesJson = "[]",
+                ),
+            ),
+        )
+
+        val renewed = repository.renew("local-21").getOrThrow()
+
+        assertEquals(key, server.takeRequest().headers["Idempotency-Key"])
+        assertEquals("2027-01-31", renewed.endDate)
+        val stored = database.tenantDao().fullByLocalId("local-21")
+        assertEquals("2027-01-31", stored?.tenant?.endDate)
+        assertEquals(1, stored?.tenant?.renewalCount)
+    }
+
+    @Test
+    fun `replay con end_date igual a la baseline aplica la del servidor`() = runBlocking {
+        seedTenant(localId = "local-21", serverId = 21, name = "Original")
+        val key = UUID.randomUUID().toString()
+        syncState.saveRenewalRecord(
+            "local-21",
+            RenewalRecord(
+                key = key,
+                baseline = RenewalBaseline(
+                    endDate = "2026-12-31",
+                    updatedAt = "2026-12-01T10:00:00Z",
+                ),
+                attempts = 1,
+            ),
+        )
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = tenantJson(
+                    id = 21,
+                    name = "Renovado",
+                    endDate = "2027-12-31",
+                    renewalCount = 1,
+                    contactsJson = "[]",
+                    propertiesJson = "[]",
+                ),
+            ),
+        )
+
+        val renewed = repository.renew("local-21").getOrThrow()
+
+        assertEquals(key, server.takeRequest().headers["Idempotency-Key"])
+        assertEquals("2027-12-31", renewed.endDate)
+    }
+
+    @Test
+    fun `addDeposit no llama a la API si la sesion cambia antes del envio`() = runBlocking {
+        seedTenant(localId = "local-21", serverId = 21)
+        var advanced = false
+        val changing = object : SyncStateStorage by syncState {
+            override suspend fun generation(): Long {
+                val value = syncState.generation()
+                if (!advanced) {
+                    advanced = true
+                    tokens.advanceSession()
+                }
+                return value
+            }
+        }
+        val changingRepository = repositoryWith(changing)
+
+        val result = changingRepository.addDeposit(
+            "local-21",
+            SecurityDepositDraft(
+                kind = SecurityDepositKind.ENTRY,
+                amount = "100000.00",
+                date = "2026-01-05",
+                paymentType = PaymentType.TRANSFER,
+            ),
+            "key-deposito",
+        )
+
+        assertTrue(result.exceptionOrNull() is ApiFailure.Unauthorized)
+        assertEquals(0, server.requestCount)
+        assertTrue(database.tenantDao().depositsFor("local-21").isEmpty())
+    }
+
+    @Test
+    fun `renew no llama a la API si la sesion cambia antes del envio`() = runBlocking {
+        seedTenant(localId = "local-21", serverId = 21)
+        var advanced = false
+        val changing = object : SyncStateStorage by syncState {
+            override suspend fun generation(): Long {
+                val value = syncState.generation()
+                if (!advanced) {
+                    advanced = true
+                    tokens.advanceSession()
+                }
+                return value
+            }
+        }
+        val changingRepository = repositoryWith(changing)
+
+        val result = changingRepository.renew("local-21")
+
+        assertTrue(result.exceptionOrNull() is ApiFailure.Unauthorized)
+        assertEquals(0, server.requestCount)
+        assertNull(syncState.renewalRecord("local-21"))
     }
 }

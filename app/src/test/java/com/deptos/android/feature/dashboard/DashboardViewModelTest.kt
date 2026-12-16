@@ -259,6 +259,39 @@ class DashboardViewModelTest {
     }
 
     @Test
+    fun `ver ficha limpia el request previo cuando se elige otro contrato por server_id`() = runTest {
+        val search = FakeSearchRepository(initialNear = listOf(contract(localId = "local-21")))
+        val tenants = FakeTenantRepository(listOf(sampleTenant(localId = "local-22", serverId = 22)))
+        val gate = CompletableDeferred<Unit>()
+        tenants.findGate = gate
+        val vm = viewModel(search, tenants)
+
+        vm.openTenant(contract(localId = "local-21"))
+        assertEquals("local-21", vm.uiState.value.openTenantRequest?.localId)
+
+        val second = ContractNearRenewal(
+            tenantServerId = 22,
+            tenantLocalId = null,
+            tenantName = "Otro",
+            reference = "REF-22",
+            endDate = endDate,
+            daysRemaining = 2,
+            propertyNames = listOf("Depto Norte"),
+        )
+        vm.openTenant(second)
+        assertNull(vm.uiState.value.openTenantRequest)
+        vm.consumeOpenTenant()
+        assertNull(vm.uiState.value.openTenantRequest)
+
+        vm.openTenant(second)
+        gate.complete(Unit)
+
+        val request = vm.uiState.value.openTenantRequest
+        assertEquals("local-22", request?.localId)
+        assertEquals(22, request?.serverId)
+    }
+
+    @Test
     fun `reintento de renovacion tras error de red vuelve a llamar al repositorio`() = runTest {
         val search = FakeSearchRepository(initialNear = listOf(contract()))
         val tenants = FakeTenantRepository(listOf(sampleTenant(localId = "local-21", serverId = 21)))

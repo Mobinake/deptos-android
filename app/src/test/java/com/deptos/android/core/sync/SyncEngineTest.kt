@@ -18,8 +18,11 @@ import com.deptos.android.data.repository.DefaultTenantRepository
 import com.deptos.android.data.remote.DeptosApi
 import com.deptos.android.domain.model.LeaseDraft
 import com.deptos.android.domain.model.LeaseTimeRange
+import com.deptos.android.domain.model.PaymentType
 import com.deptos.android.domain.model.PropertyDraft
 import com.deptos.android.domain.model.PropertyKind
+import com.deptos.android.domain.model.SecurityDepositDraft
+import com.deptos.android.domain.model.SecurityDepositKind
 import com.deptos.android.domain.model.SyncEntityType
 import com.deptos.android.domain.model.SyncStatus
 import com.deptos.android.domain.model.TenantContactDraft
@@ -726,6 +729,74 @@ class SyncEngineTest {
                 deposits = emptyList(),
             )
         }
+    }
+
+    @Test
+    fun `respuesta de PATCH de inquilino no borra depositos confirmados durante el vuelo`() = runBlocking {
+        seedSyncedTenant(localId = "local-21", serverId = 21)
+        tenantRepository.update("local-21", sampleTenantDraft(name = "Editado")).getOrThrow()
+        val patchEntered = CountDownLatch(1)
+        val releasePatch = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val target = request.target.orEmpty()
+                return when {
+                    target == "/api/v1/tenants/21/deposits" && request.method == "POST" -> MockResponse(
+                        code = 201,
+                        headers = jsonHeaders(),
+                        body = """{"id":31,"kind":"entry","amount":"100000.00","date":"2026-01-05","payment_type":"transfer","reference":null,"created_at":"2026-01-05T10:00:00Z","updated_at":"2026-01-05T10:00:00Z"}""",
+                    )
+                    target == "/api/v1/tenants/21" && request.method == "GET" -> MockResponse(
+                        code = 500,
+                        headers = jsonHeaders(),
+                        body = errorJson("UNAVAILABLE", "Servicio no disponible"),
+                    )
+                    target == "/api/v1/tenants/21" && request.method == "PATCH" -> {
+                        patchEntered.countDown()
+                        if (!releasePatch.await(5, TimeUnit.SECONDS)) {
+                            throw AssertionError("No se liberó el PATCH de inquilinos")
+                        }
+                        MockResponse(
+                            code = 200,
+                            headers = jsonHeaders(),
+                            body = tenantJson(
+                                id = 21,
+                                name = "Editado",
+                                depositBalance = "1500000.00",
+                                contactsJson = "[]",
+                                propertiesJson = tenantProps(),
+                            ),
+                        )
+                    }
+                    target.startsWith("/api/v1/sync/pull") && request.method == "POST" -> emptyPage()
+                    else -> MockResponse(code = 404)
+                }
+            }
+        }
+
+        val syncJob = async(Dispatchers.IO) { engine.sync() }
+        assertTrue(patchEntered.await(5, TimeUnit.SECONDS))
+        tenantRepository.addDeposit(
+            "local-21",
+            SecurityDepositDraft(
+                kind = SecurityDepositKind.ENTRY,
+                amount = "100000.00",
+                date = "2026-01-05",
+                paymentType = PaymentType.TRANSFER,
+            ),
+            "key-deposito",
+        ).getOrThrow()
+        val during = database.tenantDao().fullByLocalId("local-21")
+        assertEquals(listOf(31), during?.deposits?.map { it.serverId })
+        assertEquals("100000.00", during?.tenant?.depositBalance)
+        releasePatch.countDown()
+        assertFalse(syncJob.await())
+
+        val stored = database.tenantDao().fullByLocalId("local-21")
+        assertEquals("Editado", stored?.tenant?.name)
+        assertEquals(SyncStatus.SYNCED.wire, stored?.tenant?.syncStatus)
+        assertEquals("100000.00", stored?.tenant?.depositBalance)
+        assertEquals(listOf(31), stored?.deposits?.map { it.serverId })
     }
 
     @Test

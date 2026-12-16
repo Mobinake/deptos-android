@@ -555,8 +555,11 @@ class SyncEngine @Inject constructor(
                     }
                     val body = json.parseToJsonElement(op.payloadJson).jsonObject
                     if (!claimOp(op, syncSessionId)) return false
+                    val tenantEpoch = syncState?.onlineEpoch(SyncEntityType.TENANT)
                     val response = api.updateTenant(serverId, body)
-                    if (sessionActive(syncSessionId)) persistTenantSuccess(op, response, syncSessionId)
+                    if (sessionActive(syncSessionId)) {
+                        persistTenantSuccess(op, response, syncSessionId, tenantEpoch)
+                    }
                 }
                 SyncOperation.DELETE -> {
                     val snapshot = json.decodeFromString<TenantDto>(op.payloadJson)
@@ -580,6 +583,7 @@ class SyncEngine @Inject constructor(
         op: PendingSyncOpEntity,
         response: TenantDto,
         syncSessionId: Long,
+        tenantEpoch: Long? = null,
     ) {
         db.withTransaction {
             if (!sessionActive(syncSessionId)) return@withTransaction
@@ -603,12 +607,22 @@ class SyncEngine @Inject constructor(
                         opDao.assignServerId(pending.id, response.id, json.encodeToString(response))
                     }
                 }
-                current != null -> replaceTenantGraph(
-                    entity = response.toEntity(localId = op.localId, syncStatus = SyncStatus.SYNCED),
-                    contacts = response.toContactEntities(op.localId),
-                    properties = response.toPropertyEntities(op.localId),
-                    deposits = response.toDepositEntities(op.localId),
-                )
+                current != null -> {
+                    val currentEpoch = syncState?.onlineEpoch(SyncEntityType.TENANT)
+                    val depositsChanged = tenantEpoch != null && currentEpoch != tenantEpoch
+                    val synced = response.toEntity(localId = op.localId, syncStatus = SyncStatus.SYNCED)
+                    replaceTenantGraph(
+                        entity = if (depositsChanged) {
+                            synced.copy(depositBalance = current.depositBalance)
+                        } else {
+                            synced
+                        },
+                        contacts = response.toContactEntities(op.localId),
+                        properties = response.toPropertyEntities(op.localId),
+                        deposits = response.toDepositEntities(op.localId),
+                        preserveDeposits = depositsChanged,
+                    )
+                }
                 else -> opDao.insert(
                     PendingSyncOpEntity(
                         localId = op.localId,
@@ -631,14 +645,17 @@ class SyncEngine @Inject constructor(
         contacts: List<com.deptos.android.data.local.TenantContactEntity>,
         properties: List<com.deptos.android.data.local.TenantPropertyEntity>,
         deposits: List<com.deptos.android.data.local.SecurityDepositEntity>,
+        preserveDeposits: Boolean = false,
     ) {
         tenantDao.upsert(entity)
         tenantDao.deleteContactsFor(entity.localId)
         tenantDao.insertContacts(contacts)
         tenantDao.deletePropertiesFor(entity.localId)
         tenantDao.insertProperties(properties)
-        tenantDao.deleteDepositsFor(entity.localId)
-        tenantDao.insertDeposits(deposits)
+        if (!preserveDeposits) {
+            tenantDao.deleteDepositsFor(entity.localId)
+            tenantDao.insertDeposits(deposits)
+        }
     }
 
     private suspend fun handleTenantFailure(

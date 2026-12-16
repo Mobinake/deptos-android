@@ -2,6 +2,7 @@ package com.deptos.android.data.repository
 
 import androidx.room.withTransaction
 import com.deptos.android.core.datastore.RenewalBaseline
+import com.deptos.android.core.datastore.RenewalRecord
 import com.deptos.android.core.datastore.SyncStateStorage
 import com.deptos.android.core.network.ApiFailure
 import com.deptos.android.core.network.SessionTokens
@@ -237,12 +238,14 @@ class DefaultTenantRepository @Inject constructor(
     ): Result<SecurityDeposit> = onlineMutex.withLock {
         localCall {
             val sessionId = sessionTokens.sessionId
+            val generation = syncState.generation()
             val key = idempotencyKey?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
             val serverId = mutationMutex.withLock {
                 val existing = dao.byLocalId(tenantLocalId) ?: failNotFound()
                 existing.serverId
                     ?: throw ApiFailure.Validation("El inquilino debe sincronizarse antes de registrar depósitos")
             }
+            ensureOnlineSession(sessionId, generation)
             val dto = try {
                 api.addDeposit(serverId, key, draft.toCreateDto())
             } catch (cancelled: CancellationException) {
@@ -250,7 +253,7 @@ class DefaultTenantRepository @Inject constructor(
             } catch (error: Throwable) {
                 throw mapOnlineFailure(error, "Se necesita conexión para registrar depósitos")
             }
-            val fresh = if (sessionTokens.sessionId == sessionId) {
+            val fresh = if (onlineSessionActive(sessionId, generation)) {
                 try {
                     api.getTenant(serverId)
                 } catch (cancelled: CancellationException) {
@@ -263,7 +266,7 @@ class DefaultTenantRepository @Inject constructor(
             }
             mutationMutex.withLock {
                 val applied = db.withTransaction {
-                    if (sessionTokens.sessionId != sessionId) return@withTransaction false
+                    if (!onlineSessionActive(sessionId, generation)) return@withTransaction false
                     val current = dao.fullByLocalId(tenantLocalId) ?: failNotFound()
                     if (fresh != null) {
                         dao.upsert(current.tenant.copy(depositBalance = fresh.depositBalance))
@@ -286,6 +289,7 @@ class DefaultTenantRepository @Inject constructor(
     override suspend fun renew(tenantLocalId: String): Result<Tenant> = onlineMutex.withLock {
         localCall {
             val sessionId = sessionTokens.sessionId
+            val generation = syncState.generation()
             val snapshot = mutationMutex.withLock {
                 val existing = dao.fullByLocalId(tenantLocalId) ?: failNotFound()
                 val currentStatus = SyncStatus.fromWire(existing.tenant.syncStatus)
@@ -305,55 +309,87 @@ class DefaultTenantRepository @Inject constructor(
                     endDate = existing.tenant.endDate,
                 )
             }
-            val existingKey = syncState.renewalKey(tenantLocalId)
-            val key = if (existingKey != null) {
-                existingKey
+            ensureOnlineSession(sessionId, generation)
+            val existingRecord = syncState.renewalRecord(tenantLocalId)
+            val key: String
+            val baseline: RenewalBaseline?
+            val attempts: Int
+            if (existingRecord == null) {
+                key = UUID.randomUUID().toString()
+                baseline = RenewalBaseline(endDate = snapshot.endDate, updatedAt = snapshot.updatedAt)
+                attempts = 1
+                syncState.saveRenewalRecord(
+                    tenantLocalId,
+                    RenewalRecord(key = key, baseline = baseline, attempts = attempts),
+                )
             } else {
-                UUID.randomUUID().toString().also {
-                    syncState.setRenewalKey(tenantLocalId, it)
-                    syncState.setRenewalBaseline(
-                        tenantLocalId,
-                        RenewalBaseline(endDate = snapshot.endDate, updatedAt = snapshot.updatedAt),
-                    )
-                }
+                key = existingRecord.key
+                baseline = existingRecord.baseline
+                attempts = existingRecord.attempts + 1
+                syncState.saveRenewalRecord(tenantLocalId, existingRecord.copy(attempts = attempts))
             }
-            val baseline = syncState.renewalBaseline(tenantLocalId)
-                ?: RenewalBaseline(endDate = snapshot.endDate, updatedAt = snapshot.updatedAt)
+            ensureOnlineSession(sessionId, generation)
             val dto = try {
                 api.renewTenant(snapshot.serverId, key)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
-                throw mapOnlineFailure(error, "Se necesita conexión para renovar")
+                val rawFailure = error.toApiFailure()
+                if (rawFailure !is ApiFailure.Network && onlineSessionActive(sessionId, generation)) {
+                    val current = syncState.renewalRecord(tenantLocalId)
+                    if (current != null && current.key == key) {
+                        syncState.saveRenewalRecord(tenantLocalId, current.copy(attempts = 0))
+                    }
+                }
+                throw if (rawFailure is ApiFailure.Network) {
+                    ApiFailure.Validation("Se necesita conexión para renovar")
+                } else {
+                    rawFailure
+                }
             }
             mutationMutex.withLock {
                 val applied = db.withTransaction {
-                    if (sessionTokens.sessionId != sessionId) return@withTransaction false
+                    if (!onlineSessionActive(sessionId, generation)) return@withTransaction false
                     val latest = dao.fullByLocalId(tenantLocalId) ?: failNotFound()
                     val pendingNow = opDao.latestForLocal(tenantLocalId)
-                    val localEdited = pendingNow != null ||
-                        latest.tenant.updatedAt != baseline.updatedAt ||
-                        latest.tenant.syncStatus != snapshot.status ||
-                        SyncStatus.fromWire(latest.tenant.syncStatus) != SyncStatus.SYNCED
-                    if (localEdited) {
-                        val userChangedEndDate = latest.tenant.endDate != baseline.endDate
-                        val targetEndDate = if (userChangedEndDate) latest.tenant.endDate else dto.endDate
+                    if (baseline == null) {
                         dao.upsert(
                             latest.tenant.copy(
                                 serverId = dto.id,
                                 renewalCount = dto.renewalCount,
                                 lastRenewedAt = dto.lastRenewedAt,
-                                endDate = targetEndDate,
                             ),
                         )
                     } else {
-                        dao.replaceWithChildren(
-                            entity = dto.toEntity(localId = tenantLocalId, syncStatus = SyncStatus.SYNCED),
-                            contacts = dto.toContactEntities(tenantLocalId),
-                            properties = dto.toPropertyEntities(tenantLocalId),
-                            deposits = dto.toDepositEntities(tenantLocalId),
-                        )
-                        opDao.deleteForLocal(tenantLocalId)
+                        val localEdited = pendingNow != null ||
+                            latest.tenant.updatedAt != baseline.updatedAt ||
+                            latest.tenant.endDate != baseline.endDate ||
+                            latest.tenant.syncStatus != snapshot.status ||
+                            SyncStatus.fromWire(latest.tenant.syncStatus) != SyncStatus.SYNCED
+                        if (localEdited) {
+                            val userChangedEndDate = latest.tenant.endDate != baseline.endDate
+                            val targetEndDate = if (userChangedEndDate && attempts > 1) {
+                                latest.tenant.endDate
+                            } else {
+                                dto.endDate
+                            }
+                            dao.upsert(
+                                latest.tenant.copy(
+                                    serverId = dto.id,
+                                    renewalCount = dto.renewalCount,
+                                    lastRenewedAt = dto.lastRenewedAt,
+                                    endDate = targetEndDate,
+                                ),
+                            )
+                        } else {
+                            dao.replaceWithChildren(
+                                entity = dto.toEntity(localId = tenantLocalId, syncStatus = SyncStatus.SYNCED),
+                                contacts = dto.toContactEntities(tenantLocalId),
+                                properties = dto.toPropertyEntities(tenantLocalId),
+                                deposits = dto.toDepositEntities(tenantLocalId),
+                            )
+                            opDao.deleteForLocal(tenantLocalId)
+                        }
                     }
                     true
                 }
@@ -363,6 +399,15 @@ class DefaultTenantRepository @Inject constructor(
                 dao.fullByLocalId(tenantLocalId)?.toDomain()
                     ?: dto.toEntity(localId = tenantLocalId, syncStatus = SyncStatus.SYNCED).toDomainBasic()
             }
+        }
+    }
+
+    private suspend fun onlineSessionActive(sessionId: Long, generation: Long): Boolean =
+        sessionTokens.sessionId == sessionId && syncState.generation() == generation
+
+    private suspend fun ensureOnlineSession(sessionId: Long, generation: Long) {
+        if (!onlineSessionActive(sessionId, generation)) {
+            throw ApiFailure.Unauthorized("Sesión inválida")
         }
     }
 

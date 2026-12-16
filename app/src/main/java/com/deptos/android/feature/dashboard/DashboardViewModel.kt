@@ -138,6 +138,7 @@ class DashboardViewModel @Inject constructor(
         openTenantLookupJob?.cancel()
         openTenantLookupJob = null
         val selection = ++openTenantSelection
+        _uiState.update { it.copy(openTenantRequest = null) }
         val directLocalId = contract.tenantLocalId?.takeIf { it.isNotBlank() }
         if (directLocalId != null) {
             _uiState.update {

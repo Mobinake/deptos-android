@@ -2,6 +2,7 @@ package com.deptos.android.testing
 
 import com.deptos.android.core.datastore.OnboardingStorage
 import com.deptos.android.core.datastore.RenewalBaseline
+import com.deptos.android.core.datastore.RenewalRecord
 import com.deptos.android.core.datastore.ServerUrlStorage
 import com.deptos.android.core.datastore.SyncStateStorage
 import com.deptos.android.core.security.CryptoManager
@@ -358,8 +359,8 @@ class MemorySyncStateStorage : SyncStateStorage {
     private val values = mutableMapOf<SyncEntityType, String>()
     private val sessions = mutableMapOf<SyncEntityType, Long>()
     private val epochs = mutableMapOf<SyncEntityType, Long>()
-    private val renewalKeys = mutableMapOf<String, String>()
-    private val renewalBaselines = mutableMapOf<String, RenewalBaseline>()
+    private val renewalRecords = mutableMapOf<String, RenewalRecord>()
+    var renewalSaveCalls = 0
 
     override suspend fun generation(): Long = generationValue
 
@@ -383,29 +384,29 @@ class MemorySyncStateStorage : SyncStateStorage {
         epochs[entityType] = (epochs[entityType] ?: 0L) + 1L
     }
 
-    override suspend fun renewalKey(tenantLocalId: String): String? = renewalKeys[tenantLocalId]
+    override suspend fun renewalRecord(tenantLocalId: String): RenewalRecord? =
+        renewalRecords[tenantLocalId]
 
-    override suspend fun setRenewalKey(tenantLocalId: String, key: String) {
-        renewalKeys[tenantLocalId] = key
+    override suspend fun saveRenewalRecord(tenantLocalId: String, record: RenewalRecord) {
+        renewalSaveCalls += 1
+        renewalRecords[tenantLocalId] = record
     }
 
-    override suspend fun renewalBaseline(tenantLocalId: String): RenewalBaseline? = renewalBaselines[tenantLocalId]
+    override suspend fun renewalKey(tenantLocalId: String): String? =
+        renewalRecords[tenantLocalId]?.key
 
-    override suspend fun setRenewalBaseline(tenantLocalId: String, baseline: RenewalBaseline) {
-        renewalBaselines[tenantLocalId] = baseline
-    }
+    override suspend fun renewalBaseline(tenantLocalId: String): RenewalBaseline? =
+        renewalRecords[tenantLocalId]?.baseline
 
     override suspend fun clearRenewalKey(tenantLocalId: String) {
-        renewalKeys.remove(tenantLocalId)
-        renewalBaselines.remove(tenantLocalId)
+        renewalRecords.remove(tenantLocalId)
     }
 
     override suspend fun resetForSession(): Long {
         generationValue += 1
         values.clear()
         sessions.clear()
-        renewalKeys.clear()
-        renewalBaselines.clear()
+        renewalRecords.clear()
         return generationValue
     }
 
@@ -417,8 +418,7 @@ class MemorySyncStateStorage : SyncStateStorage {
     override suspend fun clear() {
         values.clear()
         sessions.clear()
-        renewalKeys.clear()
-        renewalBaselines.clear()
+        renewalRecords.clear()
     }
 }
 

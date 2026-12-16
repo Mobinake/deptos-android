@@ -38,6 +38,12 @@ data class RenewalBaseline(
     val updatedAt: String,
 )
 
+data class RenewalRecord(
+    val key: String,
+    val baseline: RenewalBaseline? = null,
+    val attempts: Int = 0,
+)
+
 interface SyncStateStorage {
     suspend fun generation(): Long
 
@@ -49,13 +55,31 @@ interface SyncStateStorage {
 
     suspend fun bumpOnlineEpoch(entityType: SyncEntityType)
 
-    suspend fun renewalKey(tenantLocalId: String): String?
+    suspend fun renewalRecord(tenantLocalId: String): RenewalRecord?
 
-    suspend fun setRenewalKey(tenantLocalId: String, key: String)
+    suspend fun saveRenewalRecord(tenantLocalId: String, record: RenewalRecord)
 
-    suspend fun renewalBaseline(tenantLocalId: String): RenewalBaseline?
+    suspend fun renewalKey(tenantLocalId: String): String? = renewalRecord(tenantLocalId)?.key
 
-    suspend fun setRenewalBaseline(tenantLocalId: String, baseline: RenewalBaseline)
+    suspend fun renewalBaseline(tenantLocalId: String): RenewalBaseline? =
+        renewalRecord(tenantLocalId)?.baseline
+
+    suspend fun setRenewalKey(tenantLocalId: String, key: String) {
+        val current = renewalRecord(tenantLocalId)
+        saveRenewalRecord(
+            tenantLocalId,
+            RenewalRecord(
+                key = key,
+                baseline = current?.baseline,
+                attempts = current?.attempts ?: 0,
+            ),
+        )
+    }
+
+    suspend fun setRenewalBaseline(tenantLocalId: String, baseline: RenewalBaseline) {
+        val current = renewalRecord(tenantLocalId) ?: return
+        saveRenewalRecord(tenantLocalId, current.copy(baseline = baseline))
+    }
 
     suspend fun clearRenewalKey(tenantLocalId: String)
 
@@ -130,6 +154,8 @@ class SyncStateStore @Inject constructor(
 
         fun renewalUpdatedAtFor(localId: String) = stringPreferencesKey(RENEWAL_PREFIX + "updated_at_" + localId)
 
+        fun renewalAttemptsFor(localId: String) = intPreferencesKey(RENEWAL_PREFIX + "attempts_" + localId)
+
         fun epochKeyFor(entityType: SyncEntityType) = when (entityType) {
             SyncEntityType.PROPERTY -> PROPERTIES_EPOCH_KEY
             SyncEntityType.LEASE -> LEASES_EPOCH_KEY
@@ -181,24 +207,50 @@ class SyncStateStore @Inject constructor(
         }
     }
 
-    override suspend fun renewalKey(tenantLocalId: String): String? =
-        context.settingsDataStore.data.first()[renewalKeyFor(tenantLocalId)]
+    override suspend fun renewalRecord(tenantLocalId: String): RenewalRecord? {
+        val prefs = context.settingsDataStore.data.first()
+        val key = prefs[renewalKeyFor(tenantLocalId)] ?: return null
+        val endDate = prefs[renewalEndDateFor(tenantLocalId)]
+        val updatedAt = prefs[renewalUpdatedAtFor(tenantLocalId)]
+        val baseline = if (endDate != null && updatedAt != null) {
+            RenewalBaseline(endDate = endDate, updatedAt = updatedAt)
+        } else {
+            null
+        }
+        val attempts = prefs[renewalAttemptsFor(tenantLocalId)] ?: 0
+        return RenewalRecord(key = key, baseline = baseline, attempts = attempts)
+    }
+
+    override suspend fun saveRenewalRecord(tenantLocalId: String, record: RenewalRecord) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[renewalKeyFor(tenantLocalId)] = record.key
+            val baseline = record.baseline
+            if (baseline != null) {
+                prefs[renewalEndDateFor(tenantLocalId)] = baseline.endDate
+                prefs[renewalUpdatedAtFor(tenantLocalId)] = baseline.updatedAt
+            } else {
+                prefs.remove(renewalEndDateFor(tenantLocalId))
+                prefs.remove(renewalUpdatedAtFor(tenantLocalId))
+            }
+            prefs[renewalAttemptsFor(tenantLocalId)] = record.attempts
+        }
+    }
 
     override suspend fun setRenewalKey(tenantLocalId: String, key: String) {
         context.settingsDataStore.edit { prefs ->
             prefs[renewalKeyFor(tenantLocalId)] = key
+            if (prefs[renewalEndDateFor(tenantLocalId)] == null ||
+                prefs[renewalUpdatedAtFor(tenantLocalId)] == null
+            ) {
+                prefs.remove(renewalEndDateFor(tenantLocalId))
+                prefs.remove(renewalUpdatedAtFor(tenantLocalId))
+            }
         }
-    }
-
-    override suspend fun renewalBaseline(tenantLocalId: String): RenewalBaseline? {
-        val prefs = context.settingsDataStore.data.first()
-        val endDate = prefs[renewalEndDateFor(tenantLocalId)] ?: return null
-        val updatedAt = prefs[renewalUpdatedAtFor(tenantLocalId)] ?: return null
-        return RenewalBaseline(endDate = endDate, updatedAt = updatedAt)
     }
 
     override suspend fun setRenewalBaseline(tenantLocalId: String, baseline: RenewalBaseline) {
         context.settingsDataStore.edit { prefs ->
+            if (prefs[renewalKeyFor(tenantLocalId)] == null) return@edit
             prefs[renewalEndDateFor(tenantLocalId)] = baseline.endDate
             prefs[renewalUpdatedAtFor(tenantLocalId)] = baseline.updatedAt
         }
@@ -209,6 +261,7 @@ class SyncStateStore @Inject constructor(
             prefs.remove(renewalKeyFor(tenantLocalId))
             prefs.remove(renewalEndDateFor(tenantLocalId))
             prefs.remove(renewalUpdatedAtFor(tenantLocalId))
+            prefs.remove(renewalAttemptsFor(tenantLocalId))
         }
     }
 
