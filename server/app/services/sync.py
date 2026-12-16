@@ -127,10 +127,21 @@ def pull_sync(db: Session, realm: Realm, since: datetime | None) -> SyncPullOut:
     # why: server_time se calcula con el lock del realm tomado, así toda
     # mutación que commitee después tendrá updated_at >= server_time — #11
     now = datetime.now(UTC)
+    occupied_props = property_service.occupied_property_ids(
+        db,
+        realm,
+        [item.id for item in properties],
+    )
 
     return SyncPullOut(
         server_time=utc_isoformat(now),
-        properties=[property_service.to_property_out(item) for item in properties],
+        properties=[
+            property_service.to_property_out(
+                item,
+                status="occupied" if item.id in occupied_props else "vacant",
+            )
+            for item in properties
+        ],
         leases=[lease_service.to_lease_out(item) for item in leases],
         tenants=tenant_service._serialize_tenants(db, tenants),
         rents=rent_service.serialize_rents(db, realm, rents),

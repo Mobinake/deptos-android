@@ -9,6 +9,7 @@ from app.core.rbac import Permission
 from app.models.rent import RentStatus
 from app.schemas.rent import (
     MonthlyRentsOut,
+    RentAdjustmentsIn,
     RentDetailOut,
     RentPaymentsCreateIn,
     TenantRentsOut,
@@ -68,6 +69,45 @@ def create_rent_payments(
             code="IDEMPOTENCY_KEY_REQUIRED",
         )
     outcome = rent_service.record_payments(
+        db,
+        context.realm,
+        tenant_id,
+        term,
+        payload,
+        idempotency_request=request,
+    )
+    return JSONResponse(
+        status_code=outcome.status_code,
+        content=outcome.body,
+        headers={"Idempotent-Replayed": "true" if outcome.replayed else "false"},
+    )
+
+
+@router.patch(
+    "/tenant/{tenant_id}/{term}/adjustments",
+    response_model=RentDetailOut,
+    status_code=status.HTTP_200_OK,
+)
+def adjust_rent(
+    tenant_id: Annotated[int, Path(ge=1)],
+    term: Annotated[int, Path(ge=1970010100, le=2100123123)],
+    payload: RentAdjustmentsIn,
+    context: RentWriter,
+    db: DbSession,
+    idempotency_key: IdempotencyKeyHeader = None,
+) -> JSONResponse:
+    request = idempotency.request_from_header(
+        idempotency_key,
+        method="PATCH",
+        path=f"{_RENTS_PATH}/tenant/{tenant_id}/{term}/adjustments",
+        request_hash=idempotency.hash_payload(payload.model_dump(mode="json")),
+    )
+    if request is None:
+        raise BadRequestError(
+            "La cabecera Idempotency-Key es obligatoria para ajustar períodos.",
+            code="IDEMPOTENCY_KEY_REQUIRED",
+        )
+    outcome = rent_service.adjust_rent_period(
         db,
         context.realm,
         tenant_id,

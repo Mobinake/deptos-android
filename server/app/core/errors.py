@@ -74,6 +74,11 @@ class ConflictError(DomainError):
     code = "CONFLICT"
 
 
+class UnprocessableEntityError(DomainError):
+    status_code = status.HTTP_422_UNPROCESSABLE_CONTENT
+    code = "UNPROCESSABLE_ENTITY"
+
+
 class LoginLockedError(DomainError):
     status_code = status.HTTP_429_TOO_MANY_REQUESTS
     code = "LOGIN_LOCKED"

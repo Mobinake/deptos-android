@@ -1,5 +1,6 @@
 from collections.abc import Sequence
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -22,6 +23,8 @@ from app.models.rent import (
 from app.models.tenant import Tenant, TenantProperty
 from app.schemas.rent import (
     MonthlyRentsOut,
+    RentAdjustmentItemIn,
+    RentAdjustmentsIn,
     RentDetailOut,
     RentLineItemOut,
     RentMonthTotalsOut,
@@ -705,6 +708,168 @@ def record_payments(
         raise
 
     return idempotency.IdempotentOutcome(status_code=201, body=body, replayed=False)
+
+
+def _validate_adjustment_properties(
+    db: Session,
+    realm: Realm,
+    items: Sequence[RentAdjustmentItemIn],
+) -> None:
+    property_ids = {item.property_id for item in items if item.property_id is not None}
+    if not property_ids:
+        return
+    found = set(
+        db.scalars(
+            select(Property.id).where(
+                Property.realm_id == realm.id,
+                Property.id.in_(property_ids),
+            )
+        ).all()
+    )
+    if found != property_ids:
+        raise NotFoundError("Propiedad no encontrada.")
+
+
+def _replace_manual_adjustments(
+    db: Session,
+    rent_id: int,
+    kind: RentLineKind,
+    items: Sequence[RentAdjustmentItemIn],
+    now: datetime,
+) -> None:
+    db.execute(
+        delete(RentLineItem).where(
+            RentLineItem.rent_id == rent_id,
+            RentLineItem.source == RentLineSource.MANUAL,
+            RentLineItem.kind == kind,
+        )
+    )
+    for item in items:
+        db.add(
+            RentLineItem(
+                rent_id=rent_id,
+                kind=kind,
+                source=RentLineSource.MANUAL,
+                description=item.description,
+                amount=quantize(item.amount),
+                property_id=item.property_id,
+                created_at=now,
+            )
+        )
+
+
+def adjust_rent_period(
+    db: Session,
+    realm: Realm,
+    tenant_id: int,
+    term: int,
+    payload: RentAdjustmentsIn,
+    *,
+    idempotency_request: idempotency.IdempotencyRequest,
+) -> idempotency.IdempotentOutcome:
+    lock_realm(db, realm.id)
+    tenant = _get_tenant_for_update(db, realm, tenant_id)
+    replayed = idempotency.replay(db, realm.id, idempotency_request)
+    if replayed is not None:
+        return replayed
+
+    rent = db.scalar(
+        select(Rent).where(
+            Rent.tenant_id == tenant.id,
+            Rent.realm_id == realm.id,
+            Rent.term == term,
+        )
+    )
+    if rent is None:
+        raise NotFoundError("Período de alquiler no encontrado.")
+
+    all_items: list[RentAdjustmentItemIn] = []
+    if payload.debts is not None:
+        all_items.extend(payload.debts)
+    if payload.discounts is not None:
+        all_items.extend(payload.discounts)
+    _validate_adjustment_properties(db, realm, all_items)
+
+    now = datetime.now(UTC)
+    try:
+        if payload.debts is not None:
+            _replace_manual_adjustments(db, rent.id, RentLineKind.DEBT, payload.debts, now)
+        if payload.discounts is not None:
+            _replace_manual_adjustments(
+                db, rent.id, RentLineKind.DISCOUNT, payload.discounts, now
+            )
+        db.flush()
+        recalculate_from_term(db, realm, tenant, term, force_touch_term=term)
+        db.refresh(rent)
+        body = _build_rent_detail(db, realm, tenant, rent).model_dump(mode="json")
+        idempotency.record(
+            db,
+            realm.id,
+            idempotency_request,
+            status_code=200,
+            body=body,
+        )
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        replayed = idempotency.replay(db, realm.id, idempotency_request)
+        if replayed is not None:
+            return replayed
+        raise
+
+    return idempotency.IdempotentOutcome(status_code=200, body=body, replayed=False)
+
+
+def close_and_recalculate_for_termination(
+    db: Session,
+    realm: Realm,
+    tenant: Tenant,
+    termination_date: date,
+    now: datetime,
+) -> tuple[Decimal, int, int]:
+    existing_rents = list(
+        db.scalars(
+            select(Rent)
+            .where(Rent.tenant_id == tenant.id, Rent.realm_id == realm.id)
+            .order_by(Rent.term)
+        ).all()
+    )
+    kept_rents = [rent for rent in existing_rents if rent.period_start <= termination_date]
+    future_rents = [rent for rent in existing_rents if rent.period_start > termination_date]
+
+    if future_rents:
+        future_ids = [rent.id for rent in future_rents]
+        paid_terms = _paid_terms_in_rent_ids(db, future_ids)
+        if paid_terms:
+            raise ConflictError(
+                "No se pueden cerrar períodos futuros que ya tienen pagos registrados.",
+                code="CONFLICT_RENT_HAS_PAYMENTS",
+                details={"terms": paid_terms},
+            )
+        for removed in future_rents:
+            record_tombstone(db, realm.id, "rent", removed.id, deleted_at=now)
+        db.execute(delete(RentLineItem).where(RentLineItem.rent_id.in_(future_ids)))
+        db.execute(delete(Rent).where(Rent.id.in_(future_ids)))
+        db.flush()
+
+    if not kept_rents:
+        return ZERO, len(future_rents), 0
+
+    for rent in kept_rents:
+        if rent.period_end > termination_date:
+            rent.period_end = termination_date
+            rent.updated_at = now
+
+    recalculate_from_term(
+        db,
+        realm,
+        tenant,
+        kept_rents[0].term,
+        force_touch_term=kept_rents[-1].term,
+    )
+    last_rent = kept_rents[-1]
+    final_rent_balance = quantize(last_rent.grand_total - last_rent.payment)
+    return final_rent_balance, len(future_rents), len(kept_rents)
 
 
 def tenant_has_rent_payments(db: Session, tenant_id: int) -> bool:

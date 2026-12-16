@@ -1,14 +1,16 @@
-from datetime import UTC, datetime
-from typing import Any
+from collections.abc import Sequence
+from datetime import UTC, date, datetime
+from typing import Any, Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import false, func, or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.errors import ConflictError, NotFoundError
 from app.models.property import Property, PropertyKind
 from app.models.realm import Realm
-from app.models.tenant import TenantProperty
+from app.models.tenant import Tenant, TenantProperty
 from app.schemas.common import Page
 from app.schemas.property import (
     PropertyCreateIn,
@@ -23,12 +25,55 @@ from app.services.tombstones import record_tombstone
 _LIKE_ESCAPE = "\\"
 
 
-def to_property_out(property_: Property) -> PropertyOut:
-    return PropertyOut.model_validate(property_)
+def _realm_today(realm: Realm) -> date:
+    try:
+        tz = ZoneInfo(realm.timezone)
+    except (ZoneInfoNotFoundError, ValueError):
+        tz = UTC
+    return datetime.now(tz).date()
 
 
-def to_property_detail_out(property_: Property) -> PropertyDetailOut:
-    return PropertyDetailOut.model_validate(property_)
+def occupied_property_ids_query(realm: Realm, today: date | None = None):
+    current_day = today or _realm_today(realm)
+    return (
+        select(TenantProperty.property_id)
+        .join(Tenant, Tenant.id == TenantProperty.tenant_id)
+        .where(
+            Tenant.realm_id == realm.id,
+            Tenant.termination_date.is_(None),
+            func.coalesce(TenantProperty.entry_date, Tenant.begin_date) <= current_day,
+            func.coalesce(TenantProperty.exit_date, Tenant.end_date) >= current_day,
+        )
+    )
+
+
+def occupied_property_ids(
+    db: Session,
+    realm: Realm,
+    property_ids: Sequence[int] | None = None,
+) -> set[int]:
+    if property_ids is not None and not property_ids:
+        return set()
+    query = occupied_property_ids_query(realm)
+    if property_ids is not None:
+        query = query.where(TenantProperty.property_id.in_(property_ids))
+    return set(db.scalars(query).all())
+
+
+def to_property_out(
+    property_: Property,
+    *,
+    status: Literal["occupied", "vacant"] = "vacant",
+) -> PropertyOut:
+    return PropertyOut.model_validate(property_).model_copy(update={"status": status})
+
+
+def to_property_detail_out(
+    property_: Property,
+    *,
+    status: Literal["occupied", "vacant"] = "vacant",
+) -> PropertyDetailOut:
+    return PropertyDetailOut.model_validate(property_).model_copy(update={"status": status})
 
 
 def get_property(db: Session, realm: Realm, property_id: int) -> Property:
@@ -50,7 +95,9 @@ def _conditions(
     if kind is not None:
         conditions.append(Property.type == kind)
     if status == "occupied":
-        conditions.append(false())
+        conditions.append(Property.id.in_(occupied_property_ids_query(realm)))
+    elif status == "vacant":
+        conditions.append(Property.id.not_in(occupied_property_ids_query(realm)))
     if q:
         pattern = like_pattern(q)
         conditions.append(
@@ -93,8 +140,12 @@ def list_properties(
         .limit(limit)
         .offset(offset)
     ).all()
+    occupied = occupied_property_ids(db, realm, [row.id for row in rows])
     return Page[PropertyOut](
-        items=[to_property_out(row) for row in rows],
+        items=[
+            to_property_out(row, status="occupied" if row.id in occupied else "vacant")
+            for row in rows
+        ],
         total=total,
         limit=limit,
         offset=offset,
@@ -160,7 +211,11 @@ def update_property(
         db.refresh(property_)
     else:
         db.flush()
-    return to_property_out(property_)
+    occupied = occupied_property_ids(db, realm, [property_.id])
+    return to_property_out(
+        property_,
+        status="occupied" if property_.id in occupied else "vacant",
+    )
 
 
 def delete_property(

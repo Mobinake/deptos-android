@@ -7,11 +7,17 @@ from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.errors import BadRequestError, ConflictError, NotFoundError
+from app.core.errors import (
+    BadRequestError,
+    ConflictError,
+    NotFoundError,
+    UnprocessableEntityError,
+)
 from app.models.lease import Lease, LeaseTimeRange
 from app.models.property import Property
 from app.models.realm import Realm
 from app.models.tenant import (
+    PaymentType,
     SecurityDepositEntry,
     SecurityDepositKind,
     Tenant,
@@ -22,6 +28,7 @@ from app.schemas.common import Page
 from app.schemas.decimals import decimal_to_string
 from app.schemas.tenant import (
     ExpenseOut,
+    ReleasedPropertyOut,
     SecurityDepositCreateIn,
     SecurityDepositOut,
     TenantContactOut,
@@ -29,10 +36,15 @@ from app.schemas.tenant import (
     TenantOut,
     TenantPatchIn,
     TenantPropertyOut,
+    TenantTerminateIn,
+    TenantTerminationOut,
+    TerminationSettlementOut,
 )
 from app.services import idempotency
 from app.services import rents as rent_service
+from app.services.properties import occupied_property_ids
 from app.services.querying import like_pattern, lock_realm, overlap_cutoff
+from app.services.rent_engine import ZERO, quantize
 from app.services.tombstones import record_tombstone
 
 _LIKE_ESCAPE = "\\"
@@ -681,3 +693,171 @@ def renew_tenant(
         body=to_tenant_out(db, tenant).model_dump(mode="json"),
         replayed=False,
     )
+
+
+def terminate_tenant(
+    db: Session,
+    realm: Realm,
+    tenant_id: int,
+    payload: TenantTerminateIn,
+    *,
+    idempotency_request: idempotency.IdempotencyRequest,
+) -> idempotency.IdempotentOutcome:
+    lock_realm(db, realm.id)
+    tenant = _get_tenant_for_update(db, realm, tenant_id)
+    replayed = idempotency.replay(db, realm.id, idempotency_request)
+    if replayed is not None:
+        return replayed
+
+    if tenant.termination_date is not None:
+        raise ConflictError(
+            "El contrato ya fue terminado.",
+            code="TENANT_TERMINATED",
+        )
+    if payload.termination_date < tenant.begin_date:
+        raise UnprocessableEntityError(
+            "termination_date no puede ser anterior a begin_date.",
+            code="INVALID_DATE_RANGE",
+        )
+
+    deposits = list(
+        db.scalars(
+            select(SecurityDepositEntry)
+            .where(SecurityDepositEntry.tenant_id == tenant.id)
+            .order_by(SecurityDepositEntry.id)
+        ).all()
+    )
+    refund_amount = (
+        quantize(payload.refund_deposit_amount)
+        if payload.refund_deposit_amount is not None
+        else ZERO
+    )
+    if refund_amount > ZERO:
+        current_balance = _deposit_balance(deposits)
+        if refund_amount > current_balance:
+            raise ConflictError(
+                "La devolución excede el saldo del depósito en garantía.",
+                code="DEPOSIT_REFUND_EXCEEDS_BALANCE",
+                details={"balance": decimal_to_string(current_balance)},
+            )
+
+    now = datetime.now(UTC)
+    try:
+        tenant.termination_date = payload.termination_date
+        tenant.updated_at = now
+
+        if refund_amount > ZERO:
+            refund_entry = SecurityDepositEntry(
+                tenant_id=tenant.id,
+                kind=SecurityDepositKind.REFUND,
+                amount=refund_amount,
+                date=payload.termination_date,
+                payment_type=payload.refund_payment_type or PaymentType.OTHER,
+                reference=payload.refund_reference,
+            )
+            db.add(refund_entry)
+            deposits.append(refund_entry)
+
+        assignments = list(
+            db.scalars(
+                select(TenantProperty)
+                .where(TenantProperty.tenant_id == tenant.id)
+                .order_by(TenantProperty.id)
+            ).all()
+        )
+        released_assignments: list[TenantProperty] = []
+        touched_property_ids: set[int] = set()
+        for item in assignments:
+            if item.exit_date is None or item.exit_date > payload.termination_date:
+                item.exit_date = payload.termination_date
+                item.updated_at = now
+                released_assignments.append(item)
+                touched_property_ids.add(item.property_id)
+            elif item.exit_date == payload.termination_date:
+                released_assignments.append(item)
+
+        if touched_property_ids:
+            for prop in db.scalars(
+                select(Property).where(Property.id.in_(touched_property_ids))
+            ).all():
+                prop.updated_at = now
+
+        db.flush()
+        final_rent_balance, closed_count, recalculated_count = (
+            rent_service.close_and_recalculate_for_termination(
+                db,
+                realm,
+                tenant,
+                payload.termination_date,
+                now,
+            )
+        )
+
+        deposit_received = quantize(
+            sum(
+                (entry.amount for entry in deposits if entry.kind == SecurityDepositKind.ENTRY),
+                ZERO,
+            )
+        )
+        deposit_refunded = quantize(
+            sum(
+                (entry.amount for entry in deposits if entry.kind == SecurityDepositKind.REFUND),
+                ZERO,
+            )
+        )
+        deposit_net = quantize(deposit_received - deposit_refunded)
+        net_settlement = quantize(final_rent_balance - deposit_net)
+
+        released_prop_ids = [item.property_id for item in released_assignments]
+        prop_names: dict[int, str] = {}
+        if released_prop_ids:
+            for prop_id, prop_name in db.execute(
+                select(Property.id, Property.name).where(Property.id.in_(released_prop_ids))
+            ).all():
+                prop_names[prop_id] = prop_name
+        still_occupied = occupied_property_ids(db, realm, released_prop_ids)
+
+        termination_out = TenantTerminationOut(
+            tenant=to_tenant_out(db, tenant),
+            settlement=TerminationSettlementOut(
+                termination_date=payload.termination_date,
+                final_rent_balance=final_rent_balance,
+                deposit_received=deposit_received,
+                deposit_refunded=deposit_refunded,
+                deposit_net=deposit_net,
+                net_settlement=net_settlement,
+                closed_future_rents_count=closed_count,
+                recalculated_rents_count=recalculated_count,
+                notes=payload.notes,
+            ),
+            released_properties=[
+                ReleasedPropertyOut(
+                    property_id=item.property_id,
+                    property_name=prop_names.get(
+                        item.property_id,
+                        f"Propiedad #{item.property_id}",
+                    ),
+                    entry_date=item.entry_date,
+                    exit_date=item.exit_date or payload.termination_date,
+                    status="occupied" if item.property_id in still_occupied else "vacant",
+                )
+                for item in released_assignments
+            ],
+        )
+        body = termination_out.model_dump(mode="json")
+        idempotency.record(
+            db,
+            realm.id,
+            idempotency_request,
+            status_code=200,
+            body=body,
+        )
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        replayed = idempotency.replay(db, realm.id, idempotency_request)
+        if replayed is not None:
+            return replayed
+        raise
+
+    return idempotency.IdempotentOutcome(status_code=200, body=body, replayed=False)

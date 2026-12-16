@@ -204,3 +204,28 @@ class RentDetailOut(TimestampedOut):
     vats: list[RentLineItemOut]
     payments: list[RentPaymentOut]
     total: RentTotalOut
+
+
+class RentAdjustmentItemIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    description: str = Field(min_length=1, max_length=255)
+    amount: Decimal = Field(gt=0, le=MAX_PRICE)
+    property_id: int | None = Field(default=None, ge=1)
+
+    @field_validator("amount", mode="before")
+    @classmethod
+    def _normalize_decimal(cls, value: Any) -> Decimal | None:
+        return as_decimal(value)
+
+
+class RentAdjustmentsIn(BaseModel):
+    debts: list[RentAdjustmentItemIn] | None = Field(default=None, max_length=50)
+    discounts: list[RentAdjustmentItemIn] | None = Field(default=None, max_length=50)
+
+    @model_validator(mode="after")
+    def _reject_null_lists(self) -> "RentAdjustmentsIn":
+        for field in ("debts", "discounts"):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"{field} no puede ser nulo.")
+        return self
