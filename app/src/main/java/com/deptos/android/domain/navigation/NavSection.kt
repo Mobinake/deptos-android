@@ -12,6 +12,7 @@ enum class NavSection(
     PROPERTIES(R.string.nav_properties, setOf(Permissions.PROPERTY_VIEW)),
     LEASES(R.string.nav_leases, setOf(Permissions.LEASE_VIEW)),
     TENANTS(R.string.nav_tenants, setOf(Permissions.TENANT_VIEW)),
+    RENTS(R.string.nav_rents, setOf(Permissions.RENT_VIEW)),
     DASHBOARD(R.string.nav_dashboard, setOf(Permissions.DASHBOARD_VIEW)),
     SEARCH(R.string.nav_search, setOf(Permissions.REALM_VIEW)),
 

@@ -29,6 +29,7 @@ import com.deptos.android.domain.model.SyncOperation
 import com.deptos.android.domain.model.SyncStatus
 import com.deptos.android.domain.repository.LeaseRepository
 import com.deptos.android.domain.repository.PropertyRepository
+import com.deptos.android.domain.repository.RentRepository
 import com.deptos.android.domain.repository.TenantRepository
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -50,6 +51,7 @@ class SyncEngine @Inject constructor(
     private val propertyRepository: PropertyRepository,
     private val leaseRepository: LeaseRepository,
     private val tenantRepository: TenantRepository,
+    private val rentRepository: RentRepository,
     private val json: Json,
     private val sessionTokens: SessionTokens = SessionTokens(),
     private val syncState: SyncStateStorage? = null,
@@ -73,6 +75,7 @@ class SyncEngine @Inject constructor(
                         property = state.onlineEpoch(SyncEntityType.PROPERTY),
                         lease = state.onlineEpoch(SyncEntityType.LEASE),
                         tenant = db.localMetaDao().current(LocalMetaKeys.TENANT_ONLINE_EPOCH),
+                        rent = db.localMetaDao().current(LocalMetaKeys.RENT_ONLINE_EPOCH),
                     )
                     return@withLock pullSnapshot(syncSessionId, propertyCursor, generation, epochs)
                 }
@@ -131,10 +134,18 @@ class SyncEngine @Inject constructor(
             epochs.tenant,
         )
         if (!sessionActive(syncSessionId)) return false
+        val rentResult = rentRepository.applyPull(
+            response,
+            syncSessionId,
+            expectedGeneration,
+            epochs.rent,
+        )
+        if (!sessionActive(syncSessionId)) return false
         val failures = listOfNotNull(
             propertyResult.exceptionOrNull(),
             leaseResult.exceptionOrNull(),
             tenantResult.exceptionOrNull(),
+            rentResult.exceptionOrNull(),
         )
         return failures.any { isRetryable(it.toApiFailure()) }
     }
@@ -143,6 +154,7 @@ class SyncEngine @Inject constructor(
         val property: Long,
         val lease: Long,
         val tenant: Long,
+        val rent: Long,
     )
 
     private suspend fun pushPending(syncSessionId: Long): Boolean {
@@ -157,7 +169,7 @@ class SyncEngine @Inject constructor(
                 SyncEntityType.PROPERTY -> processProperty(op, syncSessionId)
                 SyncEntityType.LEASE -> processLease(op, syncSessionId)
                 SyncEntityType.TENANT -> processTenant(op, syncSessionId)
-                null -> {
+                SyncEntityType.RENT, null -> {
                     opDao.deleteById(op.id)
                     false
                 }

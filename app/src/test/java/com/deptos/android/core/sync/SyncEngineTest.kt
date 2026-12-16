@@ -15,6 +15,7 @@ import com.deptos.android.data.local.TenantEntity
 import com.deptos.android.data.local.TenantPropertyEntity
 import com.deptos.android.data.repository.DefaultLeaseRepository
 import com.deptos.android.data.repository.DefaultPropertyRepository
+import com.deptos.android.data.repository.DefaultRentRepository
 import com.deptos.android.data.repository.DefaultTenantRepository
 import com.deptos.android.data.remote.DeptosApi
 import com.deptos.android.domain.model.LeaseDraft
@@ -29,6 +30,7 @@ import com.deptos.android.domain.model.SyncStatus
 import com.deptos.android.domain.model.TenantContactDraft
 import com.deptos.android.domain.model.TenantDraft
 import com.deptos.android.domain.model.TenantPropertyDraft
+import com.deptos.android.testing.FakeNetworkMonitor
 import com.deptos.android.testing.MemorySyncStateStorage
 import com.deptos.android.testing.RecordingSyncTrigger
 import com.deptos.android.testing.bodyText
@@ -36,6 +38,7 @@ import com.deptos.android.testing.deptosApi
 import com.deptos.android.testing.errorJson
 import com.deptos.android.testing.jsonHeaders
 import com.deptos.android.testing.renewHeaders
+import com.deptos.android.testing.rentSummaryJson
 import com.deptos.android.testing.sampleTenantDraft
 import com.deptos.android.testing.syncPullJson
 import com.deptos.android.testing.tenantJson
@@ -74,8 +77,10 @@ class SyncEngineTest {
     private lateinit var propertyRepository: DefaultPropertyRepository
     private lateinit var leaseRepository: DefaultLeaseRepository
     private lateinit var tenantRepository: DefaultTenantRepository
+    private lateinit var rentRepository: DefaultRentRepository
     private lateinit var engine: SyncEngine
     private lateinit var api: DeptosApi
+    private val networkMonitor = FakeNetworkMonitor(true)
     private val trigger = RecordingSyncTrigger()
     private val syncState = MemorySyncStateStorage()
     private val tokens = SessionTokens()
@@ -120,6 +125,14 @@ class SyncEngineTest {
             json = testJson,
             sessionTokens = tokens,
         )
+        rentRepository = DefaultRentRepository(
+            api = api,
+            db = database,
+            dao = database.rentDao(),
+            syncState = syncState,
+            networkMonitor = networkMonitor,
+            sessionTokens = tokens,
+        )
         engine = buildEngine()
     }
 
@@ -136,6 +149,7 @@ class SyncEngineTest {
         propertyRepository = propertyRepository,
         leaseRepository = leaseRepository,
         tenantRepository = tenantRepository,
+        rentRepository = rentRepository,
         json = testJson,
         sessionTokens = tokens,
         syncState = state,
@@ -1569,6 +1583,7 @@ class SyncEngineTest {
                     propertiesJson = propertyJson(id = 201, name = "Servidor P"),
                     leasesJson = leaseJson(id = 301, name = "Servidor L"),
                     tenantsJson = tenantJson(id = 401, name = "Servidor T"),
+                    rentsJson = rentSummaryJson(id = 501, tenantId = 401, tenantName = "Servidor T"),
                     removedPropertyIds = listOf(202),
                 ),
             ),
@@ -1581,9 +1596,11 @@ class SyncEngineTest {
         assertNull(database.propertyDao().byServerId(202))
         assertNotNull(database.leaseDao().byServerId(301))
         assertNotNull(database.tenantDao().byServerId(401))
+        assertNotNull(database.rentDao().byId(501))
         assertEquals("2026-12-07T10:00:00Z", syncState.lastSyncAt(SyncEntityType.PROPERTY))
         assertEquals("2026-12-07T10:00:00Z", syncState.lastSyncAt(SyncEntityType.LEASE))
         assertEquals("2026-12-07T10:00:00Z", syncState.lastSyncAt(SyncEntityType.TENANT))
+        assertEquals("2026-12-07T10:00:00Z", syncState.lastSyncAt(SyncEntityType.RENT))
     }
 
     @Test

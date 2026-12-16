@@ -1,0 +1,270 @@
+package com.deptos.android.feature.rents
+
+import androidx.lifecycle.SavedStateHandle
+import app.cash.turbine.test
+import com.deptos.android.core.datastore.RentPeriodFilter
+import com.deptos.android.core.network.ApiFailure
+import com.deptos.android.core.session.SessionState
+import com.deptos.android.data.repository.DefaultRentRepository
+import com.deptos.android.domain.model.PaymentType
+import com.deptos.android.domain.model.Permissions
+import com.deptos.android.domain.model.RealmRole
+import com.deptos.android.domain.model.RentStatus
+import com.deptos.android.domain.model.UserAccount
+import com.deptos.android.testing.FakeAuthGateway
+import com.deptos.android.testing.FakeNetworkMonitor
+import com.deptos.android.testing.FakeRealmRepository
+import com.deptos.android.testing.FakeRentRepository
+import com.deptos.android.testing.MemoryRentFilterStorage
+import com.deptos.android.testing.collaboratorUser
+import com.deptos.android.testing.ownerUser
+import com.deptos.android.testing.sampleOrganization
+import com.deptos.android.testing.sampleRentDetail
+import com.deptos.android.testing.sampleRentSummary
+import java.math.BigDecimal
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class RentsViewModelTest {
+    private val dispatcher = UnconfinedTestDispatcher()
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(dispatcher)
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    private fun createViewModel(
+        repository: FakeRentRepository,
+        realmRepository: FakeRealmRepository = FakeRealmRepository(),
+        filterStorage: MemoryRentFilterStorage = MemoryRentFilterStorage(),
+        networkMonitor: FakeNetworkMonitor = FakeNetworkMonitor(true),
+        sessionState: SessionState = SessionState.LoggedIn(ownerUser()),
+        handle: SavedStateHandle = SavedStateHandle(),
+    ): RentsViewModel = RentsViewModel(
+        repository = repository,
+        realmRepository = realmRepository,
+        rentFilterStorage = filterStorage,
+        networkMonitor = networkMonitor,
+        auth = FakeAuthGateway(initialState = sessionState),
+        savedStateHandle = handle,
+    )
+
+    @Test
+    fun `observa alquileres calcula totales BigDecimal en moneda del realm y filtra por estado`() = runTest {
+        val repository = FakeRentRepository(
+            initialSummaries = listOf(
+                sampleRentSummary(
+                    id = 1,
+                    tenantId = 21,
+                    tenantName = "Ana",
+                    term = 2026120100L,
+                    grandTotal = BigDecimal("1600000.00"),
+                    payment = BigDecimal("1600000.00"),
+                    remaining = BigDecimal("0.00"),
+                    status = RentStatus.PAID,
+                ),
+                sampleRentSummary(
+                    id = 2,
+                    tenantId = 22,
+                    tenantName = "Bruno",
+                    term = 2026120100L,
+                    grandTotal = BigDecimal("1000000.00"),
+                    payment = BigDecimal("400000.00"),
+                    remaining = BigDecimal("600000.00"),
+                    status = RentStatus.PARTIALLY_PAID,
+                ),
+            ),
+        )
+        val filterStorage = MemoryRentFilterStorage(RentPeriodFilter(2026, 12))
+        val realmRepo = FakeRealmRepository(
+            organization = sampleOrganization().copy(currency = "USD", currencySymbol = "$"),
+        )
+        val vm = createViewModel(
+            repository = repository,
+            realmRepository = realmRepo,
+            filterStorage = filterStorage,
+        )
+
+        vm.uiState.test {
+            val state = awaitItem()
+            assertEquals(2026, state.year)
+            assertEquals(12, state.month)
+            assertEquals("$", state.currencySymbol)
+            assertEquals(2, state.totals.count)
+            assertEquals(1, state.totals.paidCount)
+            assertEquals(1, state.totals.partiallyPaidCount)
+            assertEquals(BigDecimal("2600000.00"), state.totals.grandTotal)
+            assertEquals(BigDecimal("2000000.00"), state.totals.payment)
+            assertEquals(BigDecimal("600000.00"), state.totals.remaining)
+        }
+
+        vm.onStatusFilterChange(RentStatus.PARTIALLY_PAID)
+        assertEquals(listOf("Bruno"), vm.uiState.value.rents.map { it.tenantName })
+        assertEquals(1, vm.uiState.value.totals.count)
+    }
+
+    @Test
+    fun `filtro anio mes y estado sobreviven Process Death en SavedStateHandle y DataStore`() = runTest {
+        val repository = FakeRentRepository(
+            initialSummaries = listOf(
+                sampleRentSummary(id = 1, term = 2026110100L, tenantName = "Noviembre", status = RentStatus.UNPAID),
+                sampleRentSummary(id = 2, term = 2026120100L, tenantName = "Diciembre", status = RentStatus.PAID),
+            ),
+        )
+        val filterStorage = MemoryRentFilterStorage()
+        val handle = SavedStateHandle()
+        val first = createViewModel(
+            repository = repository,
+            filterStorage = filterStorage,
+            handle = handle,
+        )
+
+        first.selectPeriod(2026, 11)
+        first.onStatusFilterChange(RentStatus.UNPAID)
+        assertEquals(RentPeriodFilter(2026, 11), filterStorage.read())
+        assertEquals(listOf("Noviembre"), first.uiState.value.rents.map { it.tenantName })
+
+        // Simula Process Death conservando SavedStateHandle
+        val recreatedFromHandle = createViewModel(
+            repository = repository,
+            filterStorage = MemoryRentFilterStorage(),
+            handle = handle,
+        )
+        assertEquals(2026, recreatedFromHandle.uiState.value.year)
+        assertEquals(11, recreatedFromHandle.uiState.value.month)
+        assertEquals(RentStatus.UNPAID, recreatedFromHandle.uiState.value.statusFilter)
+        assertEquals(listOf("Noviembre"), recreatedFromHandle.uiState.value.rents.map { it.tenantName })
+
+        // Simula inicio limpio con SavedStateHandle vacío restaurando desde DataStore
+        val restoredFromDataStore = createViewModel(
+            repository = repository,
+            filterStorage = filterStorage,
+            handle = SavedStateHandle(),
+        )
+        assertEquals(2026, restoredFromDataStore.uiState.value.year)
+        assertEquals(11, restoredFromDataStore.uiState.value.month)
+    }
+
+    @Test
+    fun `registro de pago online envia Idempotency-Key y actualiza saldo y offline bloquea explicitamente`() = runTest {
+        val summary = sampleRentSummary(
+            id = 101,
+            tenantId = 21,
+            term = 2026120100L,
+            grandTotal = BigDecimal("1600000.00"),
+            payment = BigDecimal("0.00"),
+            remaining = BigDecimal("1600000.00"),
+            status = RentStatus.UNPAID,
+        )
+        val detail = sampleRentDetail(
+            id = 101,
+            tenantId = 21,
+            term = 2026120100L,
+            grandTotal = BigDecimal("1600000.00"),
+            payment = BigDecimal("0.00"),
+            remaining = BigDecimal("1600000.00"),
+            status = RentStatus.UNPAID,
+        )
+        val repository = FakeRentRepository(
+            initialSummaries = listOf(summary),
+            initialDetails = listOf(detail),
+        )
+        val networkMonitor = FakeNetworkMonitor(initialOnline = true)
+        val filterStorage = MemoryRentFilterStorage(RentPeriodFilter(2026, 12))
+        val vm = createViewModel(
+            repository = repository,
+            filterStorage = filterStorage,
+            networkMonitor = networkMonitor,
+        )
+
+        vm.openDetail(21, 2026120100L)
+        vm.openPaymentDialog()
+        vm.onPaymentAmountChange("600000.00")
+        vm.onPaymentDateChange("2026-12-04")
+        vm.onPaymentTypeChange(PaymentType.CASH)
+        vm.onPaymentReferenceChange("REC-01")
+
+        // Bloqueo offline
+        networkMonitor.setOnline(false)
+        assertFalse(vm.uiState.value.isOnline)
+        vm.submitPayment()
+        assertTrue(repository.recordedPayments.isEmpty())
+        val offlineError = vm.uiState.value.error as? ApiFailure.Validation
+        assertNotNull(offlineError)
+        assertEquals(DefaultRentRepository.OFFLINE_PAYMENT_CODE, offlineError?.code)
+
+        // Vuelve conexión: primer intento falla por 500, segundo reutiliza Idempotency-Key
+        networkMonitor.setOnline(true)
+        repository.recordPaymentResult = Result.failure(ApiFailure.Server(503, "Temporal"))
+        vm.submitPayment()
+        assertEquals(1, repository.recordedPaymentKeys.size)
+        val firstKey = repository.recordedPaymentKeys.first()
+        assertFalse(firstKey.isNullOrBlank())
+
+        repository.recordPaymentResult = null
+        vm.submitPayment()
+        assertEquals(2, repository.recordedPaymentKeys.size)
+        assertEquals(firstKey, repository.recordedPaymentKeys[1])
+        assertFalse(vm.uiState.value.paymentDialogVisible)
+        assertTrue(vm.uiState.value.paymentSaved)
+        assertEquals(RentStatus.PARTIALLY_PAID, vm.uiState.value.detail?.status)
+        assertEquals(BigDecimal("1000000.00"), vm.uiState.value.detail?.total?.remaining)
+
+        // Nuevo pago por el saldo restante genera una clave distinta
+        vm.openPaymentDialog()
+        vm.fillRemainingAmount()
+        assertEquals("1000000.00", vm.uiState.value.paymentAmount)
+        vm.submitPayment()
+        assertEquals(3, repository.recordedPaymentKeys.size)
+        assertNotEquals(firstKey, repository.recordedPaymentKeys[2])
+        assertEquals(RentStatus.PAID, vm.uiState.value.detail?.status)
+        assertEquals(BigDecimal("0.00"), vm.uiState.value.detail?.total?.remaining)
+    }
+
+    @Test
+    fun `colaborador sin rent_write tiene canWrite en false y no puede abrir pago`() = runTest {
+        val repository = FakeRentRepository(initialDetails = listOf(sampleRentDetail()))
+        val readOnly = collaboratorUser()
+        val vm = createViewModel(
+            repository = repository,
+            sessionState = SessionState.LoggedIn(readOnly),
+        )
+
+        assertFalse(vm.uiState.value.canWrite)
+        vm.openDetail(21, 2026120100L)
+        vm.openPaymentDialog()
+        assertFalse(vm.uiState.value.paymentDialogVisible)
+
+        val writer = UserAccount(
+            id = 9,
+            email = "writer@deptos.test",
+            role = RealmRole.COLLABORATOR,
+            permissions = setOf(Permissions.RENT_VIEW, Permissions.RENT_WRITE),
+        )
+        val writerVm = createViewModel(
+            repository = repository,
+            sessionState = SessionState.LoggedIn(writer),
+        )
+        assertTrue(writerVm.uiState.value.canWrite)
+        assertNull(writerVm.uiState.value.error)
+    }
+}

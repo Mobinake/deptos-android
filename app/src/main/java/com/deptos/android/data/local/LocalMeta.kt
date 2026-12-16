@@ -12,6 +12,7 @@ import androidx.room.Transaction
 object LocalMetaKeys {
     const val TENANT_ONLINE_EPOCH = "online_epoch_TENANT"
     const val TENANT_RENEWAL_EPOCH = "renewal_epoch_TENANT"
+    const val RENT_ONLINE_EPOCH = "online_epoch_RENT"
 }
 
 @Entity(tableName = "local_meta")

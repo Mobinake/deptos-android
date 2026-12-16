@@ -17,8 +17,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TenantPropertyEntity::class,
         SecurityDepositEntity::class,
         LocalMetaEntity::class,
+        RentEntity::class,
+        RentLineItemEntity::class,
+        RentPaymentEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 abstract class DeptosDatabase : RoomDatabase() {
@@ -35,6 +38,8 @@ abstract class DeptosDatabase : RoomDatabase() {
     abstract fun tenantDao(): TenantDao
 
     abstract fun localMetaDao(): LocalMetaDao
+
+    abstract fun rentDao(): RentDao
 }
 
 object DatabaseMigrations {
@@ -138,6 +143,63 @@ object DatabaseMigrations {
                 "CREATE TABLE IF NOT EXISTS `local_meta` (" +
                     "`meta_key` TEXT NOT NULL, `meta_value` INTEGER NOT NULL, " +
                     "PRIMARY KEY(`meta_key`))",
+            )
+        }
+    }
+
+    val MIGRATION_5_6 = object : Migration(5, 6) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `rents` (" +
+                    "`id` INTEGER NOT NULL, `tenant_id` INTEGER NOT NULL, " +
+                    "`tenant_name` TEXT NOT NULL, `term` INTEGER NOT NULL, " +
+                    "`year` INTEGER NOT NULL, `month` INTEGER NOT NULL, " +
+                    "`period_start` TEXT NOT NULL, `period_end` TEXT NOT NULL, " +
+                    "`due_date` TEXT NOT NULL, `pre_tax_amount` TEXT NOT NULL, " +
+                    "`charges` TEXT NOT NULL, `debts` TEXT NOT NULL, " +
+                    "`discount` TEXT NOT NULL, `vat` TEXT NOT NULL, " +
+                    "`balance` TEXT NOT NULL, `grand_total` TEXT NOT NULL, " +
+                    "`payment` TEXT NOT NULL, `remaining` TEXT NOT NULL, " +
+                    "`status` TEXT NOT NULL, `detail_loaded` INTEGER NOT NULL, " +
+                    "`created_at` TEXT NOT NULL, `updated_at` TEXT NOT NULL, " +
+                    "PRIMARY KEY(`id`))",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_rents_tenant_id` ON `rents` (`tenant_id`)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_rents_term` ON `rents` (`term`)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_rents_year_month` ON `rents` (`year`, `month`)",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `rent_line_items` (" +
+                    "`id` INTEGER NOT NULL, `rent_id` INTEGER NOT NULL, " +
+                    "`kind` TEXT NOT NULL, `source` TEXT NOT NULL, " +
+                    "`description` TEXT NOT NULL, `amount` TEXT NOT NULL, " +
+                    "`property_id` INTEGER, `created_at` TEXT NOT NULL, " +
+                    "PRIMARY KEY(`id`), " +
+                    "FOREIGN KEY(`rent_id`) REFERENCES `rents`(`id`) " +
+                    "ON UPDATE NO ACTION ON DELETE CASCADE )",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_rent_line_items_rent_id` " +
+                    "ON `rent_line_items` (`rent_id`)",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `rent_payments` (" +
+                    "`id` INTEGER NOT NULL, `rent_id` INTEGER NOT NULL, " +
+                    "`date` TEXT NOT NULL, `amount` TEXT NOT NULL, " +
+                    "`payment_type` TEXT NOT NULL, `reference` TEXT, " +
+                    "`created_at` TEXT NOT NULL, `updated_at` TEXT NOT NULL, " +
+                    "PRIMARY KEY(`id`), " +
+                    "FOREIGN KEY(`rent_id`) REFERENCES `rents`(`id`) " +
+                    "ON UPDATE NO ACTION ON DELETE CASCADE )",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_rent_payments_rent_id` " +
+                    "ON `rent_payments` (`rent_id`)",
             )
         }
     }

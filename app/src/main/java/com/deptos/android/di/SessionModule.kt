@@ -2,6 +2,8 @@ package com.deptos.android.di
 
 import com.deptos.android.core.datastore.OnboardingStorage
 import com.deptos.android.core.datastore.OnboardingStore
+import com.deptos.android.core.datastore.RentFilterStorage
+import com.deptos.android.core.datastore.RentFilterStore
 import com.deptos.android.core.datastore.ServerUrlStorage
 import com.deptos.android.core.datastore.ServerUrlStore
 import com.deptos.android.core.datastore.SyncStateStorage
@@ -41,6 +43,10 @@ abstract class SessionModule {
     @Binds
     @Singleton
     abstract fun bindOnboardingStorage(impl: OnboardingStore): OnboardingStorage
+
+    @Binds
+    @Singleton
+    abstract fun bindRentFilterStorage(impl: RentFilterStore): RentFilterStorage
 
     @Binds
     @Singleton
