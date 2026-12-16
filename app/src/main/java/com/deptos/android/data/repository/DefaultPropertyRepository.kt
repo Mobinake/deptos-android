@@ -2,6 +2,7 @@ package com.deptos.android.data.repository
 
 import androidx.room.withTransaction
 import com.deptos.android.core.datastore.SyncStateStorage
+import com.deptos.android.core.network.ApiFailure
 import com.deptos.android.core.network.SessionTokens
 import com.deptos.android.core.network.toApiFailure
 import com.deptos.android.core.sync.SyncTrigger
@@ -192,14 +193,13 @@ class DefaultPropertyRepository @Inject constructor(
         val sessionId = sessionTokens.sessionId
         val generation = syncState.generation()
         val since = syncState.lastSyncAt(SyncEntityType.PROPERTY)
-        if (sessionTokens.sessionId != sessionId) return@localCall
+        ensurePullSession(sessionId, generation)
         val response = api.syncPull(SyncPullRequestDto(since = since))
-        if (sessionTokens.sessionId != sessionId) return@localCall
+        ensurePullSession(sessionId, generation)
         applyPropertyPull(response, sessionId, generation)
     }
 
-    override suspend fun applyPull(response: SyncPullResponseDto): Result<Unit> = localCall {
-        val sessionId = sessionTokens.sessionId
+    override suspend fun applyPull(response: SyncPullResponseDto, sessionId: Long): Result<Unit> = localCall {
         val generation = syncState.generation()
         applyPropertyPull(response, sessionId, generation)
     }
@@ -210,24 +210,25 @@ class DefaultPropertyRepository @Inject constructor(
         generation: Long,
     ) {
         for (dto in response.properties) {
-            if (sessionTokens.sessionId != sessionId) return
-            upsertFromServer(dto, sessionId)
+            ensurePullSession(sessionId, generation)
+            upsertFromServer(dto, sessionId, generation)
         }
         if (response.removedPropertyIds.isNotEmpty()) {
-            if (sessionTokens.sessionId != sessionId) return
+            ensurePullSession(sessionId, generation)
             db.withTransaction {
-                if (sessionTokens.sessionId != sessionId) return@withTransaction
+                ensurePullSession(sessionId, generation)
                 response.removedPropertyIds.forEach { serverId -> removePulled(serverId) }
             }
         }
-        if (sessionTokens.sessionId == sessionId && response.serverTime.isNotBlank()) {
+        ensurePullSession(sessionId, generation)
+        if (response.serverTime.isNotBlank()) {
             syncState.setLastSyncAt(SyncEntityType.PROPERTY, response.serverTime, generation)
         }
     }
 
-    private suspend fun upsertFromServer(dto: PropertyDto, sessionId: Long) {
+    private suspend fun upsertFromServer(dto: PropertyDto, sessionId: Long, generation: Long) {
         db.withTransaction {
-            if (sessionTokens.sessionId != sessionId) return@withTransaction
+            ensurePullSession(sessionId, generation)
             if (hasPendingDelete(dto.id)) return@withTransaction
             val existing = dao.byServerId(dto.id)
             when {
@@ -239,6 +240,12 @@ class DefaultPropertyRepository @Inject constructor(
                 )
                 else -> Unit
             }
+        }
+    }
+
+    private suspend fun ensurePullSession(sessionId: Long, generation: Long) {
+        if (sessionTokens.sessionId != sessionId || syncState.generation() != generation) {
+            throw ApiFailure.Unauthorized("Sesión inválida")
         }
     }
 

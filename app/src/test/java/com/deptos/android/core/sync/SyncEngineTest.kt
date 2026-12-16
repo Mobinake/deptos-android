@@ -1747,6 +1747,67 @@ class SyncEngineTest {
     }
 
     @Test
+    fun `fallo terminal de PATCH en vuelo conserva la DELETE pendiente y la procesa`() = runBlocking {
+        database.propertyDao().upsert(
+            PropertyEntity(
+                localId = "local-55",
+                serverId = 55,
+                name = "Original",
+                type = "apartment",
+                status = "vacant",
+                syncStatus = SyncStatus.SYNCED.wire,
+                createdAt = "2026-12-01T10:00:00Z",
+                updatedAt = "2026-12-01T10:00:00Z",
+            ),
+        )
+        propertyRepository.update(
+            "local-55",
+            PropertyDraft(name = "Editada", type = PropertyKind.OFFICE),
+        ).getOrThrow()
+        val patchEntered = CountDownLatch(1)
+        val releasePatch = CountDownLatch(1)
+        val deleteSeen = CountDownLatch(1)
+        val deleteTarget = java.util.concurrent.atomic.AtomicReference<String>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val target = request.target.orEmpty()
+                return when {
+                    target.startsWith("/api/v1/properties/55") && request.method == "PATCH" -> {
+                        patchEntered.countDown()
+                        if (!releasePatch.await(5, TimeUnit.SECONDS)) {
+                            throw AssertionError("No se liberó el PATCH de propiedades")
+                        }
+                        MockResponse(
+                            code = 409,
+                            headers = jsonHeaders(),
+                            body = errorJson("PROPERTY_NAME_EXISTS", "Ya existe una propiedad con ese nombre"),
+                        )
+                    }
+                    target.startsWith("/api/v1/properties/55") && request.method == "DELETE" -> {
+                        deleteTarget.set(target)
+                        deleteSeen.countDown()
+                        MockResponse(code = 204)
+                    }
+                    target == "/api/v1/sync/pull" && request.method == "POST" -> emptyPage()
+                    else -> MockResponse(code = 404)
+                }
+            }
+        }
+
+        val syncJob = async(Dispatchers.IO) { engine.sync() }
+        assertTrue(patchEntered.await(5, TimeUnit.SECONDS))
+        propertyRepository.delete("local-55").getOrThrow()
+        assertNull(database.propertyDao().byLocalId("local-55"))
+        assertTrue(database.pendingSyncOpDao().allFifo().any { it.operation == "DELETE" })
+        releasePatch.countDown()
+
+        assertFalse(syncJob.await())
+        assertTrue(deleteSeen.await(5, TimeUnit.SECONDS))
+        assertEquals("/api/v1/properties/55", deleteTarget.get())
+        assertTrue(database.pendingSyncOpDao().allFifo().isEmpty())
+    }
+
+    @Test
     fun `op borrada entre lectura y claim no llama al POST`() = runBlocking {
         val base = database.pendingSyncOpDao()
         val hooked = object : PendingSyncOpDao by base {

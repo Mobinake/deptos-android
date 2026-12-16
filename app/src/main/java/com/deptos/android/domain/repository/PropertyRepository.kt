@@ -21,5 +21,5 @@ interface PropertyRepository {
 
     suspend fun pullDelta(): Result<Unit>
 
-    suspend fun applyPull(response: SyncPullResponseDto): Result<Unit>
+    suspend fun applyPull(response: SyncPullResponseDto, sessionId: Long): Result<Unit>
 }

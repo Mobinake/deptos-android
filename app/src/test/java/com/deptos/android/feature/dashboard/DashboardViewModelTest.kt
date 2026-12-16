@@ -1,6 +1,5 @@
 package com.deptos.android.feature.dashboard
 
-import androidx.lifecycle.SavedStateHandle
 import com.deptos.android.core.network.ApiFailure
 import com.deptos.android.core.session.SessionState
 import com.deptos.android.domain.model.ContractNearRenewal
@@ -61,12 +60,10 @@ class DashboardViewModelTest {
         tenantRepository: FakeTenantRepository,
         state: SessionState = SessionState.LoggedIn(ownerUser()),
         gateway: FakeAuthGateway? = null,
-        handle: SavedStateHandle = SavedStateHandle(),
     ) = DashboardViewModel(
         searchRepository = searchRepository,
         tenantRepository = tenantRepository,
         auth = gateway ?: FakeAuthGateway(initialState = state),
-        savedStateHandle = handle,
     )
 
     @Test
@@ -136,16 +133,17 @@ class DashboardViewModelTest {
     }
 
     @Test
-    fun `renovar sin inquilino cacheado muestra error sin llamar al repositorio`() = runTest {
+    fun `no ofrece renovar sin inquilino cacheado y confirmar no llama al repositorio`() = runTest {
         val search = FakeSearchRepository(initialNear = listOf(contract(localId = null)))
         val tenants = FakeTenantRepository()
         val vm = viewModel(search, tenants)
 
         vm.requestRenew(vm.uiState.value.contracts.single())
-        vm.confirmRenew()
 
-        assertTrue(vm.uiState.value.error is ApiFailure.NotFound)
+        assertNull(vm.uiState.value.pendingRenew)
+        vm.confirmRenew()
         assertTrue(tenants.renewed.isEmpty())
+        assertNull(vm.uiState.value.error)
     }
 
     @Test
@@ -261,36 +259,28 @@ class DashboardViewModelTest {
     }
 
     @Test
-    fun `reintento de renovacion reusa la key y el exito genera una nueva`() = runTest {
+    fun `reintento de renovacion tras error de red vuelve a llamar al repositorio`() = runTest {
         val search = FakeSearchRepository(initialNear = listOf(contract()))
         val tenants = FakeTenantRepository(listOf(sampleTenant(localId = "local-21", serverId = 21)))
         tenants.renewResult = Result.failure(ApiFailure.Network(IOException("sin red")))
-        val handle = SavedStateHandle()
-        val vm = viewModel(search, tenants, handle = handle)
+        val vm = viewModel(search, tenants)
 
         vm.requestRenew(vm.uiState.value.contracts.single())
         vm.confirmRenew()
+        assertTrue(vm.uiState.value.error is ApiFailure.Network)
+
         vm.requestRenew(vm.uiState.value.contracts.single())
         vm.confirmRenew()
 
-        assertEquals(2, tenants.renewKeys.size)
-        val firstKey = tenants.renewKeys[0]
-        assertTrue(!firstKey.isNullOrBlank())
-        assertEquals(firstKey, tenants.renewKeys[1])
-
-        val recreated = viewModel(search, tenants, handle = handle)
-        recreated.requestRenew(recreated.uiState.value.contracts.single())
-        recreated.confirmRenew()
-        assertEquals(firstKey, tenants.renewKeys[2])
+        assertEquals(listOf("local-21", "local-21"), tenants.renewed)
 
         tenants.renewResult = null
-        recreated.requestRenew(recreated.uiState.value.contracts.single())
-        recreated.confirmRenew()
-        assertEquals(firstKey, tenants.renewKeys[3])
-        recreated.requestRenew(recreated.uiState.value.contracts.single())
-        recreated.confirmRenew()
-        assertEquals(5, tenants.renewKeys.size)
-        assertTrue(tenants.renewKeys[4] != firstKey)
+        vm.requestRenew(vm.uiState.value.contracts.single())
+        vm.confirmRenew()
+
+        assertEquals(3, tenants.renewed.size)
+        assertEquals("Inquilino Centro", vm.uiState.value.renewedTenantName)
+        assertNull(vm.uiState.value.error)
     }
 
     @Test

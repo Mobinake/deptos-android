@@ -92,11 +92,11 @@ class SyncEngine @Inject constructor(
             return isRetryable(error.toApiFailure())
         }
         if (!sessionActive(syncSessionId)) return false
-        val propertyResult = propertyRepository.applyPull(response)
+        val propertyResult = propertyRepository.applyPull(response, syncSessionId)
         if (!sessionActive(syncSessionId)) return false
-        val leaseResult = leaseRepository.applyPull(response)
+        val leaseResult = leaseRepository.applyPull(response, syncSessionId)
         if (!sessionActive(syncSessionId)) return false
-        val tenantResult = tenantRepository.applyPull(response)
+        val tenantResult = tenantRepository.applyPull(response, syncSessionId)
         if (!sessionActive(syncSessionId)) return false
         val failures = listOfNotNull(
             propertyResult.exceptionOrNull(),
@@ -259,7 +259,12 @@ class SyncEngine @Inject constructor(
             isConflict(failure) || (!isRetryable(failure)) -> {
                 when {
                     operation == SyncOperation.DELETE -> restorePropertySnapshot(op)
-                    opDao.hasPendingDeleteForLocal(op.localId) -> opDao.deleteForLocal(op.localId)
+                    operation == SyncOperation.CREATE &&
+                        op.serverId == null &&
+                        opDao.hasPendingDeleteForLocal(op.localId) -> opDao.deleteForLocal(op.localId)
+                    opDao.hasPendingDeleteForLocal(op.localId) -> db.withTransaction {
+                        opDao.deleteIfPayloadMatches(op.id, op.payloadJson)
+                    }
                     else -> markPropertyConflict(op, failure.message ?: "Conflicto")
                 }
                 false
@@ -425,7 +430,12 @@ class SyncEngine @Inject constructor(
             isConflict(failure) || (!isRetryable(failure)) -> {
                 when {
                     operation == SyncOperation.DELETE -> restoreLeaseSnapshot(op)
-                    opDao.hasPendingDeleteForLocal(op.localId) -> opDao.deleteForLocal(op.localId)
+                    operation == SyncOperation.CREATE &&
+                        op.serverId == null &&
+                        opDao.hasPendingDeleteForLocal(op.localId) -> opDao.deleteForLocal(op.localId)
+                    opDao.hasPendingDeleteForLocal(op.localId) -> db.withTransaction {
+                        opDao.deleteIfPayloadMatches(op.id, op.payloadJson)
+                    }
                     else -> markLeaseConflict(op, failure.message ?: "Conflicto")
                 }
                 false
@@ -609,7 +619,12 @@ class SyncEngine @Inject constructor(
             isConflict(failure) || (!isRetryable(failure)) -> {
                 when {
                     operation == SyncOperation.DELETE -> restoreTenantSnapshot(op)
-                    opDao.hasPendingDeleteForLocal(op.localId) -> opDao.deleteForLocal(op.localId)
+                    operation == SyncOperation.CREATE &&
+                        op.serverId == null &&
+                        opDao.hasPendingDeleteForLocal(op.localId) -> opDao.deleteForLocal(op.localId)
+                    opDao.hasPendingDeleteForLocal(op.localId) -> db.withTransaction {
+                        opDao.deleteIfPayloadMatches(op.id, op.payloadJson)
+                    }
                     else -> markTenantConflict(op, failure.message ?: "Conflicto")
                 }
                 false

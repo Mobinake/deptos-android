@@ -192,14 +192,13 @@ class DefaultLeaseRepository @Inject constructor(
         val sessionId = sessionTokens.sessionId
         val generation = syncState.generation()
         val since = syncState.lastSyncAt(SyncEntityType.LEASE)
-        if (sessionTokens.sessionId != sessionId) return@localCall
+        ensurePullSession(sessionId, generation)
         val response = api.syncPull(SyncPullRequestDto(since = since))
-        if (sessionTokens.sessionId != sessionId) return@localCall
+        ensurePullSession(sessionId, generation)
         applyLeasePull(response, sessionId, generation)
     }
 
-    override suspend fun applyPull(response: SyncPullResponseDto): Result<Unit> = localCall {
-        val sessionId = sessionTokens.sessionId
+    override suspend fun applyPull(response: SyncPullResponseDto, sessionId: Long): Result<Unit> = localCall {
         val generation = syncState.generation()
         applyLeasePull(response, sessionId, generation)
     }
@@ -210,24 +209,25 @@ class DefaultLeaseRepository @Inject constructor(
         generation: Long,
     ) {
         for (dto in response.leases) {
-            if (sessionTokens.sessionId != sessionId) return
-            upsertFromServer(dto, sessionId)
+            ensurePullSession(sessionId, generation)
+            upsertFromServer(dto, sessionId, generation)
         }
         if (response.removedLeaseIds.isNotEmpty()) {
-            if (sessionTokens.sessionId != sessionId) return
+            ensurePullSession(sessionId, generation)
             db.withTransaction {
-                if (sessionTokens.sessionId != sessionId) return@withTransaction
+                ensurePullSession(sessionId, generation)
                 response.removedLeaseIds.forEach { serverId -> removePulled(serverId) }
             }
         }
-        if (sessionTokens.sessionId == sessionId && response.serverTime.isNotBlank()) {
+        ensurePullSession(sessionId, generation)
+        if (response.serverTime.isNotBlank()) {
             syncState.setLastSyncAt(SyncEntityType.LEASE, response.serverTime, generation)
         }
     }
 
-    private suspend fun upsertFromServer(dto: LeaseDto, sessionId: Long) {
+    private suspend fun upsertFromServer(dto: LeaseDto, sessionId: Long, generation: Long) {
         db.withTransaction {
-            if (sessionTokens.sessionId != sessionId) return@withTransaction
+            ensurePullSession(sessionId, generation)
             if (hasPendingDelete(dto.id)) return@withTransaction
             val existing = dao.byServerId(dto.id)
             when {
@@ -239,6 +239,12 @@ class DefaultLeaseRepository @Inject constructor(
                 )
                 else -> Unit
             }
+        }
+    }
+
+    private suspend fun ensurePullSession(sessionId: Long, generation: Long) {
+        if (sessionTokens.sessionId != sessionId || syncState.generation() != generation) {
+            throw ApiFailure.Unauthorized("Sesión inválida")
         }
     }
 

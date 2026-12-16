@@ -10,6 +10,9 @@ import com.deptos.android.data.local.SecurityDepositEntity
 import com.deptos.android.data.local.TenantContactEntity
 import com.deptos.android.data.local.TenantEntity
 import com.deptos.android.data.local.TenantPropertyEntity
+import com.deptos.android.data.local.TenantWithChildren
+import com.deptos.android.data.remote.dto.SyncPullResponseDto
+import com.deptos.android.data.remote.dto.TenantDto
 import com.deptos.android.domain.model.Expense
 import com.deptos.android.domain.model.PaymentType
 import com.deptos.android.domain.model.SecurityDepositDraft
@@ -1180,5 +1183,128 @@ class TenantRepositoryTest {
         assertNull(syncState.lastSyncAt(SyncEntityType.TENANT))
         syncState.setLastSyncAt(SyncEntityType.TENANT, "2026-12-10T00:00:00Z", syncState.generation())
         assertEquals("2026-12-10T00:00:00Z", syncState.lastSyncAt(SyncEntityType.TENANT))
+    }
+
+    @Test
+    fun `applyPull con sesion cambiada no escribe ni avanza el cursor`() = runBlocking {
+        val sessionId = tokens.sessionId
+        tokens.advanceSession()
+        val response = SyncPullResponseDto(
+            serverTime = "2026-12-11T10:00:00Z",
+            tenants = listOf(
+                TenantDto(
+                    id = 61,
+                    leaseId = 3,
+                    name = "Remoto",
+                    beginDate = "2026-01-01",
+                    endDate = "2026-12-31",
+                ),
+            ),
+        )
+
+        val result = repository.applyPull(response, sessionId)
+
+        assertTrue(result.isFailure)
+        assertNull(database.tenantDao().byServerId(61))
+        assertNull(syncState.lastSyncAt(SyncEntityType.TENANT))
+    }
+
+    @Test
+    fun `renew reusa la key persistida entre reintentos y repos y la limpia al exito`() = runBlocking {
+        seedTenant(localId = "local-21", serverId = 21)
+        server.enqueue(
+            MockResponse(
+                code = 503,
+                headers = jsonHeaders(),
+                body = errorJson("UNAVAILABLE", "Servicio no disponible"),
+            ),
+        )
+
+        assertTrue(repository.renew("local-21").isFailure)
+        val firstKey = server.takeRequest().headers["Idempotency-Key"]
+        assertNotNull(firstKey)
+        assertEquals(firstKey, syncState.renewalKey("local-21"))
+
+        val otherScreenRepository = DefaultTenantRepository(
+            api = deptosApi(server.url("/")),
+            db = database,
+            dao = database.tenantDao(),
+            opDao = database.pendingSyncOpDao(),
+            syncState = syncState,
+            syncTrigger = trigger,
+            json = testJson,
+            sessionTokens = tokens,
+        )
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = tenantJson(id = 21, name = "Renovado", renewalCount = 1),
+            ),
+        )
+
+        assertTrue(otherScreenRepository.renew("local-21").isSuccess)
+        assertEquals(firstKey, server.takeRequest().headers["Idempotency-Key"])
+        assertNull(syncState.renewalKey("local-21"))
+
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = tenantJson(id = 21, name = "Renovado", renewalCount = 2),
+            ),
+        )
+        assertTrue(repository.renew("local-21").isSuccess)
+        val nextKey = server.takeRequest().headers["Idempotency-Key"]
+        assertNotNull(nextKey)
+        assertTrue(nextKey != firstKey)
+    }
+
+    @Test
+    fun `patch de inquilino no reenvia hijos sin cambios cuando cambia el orden de la relacion`() {
+        val existing = TenantWithChildren(
+            tenant = TenantEntity(
+                localId = "local-1",
+                serverId = 5,
+                reference = "REF",
+                leaseId = 3,
+                name = "Original",
+                beginDate = "2026-01-01",
+                endDate = "2026-12-31",
+                syncStatus = SyncStatus.SYNCED.wire,
+                createdAt = "2026-12-01T10:00:00Z",
+                updatedAt = "2026-12-01T10:00:00Z",
+            ),
+            contacts = listOf(
+                TenantContactEntity(id = 2, tenantLocalId = "local-1", serverId = 12, name = "B"),
+                TenantContactEntity(id = 1, tenantLocalId = "local-1", serverId = 11, name = "A"),
+            ),
+            properties = listOf(
+                TenantPropertyEntity(id = 2, tenantLocalId = "local-1", propertyId = 7, rent = "2000.00"),
+                TenantPropertyEntity(id = 1, tenantLocalId = "local-1", propertyId = 5, rent = "1500.00"),
+            ),
+            deposits = emptyList(),
+        )
+        val draft = TenantDraft(
+            reference = "REF",
+            leaseId = 3,
+            name = "Renombrado",
+            beginDate = "2026-01-01",
+            endDate = "2026-12-31",
+            contacts = listOf(
+                TenantContactDraft(name = "A"),
+                TenantContactDraft(name = "B"),
+            ),
+            properties = listOf(
+                TenantPropertyDraft(propertyId = 5, rent = "1500.00"),
+                TenantPropertyDraft(propertyId = 7, rent = "2000.00"),
+            ),
+        )
+
+        val patch = draft.toPatchJson(testJson, existing)
+
+        assertTrue(patch.containsKey("name"))
+        assertFalse(patch.containsKey("contacts"))
+        assertFalse(patch.containsKey("properties"))
     }
 }

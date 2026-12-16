@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -28,6 +29,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -35,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -78,6 +81,7 @@ fun TenantsScreen(viewModel: TenantsViewModel = hiltViewModel()) {
                 onConfirmRenew = viewModel::confirmRenew,
                 onCancelRenew = viewModel::cancelRenew,
                 onAddDeposit = viewModel::addDeposit,
+                onDepositSaved = viewModel::consumeDepositSaved,
                 onClearError = viewModel::clearError,
             )
         }
@@ -226,11 +230,18 @@ private fun TenantDetailScreen(
     onConfirmRenew: () -> Unit,
     onCancelRenew: () -> Unit,
     onAddDeposit: (String, SecurityDepositDraft) -> Unit,
+    onDepositSaved: () -> Unit,
     onClearError: () -> Unit,
 ) {
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     var depositDialogVisible by rememberSaveable { mutableStateOf(false) }
     val tenant = state.detail
+    LaunchedEffect(state.depositSaved) {
+        if (state.depositSaved) {
+            depositDialogVisible = false
+            onDepositSaved()
+        }
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -275,7 +286,14 @@ private fun TenantDetailScreen(
             DetailRow(stringResource(R.string.tenant_capital), tenant.capital.orEmpty())
             DetailRow(
                 stringResource(R.string.tenant_section_address),
-                listOfNotNull(tenant.street1, tenant.street2, tenant.city, tenant.state, tenant.country)
+                listOfNotNull(
+                    tenant.street1,
+                    tenant.street2,
+                    tenant.zipCode,
+                    tenant.city,
+                    tenant.state,
+                    tenant.country,
+                )
                     .filter { it.isNotBlank() }
                     .joinToString(", "),
             )
@@ -461,11 +479,9 @@ private fun TenantDetailScreen(
     if (depositDialogVisible && tenant != null) {
         DepositDialog(
             saving = state.depositSaving,
+            error = state.error?.messageText(),
             onDismiss = { depositDialogVisible = false },
-            onConfirm = { draft ->
-                depositDialogVisible = false
-                onAddDeposit(tenant.localId, draft)
-            },
+            onConfirm = { draft -> onAddDeposit(tenant.localId, draft) },
         )
     }
 }
@@ -473,6 +489,7 @@ private fun TenantDetailScreen(
 @Composable
 private fun DepositDialog(
     saving: Boolean,
+    error: String?,
     onDismiss: () -> Unit,
     onConfirm: (SecurityDepositDraft) -> Unit,
 ) {
@@ -520,6 +537,9 @@ private fun DepositDialog(
                     }
                 }
                 TenantField(reference, stringResource(R.string.tenant_deposit_reference), true) { reference = it }
+                if (!error.isNullOrBlank()) {
+                    Text(text = error, color = MaterialTheme.colorScheme.error)
+                }
             }
         },
         confirmButton = {
@@ -586,10 +606,18 @@ private fun TenantFormScreen(
             label = stringResource(R.string.tenant_reference),
             enabled = enabled,
         ) { onFormChange(form.copy(reference = it)) }
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.toggleable(
+                value = form.isCompany,
+                enabled = enabled,
+                role = Role.Checkbox,
+                onValueChange = { onFormChange(form.copy(isCompany = it)) },
+            ),
+        ) {
             Checkbox(
                 checked = form.isCompany,
-                onCheckedChange = { onFormChange(form.copy(isCompany = it)) },
+                onCheckedChange = null,
                 enabled = enabled,
             )
             Text(stringResource(R.string.tenant_is_company))
@@ -674,10 +702,18 @@ private fun TenantFormScreen(
         }
 
         SectionTitle(stringResource(R.string.tenant_section_billing))
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.toggleable(
+                value = form.isVat,
+                enabled = enabled,
+                role = Role.Checkbox,
+                onValueChange = { onFormChange(form.copy(isVat = it)) },
+            ),
+        ) {
             Checkbox(
                 checked = form.isVat,
-                onCheckedChange = { onFormChange(form.copy(isVat = it)) },
+                onCheckedChange = null,
                 enabled = enabled,
             )
             Text(stringResource(R.string.tenant_is_vat))

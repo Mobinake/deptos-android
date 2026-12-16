@@ -57,6 +57,7 @@ data class TenantsUiState(
     val renewing: Boolean = false,
     val pendingRenewLocalId: String? = null,
     val depositSaving: Boolean = false,
+    val depositSaved: Boolean = false,
     val error: ApiFailure? = null,
 )
 
@@ -268,7 +269,7 @@ class TenantsViewModel @Inject constructor(
         clearDepositAttempt()
         detailJob?.cancel()
         savedStateHandle[DETAIL_KEY] = null
-        _uiState.update { it.copy(detailLocalId = null, detail = null, pendingRenewLocalId = null) }
+        _uiState.update { it.copy(detailLocalId = null, detail = null, pendingRenewLocalId = null, depositSaved = false) }
     }
 
     fun deleteTenant(localId: String) {
@@ -321,12 +322,10 @@ class TenantsViewModel @Inject constructor(
         val current = _uiState.value
         val localId = current.pendingRenewLocalId ?: return
         if (!current.canWrite || current.renewing || current.deleting || current.saving) return
-        val key = renewKeyFor(localId)
         _uiState.update { it.copy(pendingRenewLocalId = null, renewing = true, error = null) }
         viewModelScope.launch {
-            repository.renew(localId, key)
+            repository.renew(localId)
                 .onSuccess {
-                    clearRenewKey(localId)
                     _uiState.update { it.copy(renewing = false, error = null) }
                 }
                 .onFailure { failure ->
@@ -347,7 +346,7 @@ class TenantsViewModel @Inject constructor(
             }
             return
         }
-        _uiState.update { it.copy(depositSaving = true, error = null) }
+        _uiState.update { it.copy(depositSaving = true, depositSaved = false, error = null) }
         val signature = listOf(
             tenantLocalId,
             draft.kind.wire,
@@ -369,12 +368,18 @@ class TenantsViewModel @Inject constructor(
             repository.addDeposit(tenantLocalId, draft, key)
                 .onSuccess {
                     clearDepositAttempt()
-                    _uiState.update { it.copy(depositSaving = false, error = null) }
+                    _uiState.update { it.copy(depositSaving = false, depositSaved = true, error = null) }
                 }
                 .onFailure { failure ->
-                    _uiState.update { it.copy(depositSaving = false, error = failure as? ApiFailure) }
+                    _uiState.update {
+                        it.copy(depositSaving = false, depositSaved = false, error = failure as? ApiFailure)
+                    }
                 }
         }
+    }
+
+    fun consumeDepositSaved() {
+        _uiState.update { it.copy(depositSaved = false) }
     }
 
     fun clearError() {
@@ -462,17 +467,6 @@ class TenantsViewModel @Inject constructor(
         savedStateHandle[DEPOSIT_SIGNATURE_KEY] = null
     }
 
-    private fun renewKeyFor(localId: String): String {
-        val key = RENEW_KEY_PREFIX + localId
-        val stored = savedStateHandle.get<String>(key)
-        if (!stored.isNullOrBlank()) return stored
-        return UUID.randomUUID().toString().also { savedStateHandle[key] = it }
-    }
-
-    private fun clearRenewKey(localId: String) {
-        savedStateHandle[RENEW_KEY_PREFIX + localId] = null
-    }
-
     private fun TenantsUiState.clearedErrors(): TenantsUiState = copy(
         nameError = false,
         leaseError = false,
@@ -513,7 +507,6 @@ class TenantsViewModel @Inject constructor(
         const val OPEN_LOCAL_ID_KEY = "openLocalId"
         const val DEPOSIT_KEY_KEY = "tenant_deposit_idempotency_key"
         const val DEPOSIT_SIGNATURE_KEY = "tenant_deposit_idempotency_signature"
-        const val RENEW_KEY_PREFIX = "tenant_renew_idempotency_key_"
         val DATE_REGEX = Regex("^\\d{4}-\\d{2}-\\d{2}$")
         val MAX_VAT_RATIO = BigDecimal("9999.99")
     }

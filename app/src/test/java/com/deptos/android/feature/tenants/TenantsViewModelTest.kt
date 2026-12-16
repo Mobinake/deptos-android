@@ -265,6 +265,7 @@ class TenantsViewModelTest {
         assertTrue(error is ApiFailure.Conflict)
         assertEquals("DEPOSIT_REFUND_EXCEEDS_BALANCE", (error as ApiFailure.Conflict).code)
         assertFalse(viewModel.uiState.value.depositSaving)
+        assertFalse(viewModel.uiState.value.depositSaved)
         assertEquals("t1", repository.deposits.single().first)
 
         repository.addDepositResult = null
@@ -272,7 +273,10 @@ class TenantsViewModelTest {
         viewModel.addDeposit("t1", draft)
 
         assertNull(viewModel.uiState.value.error)
+        assertTrue(viewModel.uiState.value.depositSaved)
         assertEquals(1, viewModel.uiState.value.detail?.deposits?.size)
+        viewModel.consumeDepositSaved()
+        assertFalse(viewModel.uiState.value.depositSaved)
     }
 
     @Test
@@ -445,38 +449,28 @@ class TenantsViewModelTest {
     }
 
     @Test
-    fun `reintento de renovacion reusa la key y el exito genera una nueva`() = runTest {
+    fun `reintento de renovacion tras error de red vuelve a llamar al repositorio`() = runTest {
         val repository = FakeTenantRepository(listOf(sampleTenant(localId = "t1", serverId = 21)))
         repository.renewResult = Result.failure(ApiFailure.Network(java.io.IOException("sin red")))
-        val handle = SavedStateHandle()
-        val viewModel = viewModel(repository, handle = handle)
+        val viewModel = viewModel(repository)
         viewModel.openDetail("t1")
 
         viewModel.requestRenew("t1")
         viewModel.confirmRenew()
+        assertTrue(viewModel.uiState.value.error is ApiFailure.Network)
+
         viewModel.requestRenew("t1")
         viewModel.confirmRenew()
 
-        assertEquals(2, repository.renewKeys.size)
-        val firstKey = repository.renewKeys[0]
-        assertTrue(!firstKey.isNullOrBlank())
-        assertEquals(firstKey, repository.renewKeys[1])
-
-        val recreated = viewModel(repository, handle = handle)
-        recreated.openDetail("t1")
-        recreated.requestRenew("t1")
-        recreated.confirmRenew()
-        assertEquals(firstKey, repository.renewKeys[2])
+        assertEquals(listOf("t1", "t1"), repository.renewed)
 
         repository.renewResult = null
-        recreated.requestRenew("t1")
-        recreated.confirmRenew()
-        assertEquals(firstKey, repository.renewKeys[3])
+        viewModel.requestRenew("t1")
+        viewModel.confirmRenew()
 
-        recreated.requestRenew("t1")
-        recreated.confirmRenew()
-        assertEquals(5, repository.renewKeys.size)
-        assertTrue(repository.renewKeys[4] != firstKey)
+        assertEquals(3, repository.renewed.size)
+        assertNull(viewModel.uiState.value.error)
+        assertEquals(1, viewModel.uiState.value.detail?.renewalCount)
     }
 
     @Test

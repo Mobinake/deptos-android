@@ -356,6 +356,7 @@ class MemorySyncStateStorage : SyncStateStorage {
     private var generationValue = 0L
     private val values = mutableMapOf<SyncEntityType, String>()
     private val sessions = mutableMapOf<SyncEntityType, Long>()
+    private val renewalKeys = mutableMapOf<String, String>()
 
     override suspend fun generation(): Long = generationValue
 
@@ -373,10 +374,21 @@ class MemorySyncStateStorage : SyncStateStorage {
         sessions[entityType] = expectedSession
     }
 
+    override suspend fun renewalKey(tenantLocalId: String): String? = renewalKeys[tenantLocalId]
+
+    override suspend fun setRenewalKey(tenantLocalId: String, key: String) {
+        renewalKeys[tenantLocalId] = key
+    }
+
+    override suspend fun clearRenewalKey(tenantLocalId: String) {
+        renewalKeys.remove(tenantLocalId)
+    }
+
     override suspend fun resetForSession(): Long {
         generationValue += 1
         values.clear()
         sessions.clear()
+        renewalKeys.clear()
         return generationValue
     }
 
@@ -388,6 +400,7 @@ class MemorySyncStateStorage : SyncStateStorage {
     override suspend fun clear() {
         values.clear()
         sessions.clear()
+        renewalKeys.clear()
     }
 }
 
@@ -527,7 +540,7 @@ class FakePropertyRepository(initial: List<Property> = emptyList()) : PropertyRe
 
     override suspend fun pullDelta(): Result<Unit> = Result.success(Unit)
 
-    override suspend fun applyPull(response: SyncPullResponseDto): Result<Unit> = Result.success(Unit)
+    override suspend fun applyPull(response: SyncPullResponseDto, sessionId: Long): Result<Unit> = Result.success(Unit)
 }
 
 class FakeLeaseRepository(initial: List<Lease> = emptyList()) : LeaseRepository {
@@ -616,7 +629,7 @@ class FakeLeaseRepository(initial: List<Lease> = emptyList()) : LeaseRepository 
 
     override suspend fun pullDelta(): Result<Unit> = Result.success(Unit)
 
-    override suspend fun applyPull(response: SyncPullResponseDto): Result<Unit> = Result.success(Unit)
+    override suspend fun applyPull(response: SyncPullResponseDto, sessionId: Long): Result<Unit> = Result.success(Unit)
 }
 
 fun sampleTenant(
@@ -686,7 +699,6 @@ class FakeTenantRepository(initial: List<Tenant> = emptyList()) : TenantReposito
     val deposits = mutableListOf<Pair<String, SecurityDepositDraft>>()
     val depositKeys = mutableListOf<String?>()
     val renewed = mutableListOf<String>()
-    val renewKeys = mutableListOf<String?>()
     var createResult: Result<Tenant>? = null
     var updateResult: Result<Tenant>? = null
     var deleteResult: Result<Unit>? = null
@@ -833,9 +845,8 @@ class FakeTenantRepository(initial: List<Tenant> = emptyList()) : TenantReposito
         return Result.success(created)
     }
 
-    override suspend fun renew(tenantLocalId: String, idempotencyKey: String?): Result<Tenant> {
+    override suspend fun renew(tenantLocalId: String): Result<Tenant> {
         renewed += tenantLocalId
-        renewKeys += idempotencyKey
         renewGate?.await()
         renewResult?.let { return it }
         val existing = items.value.firstOrNull { it.localId == tenantLocalId }
@@ -851,7 +862,7 @@ class FakeTenantRepository(initial: List<Tenant> = emptyList()) : TenantReposito
 
     override suspend fun pullDelta(): Result<Unit> = Result.success(Unit)
 
-    override suspend fun applyPull(response: SyncPullResponseDto): Result<Unit> = Result.success(Unit)
+    override suspend fun applyPull(response: SyncPullResponseDto, sessionId: Long): Result<Unit> = Result.success(Unit)
 
     override suspend fun findLocalIdByServerId(serverId: Int): String? {
         findGate?.await()

@@ -40,6 +40,12 @@ interface SyncStateStorage {
 
     suspend fun setLastSyncAt(entityType: SyncEntityType, value: String, expectedSession: Long)
 
+    suspend fun renewalKey(tenantLocalId: String): String?
+
+    suspend fun setRenewalKey(tenantLocalId: String, key: String)
+
+    suspend fun clearRenewalKey(tenantLocalId: String)
+
     suspend fun resetForSession(): Long
 
     suspend fun clear(entityType: SyncEntityType) {
@@ -100,6 +106,9 @@ class SyncStateStore @Inject constructor(
         val LEASES_SESSION_KEY = longPreferencesKey("last_sync_session_leases")
         val TENANTS_SESSION_KEY = longPreferencesKey("last_sync_session_tenants")
         val GENERATION_KEY = longPreferencesKey("sync_generation")
+        const val RENEWAL_KEY_PREFIX = "tenant_renewal_key_"
+
+        fun renewalKeyFor(localId: String) = stringPreferencesKey(RENEWAL_KEY_PREFIX + localId)
 
         fun keyFor(entityType: SyncEntityType) = when (entityType) {
             SyncEntityType.PROPERTY -> PROPERTIES_LAST_SYNC_KEY
@@ -136,6 +145,21 @@ class SyncStateStore @Inject constructor(
         }
     }
 
+    override suspend fun renewalKey(tenantLocalId: String): String? =
+        context.settingsDataStore.data.first()[renewalKeyFor(tenantLocalId)]
+
+    override suspend fun setRenewalKey(tenantLocalId: String, key: String) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[renewalKeyFor(tenantLocalId)] = key
+        }
+    }
+
+    override suspend fun clearRenewalKey(tenantLocalId: String) {
+        context.settingsDataStore.edit { prefs ->
+            prefs.remove(renewalKeyFor(tenantLocalId))
+        }
+    }
+
     override suspend fun resetForSession(): Long {
         var next = 0L
         context.settingsDataStore.edit { preferences ->
@@ -147,6 +171,9 @@ class SyncStateStore @Inject constructor(
             preferences.remove(PROPERTIES_SESSION_KEY)
             preferences.remove(LEASES_SESSION_KEY)
             preferences.remove(TENANTS_SESSION_KEY)
+            preferences.asMap().keys
+                .filter { it.name.startsWith(RENEWAL_KEY_PREFIX) }
+                .forEach { preferences.remove(it) }
         }
         return next
     }
@@ -166,6 +193,9 @@ class SyncStateStore @Inject constructor(
             preferences.remove(PROPERTIES_SESSION_KEY)
             preferences.remove(LEASES_SESSION_KEY)
             preferences.remove(TENANTS_SESSION_KEY)
+            preferences.asMap().keys
+                .filter { it.name.startsWith(RENEWAL_KEY_PREFIX) }
+                .forEach { preferences.remove(it) }
         }
     }
 }

@@ -180,7 +180,7 @@ private fun ContractCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (canWrite) {
+                if (canWrite && !contract.tenantLocalId.isNullOrBlank()) {
                     Button(
                         onClick = onRenew,
                         enabled = !renewing,

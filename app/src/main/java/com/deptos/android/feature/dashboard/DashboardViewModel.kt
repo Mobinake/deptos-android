@@ -1,6 +1,5 @@
 package com.deptos.android.feature.dashboard
 
-import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.deptos.android.core.network.ApiFailure
@@ -11,7 +10,6 @@ import com.deptos.android.domain.model.Permissions
 import com.deptos.android.domain.repository.SearchRepository
 import com.deptos.android.domain.repository.TenantRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
-import java.util.UUID
 import javax.inject.Inject
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,7 +40,6 @@ class DashboardViewModel @Inject constructor(
     private val searchRepository: SearchRepository,
     private val tenantRepository: TenantRepository,
     private val auth: AuthGateway,
-    private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(DashboardUiState(canWrite = canWrite(auth.state.value)))
     val uiState: StateFlow<DashboardUiState> = _uiState.asStateFlow()
@@ -84,6 +81,7 @@ class DashboardViewModel @Inject constructor(
     fun requestRenew(contract: ContractNearRenewal) {
         val current = _uiState.value
         if (!current.canWrite || current.renewing) return
+        if (contract.tenantLocalId.isNullOrBlank()) return
         _uiState.update {
             it.copy(pendingRenew = contract, renewedTenantName = null, error = null)
         }
@@ -99,7 +97,7 @@ class DashboardViewModel @Inject constructor(
         val contract = current.pendingRenew ?: return
         if (!current.canWrite || current.renewing) return
         val localId = contract.tenantLocalId
-        if (localId == null) {
+        if (localId.isNullOrBlank()) {
             _uiState.update {
                 it.copy(
                     pendingRenew = null,
@@ -108,12 +106,10 @@ class DashboardViewModel @Inject constructor(
             }
             return
         }
-        val key = renewKeyFor(localId)
         _uiState.update { it.copy(pendingRenew = null, renewing = true, error = null) }
         viewModelScope.launch {
-            tenantRepository.renew(localId, key)
+            tenantRepository.renew(localId)
                 .onSuccess {
-                    clearRenewKey(localId)
                     _uiState.update {
                         it.copy(
                             renewing = false,
@@ -180,19 +176,7 @@ class DashboardViewModel @Inject constructor(
         return user.hasPermission(Permissions.TENANT_WRITE)
     }
 
-    private fun renewKeyFor(localId: String): String {
-        val key = RENEW_KEY_PREFIX + localId
-        val stored = savedStateHandle.get<String>(key)
-        if (!stored.isNullOrBlank()) return stored
-        return UUID.randomUUID().toString().also { savedStateHandle[key] = it }
-    }
-
-    private fun clearRenewKey(localId: String) {
-        savedStateHandle[RENEW_KEY_PREFIX + localId] = null
-    }
-
     private companion object {
         const val DAYS = 7
-        const val RENEW_KEY_PREFIX = "dashboard_renew_idempotency_key_"
     }
 }

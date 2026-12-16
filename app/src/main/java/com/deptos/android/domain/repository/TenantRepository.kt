@@ -27,11 +27,11 @@ interface TenantRepository {
         idempotencyKey: String? = null,
     ): Result<SecurityDeposit>
 
-    suspend fun renew(tenantLocalId: String, idempotencyKey: String? = null): Result<Tenant>
+    suspend fun renew(tenantLocalId: String): Result<Tenant>
 
     suspend fun pullDelta(): Result<Unit>
 
-    suspend fun applyPull(response: SyncPullResponseDto): Result<Unit>
+    suspend fun applyPull(response: SyncPullResponseDto, sessionId: Long): Result<Unit>
 
     suspend fun findLocalIdByServerId(serverId: Int): String?
 }

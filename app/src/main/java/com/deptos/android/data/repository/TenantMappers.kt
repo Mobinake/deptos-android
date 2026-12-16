@@ -321,7 +321,7 @@ internal fun TenantWithChildren.toWriteDto(): TenantWriteDto = TenantWriteDto(
     vatRatio = tenant.vatRatio,
     discount = tenant.discount,
     expectedSecurityDeposit = tenant.expectedSecurityDeposit,
-    contacts = contacts.map {
+    contacts = contacts.sortedBy { it.id }.map {
         TenantContactWriteDto(
             name = it.name,
             email = it.email,
@@ -329,7 +329,7 @@ internal fun TenantWithChildren.toWriteDto(): TenantWriteDto = TenantWriteDto(
             phone2 = it.phone2,
         )
     },
-    properties = properties.map { property ->
+    properties = properties.sortedBy { it.id }.map { property ->
         TenantPropertyWriteDto(
             propertyId = property.propertyId,
             rent = property.rent,

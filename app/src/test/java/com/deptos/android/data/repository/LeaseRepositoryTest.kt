@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
+import com.deptos.android.core.network.SessionTokens
 import com.deptos.android.data.local.DeptosDatabase
 import com.deptos.android.data.local.LeaseDao
 import com.deptos.android.data.local.LeaseEntity
@@ -54,6 +55,7 @@ class LeaseRepositoryTest {
     private lateinit var repository: DefaultLeaseRepository
     private val trigger = RecordingSyncTrigger()
     private val syncState = MemorySyncStateStorage()
+    private val tokens = SessionTokens()
 
     @Before
     fun setUp() {
@@ -71,6 +73,7 @@ class LeaseRepositoryTest {
             syncState = syncState,
             syncTrigger = trigger,
             json = testJson,
+            sessionTokens = tokens,
         )
     }
 
@@ -345,6 +348,7 @@ class LeaseRepositoryTest {
             syncState = syncState,
             syncTrigger = trigger,
             json = testJson,
+            sessionTokens = tokens,
         )
         server.enqueue(
             MockResponse(
@@ -384,6 +388,7 @@ class LeaseRepositoryTest {
             syncState = syncState,
             syncTrigger = trigger,
             json = testJson,
+            sessionTokens = tokens,
         )
 
         val result = failing.create(
@@ -475,11 +480,34 @@ class LeaseRepositoryTest {
             removedLeaseIds = listOf(8),
         )
 
-        repository.applyPull(response).getOrThrow()
+        repository.applyPull(response, tokens.sessionId).getOrThrow()
 
         assertNull(database.leaseDao().byServerId(8))
         assertNotNull(database.leaseDao().byServerId(3))
         assertEquals("2026-12-04T08:15:00Z", syncState.lastSyncAt(SyncEntityType.LEASE))
+    }
+
+    @Test
+    fun `applyPull con sesion cambiada no escribe ni avanza el cursor`() = runBlocking {
+        val sessionId = tokens.sessionId
+        tokens.advanceSession()
+        val response = SyncPullResponseDto(
+            serverTime = "2026-12-08T08:15:00Z",
+            leases = listOf(
+                LeaseDto(
+                    id = 4,
+                    name = "Anual",
+                    numberOfTerms = 12,
+                    timeRange = "months",
+                ),
+            ),
+        )
+
+        val result = repository.applyPull(response, sessionId)
+
+        assertTrue(result.isFailure)
+        assertNull(database.leaseDao().byServerId(4))
+        assertNull(syncState.lastSyncAt(SyncEntityType.LEASE))
     }
 }
 

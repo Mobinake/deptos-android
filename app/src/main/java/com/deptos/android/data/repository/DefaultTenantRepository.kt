@@ -280,13 +280,9 @@ class DefaultTenantRepository @Inject constructor(
         }
     }
 
-    override suspend fun renew(
-        tenantLocalId: String,
-        idempotencyKey: String?,
-    ): Result<Tenant> = onlineMutex.withLock {
+    override suspend fun renew(tenantLocalId: String): Result<Tenant> = onlineMutex.withLock {
         localCall {
             val sessionId = sessionTokens.sessionId
-            val key = idempotencyKey?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
             val snapshot = mutationMutex.withLock {
                 val existing = dao.fullByLocalId(tenantLocalId) ?: failNotFound()
                 val currentStatus = SyncStatus.fromWire(existing.tenant.syncStatus)
@@ -306,6 +302,8 @@ class DefaultTenantRepository @Inject constructor(
                     endDate = existing.tenant.endDate,
                 )
             }
+            val key = syncState.renewalKey(tenantLocalId)
+                ?: UUID.randomUUID().toString().also { syncState.setRenewalKey(tenantLocalId, it) }
             val dto = try {
                 api.renewTenant(snapshot.serverId, key)
             } catch (cancelled: CancellationException) {
@@ -345,6 +343,7 @@ class DefaultTenantRepository @Inject constructor(
                     true
                 }
                 if (!applied) throw ApiFailure.Unauthorized("Sesión inválida")
+                syncState.clearRenewalKey(tenantLocalId)
                 dao.fullByLocalId(tenantLocalId)?.toDomain()
                     ?: dto.toEntity(localId = tenantLocalId, syncStatus = SyncStatus.SYNCED).toDomainBasic()
             }
@@ -356,20 +355,20 @@ class DefaultTenantRepository @Inject constructor(
             val sessionId = sessionTokens.sessionId
             val generation = syncState.generation()
             val since = syncState.lastSyncAt(SyncEntityType.TENANT)
-            if (sessionTokens.sessionId != sessionId) return@localCall
+            ensurePullSession(sessionId, generation)
             val response = api.syncPull(SyncPullRequestDto(since = since))
-            if (sessionTokens.sessionId != sessionId) return@localCall
+            ensurePullSession(sessionId, generation)
             applyTenantPull(response, sessionId, generation)
         }
     }
 
-    override suspend fun applyPull(response: SyncPullResponseDto): Result<Unit> = onlineMutex.withLock {
-        localCall {
-            val sessionId = sessionTokens.sessionId
-            val generation = syncState.generation()
-            applyTenantPull(response, sessionId, generation)
+    override suspend fun applyPull(response: SyncPullResponseDto, sessionId: Long): Result<Unit> =
+        onlineMutex.withLock {
+            localCall {
+                val generation = syncState.generation()
+                applyTenantPull(response, sessionId, generation)
+            }
         }
-    }
 
     private suspend fun applyTenantPull(
         response: SyncPullResponseDto,
@@ -377,30 +376,37 @@ class DefaultTenantRepository @Inject constructor(
         generation: Long,
     ) {
         for (dto in response.tenants) {
-            if (sessionTokens.sessionId != sessionId) return
-            upsertFromServer(dto, sessionId)
+            ensurePullSession(sessionId, generation)
+            upsertFromServer(dto, sessionId, generation)
         }
         if (response.removedTenantIds.isNotEmpty()) {
-            if (sessionTokens.sessionId != sessionId) return
+            ensurePullSession(sessionId, generation)
             mutationMutex.withLock {
                 db.withTransaction {
-                    if (sessionTokens.sessionId != sessionId) return@withTransaction
+                    ensurePullSession(sessionId, generation)
                     response.removedTenantIds.forEach { serverId -> removePulled(serverId) }
                 }
             }
         }
-        if (sessionTokens.sessionId == sessionId && response.serverTime.isNotBlank()) {
+        ensurePullSession(sessionId, generation)
+        if (response.serverTime.isNotBlank()) {
             syncState.setLastSyncAt(SyncEntityType.TENANT, response.serverTime, generation)
+        }
+    }
+
+    private suspend fun ensurePullSession(sessionId: Long, generation: Long) {
+        if (sessionTokens.sessionId != sessionId || syncState.generation() != generation) {
+            throw ApiFailure.Unauthorized("Sesión inválida")
         }
     }
 
     override suspend fun findLocalIdByServerId(serverId: Int): String? =
         dao.byServerId(serverId)?.localId
 
-    private suspend fun upsertFromServer(dto: TenantDto, sessionId: Long) {
+    private suspend fun upsertFromServer(dto: TenantDto, sessionId: Long, generation: Long) {
         mutationMutex.withLock {
             db.withTransaction {
-                if (sessionTokens.sessionId != sessionId) return@withTransaction
+                ensurePullSession(sessionId, generation)
                 if (hasPendingDelete(dto.id)) return@withTransaction
                 val existing = dao.byServerId(dto.id)
                 when {

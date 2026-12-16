@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
+import com.deptos.android.core.network.SessionTokens
 import com.deptos.android.data.local.DeptosDatabase
 import com.deptos.android.data.local.PendingSyncOpDao
 import com.deptos.android.data.local.PropertyDao
@@ -56,6 +57,7 @@ class PropertyRepositoryTest {
     private lateinit var repository: DefaultPropertyRepository
     private val trigger = RecordingSyncTrigger()
     private val syncState = MemorySyncStateStorage()
+    private val tokens = SessionTokens()
 
     @Before
     fun setUp() {
@@ -73,6 +75,7 @@ class PropertyRepositoryTest {
             syncState = syncState,
             syncTrigger = trigger,
             json = testJson,
+            sessionTokens = tokens,
         )
     }
 
@@ -409,6 +412,7 @@ class PropertyRepositoryTest {
             syncState = syncState,
             syncTrigger = trigger,
             json = testJson,
+            sessionTokens = tokens,
         )
         server.enqueue(
             MockResponse(
@@ -448,6 +452,7 @@ class PropertyRepositoryTest {
             syncState = syncState,
             syncTrigger = trigger,
             json = testJson,
+            sessionTokens = tokens,
         )
 
         val result = failing.create(PropertyDraft(name = "Sin cola", type = PropertyKind.APARTMENT))
@@ -522,11 +527,27 @@ class PropertyRepositoryTest {
             removedPropertyIds = listOf(6),
         )
 
-        repository.applyPull(response).getOrThrow()
+        repository.applyPull(response, tokens.sessionId).getOrThrow()
 
         assertNull(database.propertyDao().byServerId(6))
         assertNotNull(database.propertyDao().byServerId(11))
         assertEquals("2026-12-05T10:00:00Z", syncState.lastSyncAt(SyncEntityType.PROPERTY))
+    }
+
+    @Test
+    fun `applyPull con sesion cambiada no escribe ni avanza el cursor`() = runBlocking {
+        val sessionId = tokens.sessionId
+        tokens.advanceSession()
+        val response = SyncPullResponseDto(
+            serverTime = "2026-12-07T10:00:00Z",
+            properties = listOf(PropertyDto(id = 13, name = "Remota", type = "apartment")),
+        )
+
+        val result = repository.applyPull(response, sessionId)
+
+        assertTrue(result.isFailure)
+        assertNull(database.propertyDao().byServerId(13))
+        assertNull(syncState.lastSyncAt(SyncEntityType.PROPERTY))
     }
 
     @Test
@@ -543,13 +564,14 @@ class PropertyRepositoryTest {
             syncState = syncState,
             syncTrigger = trigger,
             json = testJson,
+            sessionTokens = tokens,
         )
         val response = SyncPullResponseDto(
             serverTime = "2026-12-06T10:00:00Z",
             properties = listOf(PropertyDto(id = 12, name = "Remota", type = "apartment")),
         )
 
-        assertTrue(failing.applyPull(response).isFailure)
+        assertTrue(failing.applyPull(response, tokens.sessionId).isFailure)
         assertNull(syncState.lastSyncAt(SyncEntityType.PROPERTY))
     }
 }
