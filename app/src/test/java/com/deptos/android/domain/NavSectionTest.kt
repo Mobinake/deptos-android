@@ -5,6 +5,7 @@ import com.deptos.android.domain.model.RealmRole
 import com.deptos.android.domain.model.UserAccount
 import com.deptos.android.domain.navigation.NavSection
 import com.deptos.android.domain.navigation.visibleSections
+import com.deptos.android.feature.shell.RentsRoute
 import com.deptos.android.feature.shell.TenantsRoute
 import com.deptos.android.testing.collaboratorUser
 import com.deptos.android.testing.ownerUser
@@ -110,5 +111,22 @@ class NavSectionTest {
         assertEquals("local-21", route.openLocalId)
         assertNull(TenantsRoute().openLocalId)
         assertEquals(TenantsRoute(), TenantsRoute(openLocalId = null))
+    }
+
+    @Test
+    fun `alquileres requiere el permiso rent_view y RentsRoute transporta parametros opcionales`() {
+        val sinPermiso = UserAccount(
+            id = 8,
+            email = "sin-rent@deptos.test",
+            role = RealmRole.COLLABORATOR,
+            permissions = setOf(Permissions.TENANT_VIEW),
+        )
+        assertFalse(NavSection.RENTS.isVisibleFor(sinPermiso))
+        assertTrue(NavSection.RENTS.isVisibleFor(collaboratorUser()))
+
+        val route = RentsRoute(tenantId = 21, term = 2026120100L)
+        assertEquals(21, route.tenantId)
+        assertEquals(2026120100L, route.term)
+        assertNull(RentsRoute().tenantId)
     }
 }

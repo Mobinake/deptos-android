@@ -42,5 +42,7 @@ object Permissions {
     const val LEASE_WRITE = "lease.write"
     const val TENANT_VIEW = "tenant.view"
     const val TENANT_WRITE = "tenant.write"
+    const val RENT_VIEW = "rent.view"
+    const val RENT_WRITE = "rent.write"
     const val DASHBOARD_VIEW = "dashboard.view"
 }

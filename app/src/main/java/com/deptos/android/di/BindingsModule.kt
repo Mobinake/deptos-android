@@ -1,5 +1,7 @@
 package com.deptos.android.di
 
+import com.deptos.android.core.network.AndroidNetworkMonitor
+import com.deptos.android.core.network.NetworkMonitor
 import com.deptos.android.core.network.RetrofitTokenRefresher
 import com.deptos.android.core.network.TokenRefresher
 import com.deptos.android.core.security.CryptoManager
@@ -20,4 +22,8 @@ abstract class BindingsModule {
     @Binds
     @Singleton
     abstract fun bindTokenRefresher(impl: RetrofitTokenRefresher): TokenRefresher
+
+    @Binds
+    @Singleton
+    abstract fun bindNetworkMonitor(impl: AndroidNetworkMonitor): NetworkMonitor
 }

@@ -8,6 +8,7 @@ import com.deptos.android.data.local.LeaseDao
 import com.deptos.android.data.local.PendingSyncOpDao
 import com.deptos.android.data.local.PropertyDao
 import com.deptos.android.data.local.RealmDao
+import com.deptos.android.data.local.RentDao
 import com.deptos.android.data.local.TenantDao
 import com.deptos.android.data.local.UserSessionDao
 import dagger.Module
@@ -29,6 +30,7 @@ object DatabaseModule {
                 DatabaseMigrations.MIGRATION_2_3,
                 DatabaseMigrations.MIGRATION_3_4,
                 DatabaseMigrations.MIGRATION_4_5,
+                DatabaseMigrations.MIGRATION_5_6,
             )
             .build()
 
@@ -49,4 +51,7 @@ object DatabaseModule {
 
     @Provides
     fun provideTenantDao(db: DeptosDatabase): TenantDao = db.tenantDao()
+
+    @Provides
+    fun provideRentDao(db: DeptosDatabase): RentDao = db.rentDao()
 }

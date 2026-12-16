@@ -25,6 +25,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -56,7 +57,10 @@ import com.deptos.android.ui.label
 import com.deptos.android.ui.messageText
 
 @Composable
-fun TenantsScreen(viewModel: TenantsViewModel = hiltViewModel()) {
+fun TenantsScreen(
+    viewModel: TenantsViewModel = hiltViewModel(),
+    onOpenRents: ((Int) -> Unit)? = null,
+) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     when {
         state.formVisible -> {
@@ -82,6 +86,7 @@ fun TenantsScreen(viewModel: TenantsViewModel = hiltViewModel()) {
                 onCancelRenew = viewModel::cancelRenew,
                 onAddDeposit = viewModel::addDeposit,
                 onDepositSaved = viewModel::consumeDepositSaved,
+                onOpenRents = onOpenRents,
                 onClearError = viewModel::clearError,
             )
         }
@@ -231,6 +236,7 @@ private fun TenantDetailScreen(
     onCancelRenew: () -> Unit,
     onAddDeposit: (String, SecurityDepositDraft) -> Unit,
     onDepositSaved: () -> Unit,
+    onOpenRents: ((Int) -> Unit)? = null,
     onClearError: () -> Unit,
 ) {
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
@@ -313,6 +319,12 @@ private fun TenantDetailScreen(
             if (tenant.syncStatus == SyncStatus.FAILED_CONFLICT && state.canWrite) {
                 Button(onClick = { onRetry(tenant.localId) }) {
                     Text(stringResource(R.string.sync_retry))
+                }
+            }
+            val tenantServerId = tenant.serverId
+            if (tenantServerId != null && onOpenRents != null) {
+                OutlinedButton(onClick = { onOpenRents(tenantServerId) }) {
+                    Text(stringResource(R.string.tenant_view_rents))
                 }
             }
             SectionTitle(stringResource(R.string.tenant_section_contacts))

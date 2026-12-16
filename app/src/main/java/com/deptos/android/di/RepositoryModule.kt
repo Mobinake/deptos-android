@@ -5,11 +5,13 @@ import com.deptos.android.core.sync.SyncTrigger
 import com.deptos.android.data.repository.DefaultLeaseRepository
 import com.deptos.android.data.repository.DefaultPropertyRepository
 import com.deptos.android.data.repository.DefaultRealmRepository
+import com.deptos.android.data.repository.DefaultRentRepository
 import com.deptos.android.data.repository.DefaultSearchRepository
 import com.deptos.android.data.repository.DefaultTenantRepository
 import com.deptos.android.domain.repository.LeaseRepository
 import com.deptos.android.domain.repository.PropertyRepository
 import com.deptos.android.domain.repository.RealmRepository
+import com.deptos.android.domain.repository.RentRepository
 import com.deptos.android.domain.repository.SearchRepository
 import com.deptos.android.domain.repository.TenantRepository
 import dagger.Binds
@@ -36,6 +38,10 @@ abstract class RepositoryModule {
     @Binds
     @Singleton
     abstract fun bindTenantRepository(impl: DefaultTenantRepository): TenantRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindRentRepository(impl: DefaultRentRepository): RentRepository
 
     @Binds
     @Singleton

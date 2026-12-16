@@ -166,22 +166,27 @@ fun syncPullJson(
     propertiesJson: String = "",
     leasesJson: String = "",
     tenantsJson: String = "",
+    rentsJson: String = "",
     removedPropertyIds: List<Int> = emptyList(),
     removedLeaseIds: List<Int> = emptyList(),
     removedTenantIds: List<Int> = emptyList(),
+    removedRentIds: List<Int> = emptyList(),
 ): String {
     val removedProperties = removedPropertyIds.joinToString(",")
     val removedLeases = removedLeaseIds.joinToString(",")
     val removedTenants = removedTenantIds.joinToString(",")
+    val removedRents = removedRentIds.joinToString(",")
     return """
     {
       "server_time": "$serverTime",
       "properties": [$propertiesJson],
       "leases": [$leasesJson],
       "tenants": [$tenantsJson],
+      "rents": [$rentsJson],
       "removed_property_ids": [$removedProperties],
       "removed_lease_ids": [$removedLeases],
-      "removed_tenant_ids": [$removedTenants]
+      "removed_tenant_ids": [$removedTenants],
+      "removed_rent_ids": [$removedRents]
     }
     """.trimIndent()
 }
@@ -226,3 +231,163 @@ fun contractNearRenewalJson(
     val names = propertyNames.joinToString(",") { "\"$it\"" }
     return """{"tenant_id":$tenantId,"tenant_name":"$tenantName","reference":$referenceJson,"end_date":"$endDate","days_remaining":$daysRemaining,"property_ids":[$ids],"property_names":[$names]}"""
 }
+
+fun rentSummaryJson(
+    id: Int = 101,
+    tenantId: Int = 21,
+    tenantName: String = "Inquilino Centro",
+    term: Long = 2026120100L,
+    periodStart: String = "2026-12-01",
+    periodEnd: String = "2026-12-31",
+    dueDate: String = "2026-12-05",
+    preTaxAmount: String = "1500000.00",
+    charges: String = "100000.00",
+    debts: String = "0.00",
+    discount: String = "0.00",
+    vat: String = "0.00",
+    balance: String = "0.00",
+    grandTotal: String = "1600000.00",
+    payment: String = "0.00",
+    remaining: String = "1600000.00",
+    status: String = "unpaid",
+    updatedAt: String = "2026-12-02T10:00:00Z",
+): String = """
+    {
+      "id": $id,
+      "tenant_id": $tenantId,
+      "tenant_name": "$tenantName",
+      "term": $term,
+      "period_start": "$periodStart",
+      "period_end": "$periodEnd",
+      "due_date": "$dueDate",
+      "pre_tax_amount": "$preTaxAmount",
+      "charges": "$charges",
+      "debts": "$debts",
+      "discount": "$discount",
+      "vat": "$vat",
+      "balance": "$balance",
+      "grand_total": "$grandTotal",
+      "payment": "$payment",
+      "remaining": "$remaining",
+      "status": "$status",
+      "created_at": "2026-12-01T10:00:00Z",
+      "updated_at": "$updatedAt"
+    }
+""".trimIndent()
+
+fun monthlyRentsJson(
+    year: Int = 2026,
+    month: Int = 12,
+    itemsJson: String = "",
+    count: Int = if (itemsJson.isBlank()) 0 else 1,
+    paidCount: Int = 0,
+    partiallyPaidCount: Int = 0,
+    unpaidCount: Int = count,
+    notDueCount: Int = 0,
+    grandTotal: String = "1600000.00",
+    payment: String = "0.00",
+    remaining: String = "1600000.00",
+): String = """
+    {
+      "year": $year,
+      "month": $month,
+      "items": [$itemsJson],
+      "totals": {
+        "count": $count,
+        "paid_count": $paidCount,
+        "partially_paid_count": $partiallyPaidCount,
+        "unpaid_count": $unpaidCount,
+        "not_due_count": $notDueCount,
+        "pre_tax_amount": "1500000.00",
+        "charges": "100000.00",
+        "debts": "0.00",
+        "discount": "0.00",
+        "vat": "0.00",
+        "balance": "0.00",
+        "grand_total": "$grandTotal",
+        "payment": "$payment",
+        "remaining": "$remaining"
+      }
+    }
+""".trimIndent()
+
+fun tenantRentsJson(
+    tenantId: Int = 21,
+    tenantName: String = "Inquilino Centro",
+    itemsJson: String = "",
+): String = """
+    {
+      "tenant_id": $tenantId,
+      "tenant_name": "$tenantName",
+      "items": [$itemsJson]
+    }
+""".trimIndent()
+
+fun rentDetailJson(
+    id: Int = 101,
+    tenantId: Int = 21,
+    tenantName: String = "Inquilino Centro",
+    term: Long = 2026120100L,
+    status: String = "unpaid",
+    preTaxAmount: String = "1500000.00",
+    charges: String = "100000.00",
+    debts: String = "0.00",
+    discount: String = "0.00",
+    vat: String = "0.00",
+    balance: String = "0.00",
+    grandTotal: String = "1600000.00",
+    payment: String = "0.00",
+    remaining: String = "1600000.00",
+    paymentsJson: String = "",
+    updatedAt: String = "2026-12-02T10:00:00Z",
+): String = """
+    {
+      "id": $id,
+      "tenant_id": $tenantId,
+      "tenant_name": "$tenantName",
+      "term": $term,
+      "period_start": "2026-12-01",
+      "period_end": "2026-12-31",
+      "due_date": "2026-12-05",
+      "status": "$status",
+      "pre_tax_amounts": [
+        {
+          "id": 1,
+          "kind": "pre_tax",
+          "source": "contract",
+          "description": "Depto Centro",
+          "amount": "$preTaxAmount",
+          "property_id": 5,
+          "created_at": "2026-12-01T10:00:00Z"
+        }
+      ],
+      "charges": [
+        {
+          "id": 2,
+          "kind": "charge",
+          "source": "contract",
+          "description": "Expensas",
+          "amount": "$charges",
+          "property_id": 5,
+          "created_at": "2026-12-01T10:00:00Z"
+        }
+      ],
+      "debts": [],
+      "discounts": [],
+      "vats": [],
+      "payments": [$paymentsJson],
+      "total": {
+        "pre_tax_amount": "$preTaxAmount",
+        "charges": "$charges",
+        "debts": "$debts",
+        "discount": "$discount",
+        "vat": "$vat",
+        "balance": "$balance",
+        "grand_total": "$grandTotal",
+        "payment": "$payment",
+        "remaining": "$remaining"
+      },
+      "created_at": "2026-12-01T10:00:00Z",
+      "updated_at": "$updatedAt"
+    }
+""".trimIndent()
