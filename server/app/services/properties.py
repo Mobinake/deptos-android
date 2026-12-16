@@ -5,9 +5,10 @@ from sqlalchemy import false, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.errors import NotFoundError
+from app.core.errors import ConflictError, NotFoundError
 from app.models.property import Property, PropertyKind
 from app.models.realm import Realm
+from app.models.tenant import TenantProperty
 from app.schemas.common import Page
 from app.schemas.property import (
     PropertyCreateIn,
@@ -16,7 +17,8 @@ from app.schemas.property import (
     PropertyPatchIn,
 )
 from app.services import idempotency
-from app.services.querying import as_utc, like_pattern
+from app.services.querying import like_pattern, lock_realm, overlap_cutoff
+from app.services.tombstones import record_tombstone
 
 _LIKE_ESCAPE = "\\"
 
@@ -60,7 +62,8 @@ def _conditions(
             )
         )
     if updated_since is not None:
-        conditions.append(Property.updated_at > as_utc(updated_since))
+        # why: el corte exacto puede saltear filas que commitean tarde — #11
+        conditions.append(Property.updated_at > overlap_cutoff(updated_since))
     return conditions
 
 
@@ -104,7 +107,9 @@ def create_property(
     payload: PropertyCreateIn,
     *,
     idempotency_request: idempotency.IdempotencyRequest | None = None,
+    commit: bool = True,
 ) -> idempotency.IdempotentOutcome:
+    lock_realm(db, realm.id)
     if idempotency_request is not None:
         replayed = idempotency.replay(db, realm.id, idempotency_request)
         if replayed is not None:
@@ -123,8 +128,11 @@ def create_property(
                 status_code=201,
                 body=body,
             )
-        db.commit()
+        if commit:
+            db.commit()
     except IntegrityError:
+        if not commit:
+            raise
         db.rollback()
         if idempotency_request is not None:
             replayed = idempotency.replay(db, realm.id, idempotency_request)
@@ -139,17 +147,48 @@ def update_property(
     realm: Realm,
     property_id: int,
     payload: PropertyPatchIn,
+    *,
+    commit: bool = True,
 ) -> PropertyOut:
+    lock_realm(db, realm.id)
     property_ = get_property(db, realm, property_id)
     for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(property_, field, value)
     property_.updated_at = datetime.now(UTC)
-    db.commit()
-    db.refresh(property_)
+    if commit:
+        db.commit()
+        db.refresh(property_)
+    else:
+        db.flush()
     return to_property_out(property_)
 
 
-def delete_property(db: Session, realm: Realm, property_id: int) -> None:
+def delete_property(
+    db: Session,
+    realm: Realm,
+    property_id: int,
+    *,
+    commit: bool = True,
+) -> None:
+    lock_realm(db, realm.id)
     property_ = get_property(db, realm, property_id)
+    in_use = (
+        db.scalar(
+            select(func.count())
+            .select_from(TenantProperty)
+            .where(TenantProperty.property_id == property_.id)
+        )
+        or 0
+    )
+    if in_use:
+        raise ConflictError(
+            "La propiedad está asignada a un inquilino.",
+            code="CONFLICT_PROPERTY_IN_USE",
+            details={"property_id": property_.id},
+        )
+    record_tombstone(db, realm.id, "property", property_.id)
     db.delete(property_)
-    db.commit()
+    if commit:
+        db.commit()
+    else:
+        db.flush()

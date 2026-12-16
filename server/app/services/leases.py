@@ -5,13 +5,15 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.errors import NotFoundError
+from app.core.errors import ConflictError, NotFoundError
 from app.models.lease import Lease
 from app.models.realm import Realm
+from app.models.tenant import Tenant
 from app.schemas.common import Page
 from app.schemas.lease import LeaseCreateIn, LeaseOut, LeasePatchIn
 from app.services import idempotency
-from app.services.querying import as_utc
+from app.services.querying import lock_realm, overlap_cutoff
+from app.services.tombstones import record_tombstone
 
 
 def to_lease_out(lease: Lease) -> LeaseOut:
@@ -35,7 +37,8 @@ def _conditions(
     if active is not None:
         conditions.append(Lease.active.is_(active))
     if updated_since is not None:
-        conditions.append(Lease.updated_at > as_utc(updated_since))
+        # why: el corte exacto puede saltear filas que commitean tarde — #11
+        conditions.append(Lease.updated_at > overlap_cutoff(updated_since))
     return conditions
 
 
@@ -71,7 +74,9 @@ def create_lease(
     payload: LeaseCreateIn,
     *,
     idempotency_request: idempotency.IdempotencyRequest | None = None,
+    commit: bool = True,
 ) -> idempotency.IdempotentOutcome:
+    lock_realm(db, realm.id)
     if idempotency_request is not None:
         replayed = idempotency.replay(db, realm.id, idempotency_request)
         if replayed is not None:
@@ -90,8 +95,11 @@ def create_lease(
                 status_code=201,
                 body=body,
             )
-        db.commit()
+        if commit:
+            db.commit()
     except IntegrityError:
+        if not commit:
+            raise
         db.rollback()
         if idempotency_request is not None:
             replayed = idempotency.replay(db, realm.id, idempotency_request)
@@ -106,17 +114,48 @@ def update_lease(
     realm: Realm,
     lease_id: int,
     payload: LeasePatchIn,
+    *,
+    commit: bool = True,
 ) -> LeaseOut:
+    lock_realm(db, realm.id)
     lease = get_lease(db, realm, lease_id)
     for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(lease, field, value)
     lease.updated_at = datetime.now(UTC)
-    db.commit()
-    db.refresh(lease)
+    if commit:
+        db.commit()
+        db.refresh(lease)
+    else:
+        db.flush()
     return to_lease_out(lease)
 
 
-def delete_lease(db: Session, realm: Realm, lease_id: int) -> None:
+def delete_lease(
+    db: Session,
+    realm: Realm,
+    lease_id: int,
+    *,
+    commit: bool = True,
+) -> None:
+    lock_realm(db, realm.id)
     lease = get_lease(db, realm, lease_id)
+    in_use = (
+        db.scalar(
+            select(func.count())
+            .select_from(Tenant)
+            .where(Tenant.lease_id == lease.id)
+        )
+        or 0
+    )
+    if in_use:
+        raise ConflictError(
+            "La plantilla de contrato está asignada a un inquilino.",
+            code="CONFLICT_LEASE_IN_USE",
+            details={"lease_id": lease.id},
+        )
+    record_tombstone(db, realm.id, "lease", lease.id)
     db.delete(lease)
-    db.commit()
+    if commit:
+        db.commit()
+    else:
+        db.flush()

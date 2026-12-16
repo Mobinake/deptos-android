@@ -15,6 +15,15 @@ data object PropertiesRoute
 data object LeasesRoute
 
 @Serializable
+data class TenantsRoute(val openLocalId: String? = null)
+
+@Serializable
+data object DashboardRoute
+
+@Serializable
+data object SearchRoute
+
+@Serializable
 data object OrganizationRoute
 
 @Serializable

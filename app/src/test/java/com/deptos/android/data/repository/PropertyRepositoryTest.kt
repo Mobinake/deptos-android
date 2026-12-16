@@ -4,11 +4,14 @@ import android.content.Context
 import androidx.room.Room
 import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
+import com.deptos.android.core.network.SessionTokens
 import com.deptos.android.data.local.DeptosDatabase
 import com.deptos.android.data.local.PendingSyncOpDao
 import com.deptos.android.data.local.PropertyDao
 import com.deptos.android.data.local.PendingSyncOpEntity
 import com.deptos.android.data.local.PropertyEntity
+import com.deptos.android.data.remote.dto.PropertyDto
+import com.deptos.android.data.remote.dto.SyncPullResponseDto
 import com.deptos.android.domain.model.Property
 import com.deptos.android.domain.model.PropertyDraft
 import com.deptos.android.domain.model.PropertyKind
@@ -16,8 +19,10 @@ import com.deptos.android.domain.model.SyncEntityType
 import com.deptos.android.domain.model.SyncStatus
 import com.deptos.android.testing.MemorySyncStateStorage
 import com.deptos.android.testing.RecordingSyncTrigger
+import com.deptos.android.testing.bodyText
 import com.deptos.android.testing.deptosApi
 import com.deptos.android.testing.jsonHeaders
+import com.deptos.android.testing.syncPullJson
 import com.deptos.android.testing.testJson
 import java.io.IOException
 import java.util.UUID
@@ -28,8 +33,10 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -50,6 +57,7 @@ class PropertyRepositoryTest {
     private lateinit var repository: DefaultPropertyRepository
     private val trigger = RecordingSyncTrigger()
     private val syncState = MemorySyncStateStorage()
+    private val tokens = SessionTokens()
 
     @Before
     fun setUp() {
@@ -67,6 +75,7 @@ class PropertyRepositoryTest {
             syncState = syncState,
             syncTrigger = trigger,
             json = testJson,
+            sessionTokens = tokens,
         )
     }
 
@@ -187,10 +196,11 @@ class PropertyRepositoryTest {
     }
 
     @Test
-    fun `crear y luego editar offline mantiene PENDING_CREATE con un solo CREATE`() = runBlocking {
+    fun `editar antes de despachar el CREATE reemplaza el payload en el lugar`() = runBlocking {
         val created = repository.create(
             PropertyDraft(name = "Nuevo", type = PropertyKind.ROOM, surface = "12.00"),
         ).getOrThrow()
+        val createOp = database.pendingSyncOpDao().allFifo().single()
 
         val edited = repository.update(
             created.localId,
@@ -200,9 +210,48 @@ class PropertyRepositoryTest {
         assertEquals(SyncStatus.PENDING_CREATE, edited.syncStatus)
         val ops = database.pendingSyncOpDao().allFifo()
         assertEquals(1, ops.size)
-        assertEquals("CREATE", ops.single().operation)
-        assertTrue(ops.single().payloadJson.contains("Nuevo 2"))
-        assertTrue(ops.single().payloadJson.contains("13.50"))
+        assertEquals("CREATE", ops[0].operation)
+        assertEquals(createOp.id, ops[0].id)
+        assertEquals(createOp.idempotencyKey, ops[0].idempotencyKey)
+        assertNull(ops[0].dispatchedAt)
+        assertTrue(ops[0].payloadJson.contains("Nuevo 2"))
+        assertTrue(ops[0].payloadJson.contains("13.50"))
+
+        repository.update(
+            created.localId,
+            PropertyDraft(name = "Nuevo 3", type = PropertyKind.OFFICE, surface = "14.00"),
+        ).getOrThrow()
+        val secondOps = database.pendingSyncOpDao().allFifo()
+        assertEquals(1, secondOps.size)
+        assertEquals(createOp.id, secondOps[0].id)
+        assertEquals(createOp.idempotencyKey, secondOps[0].idempotencyKey)
+        assertTrue(secondOps[0].payloadJson.contains("Nuevo 3"))
+        assertTrue(secondOps[0].payloadJson.contains("14.00"))
+    }
+
+    @Test
+    fun `editar un CREATE ya despachado conserva el original y encola UPDATE detras`() = runBlocking {
+        val created = repository.create(
+            PropertyDraft(name = "Nuevo", type = PropertyKind.ROOM, surface = "12.00"),
+        ).getOrThrow()
+        val createOp = database.pendingSyncOpDao().allFifo().single()
+        database.pendingSyncOpDao().markDispatched(createOp.id, 123L)
+
+        repository.update(
+            created.localId,
+            PropertyDraft(name = "Nuevo 2", type = PropertyKind.ROOM, surface = "13.50"),
+        ).getOrThrow()
+
+        val ops = database.pendingSyncOpDao().allFifo()
+        assertEquals(2, ops.size)
+        assertEquals("CREATE", ops[0].operation)
+        assertEquals(createOp.id, ops[0].id)
+        assertEquals(createOp.idempotencyKey, ops[0].idempotencyKey)
+        assertEquals(createOp.payloadJson, ops[0].payloadJson)
+        assertEquals("UPDATE", ops[1].operation)
+        assertTrue(ops[1].idempotencyKey != createOp.idempotencyKey)
+        assertTrue(ops[1].payloadJson.contains("Nuevo 2"))
+        assertTrue(ops[1].payloadJson.contains("13.50"))
     }
 
     @Test
@@ -228,8 +277,31 @@ class PropertyRepositoryTest {
     }
 
     @Test
-    fun `pull delta usa updated_since mapea server_id y preserva pendientes`() = runBlocking {
-        syncState.setLastSyncAt(SyncEntityType.PROPERTY, "2026-12-01T00:00:00Z")
+    fun `borrar con CREATE despachado conserva el CREATE y encola DELETE con server_id nulo`() = runBlocking {
+        val created = repository.create(
+            PropertyDraft(name = "En vuelo", type = PropertyKind.GARAGE),
+        ).getOrThrow()
+        val createOp = database.pendingSyncOpDao().allFifo().single()
+        database.pendingSyncOpDao().markDispatched(createOp.id, 55L)
+
+        repository.delete(created.localId).getOrThrow()
+
+        assertNull(database.propertyDao().byLocalId(created.localId))
+        val ops = database.pendingSyncOpDao().allFifo()
+        assertEquals(2, ops.size)
+        assertEquals("CREATE", ops[0].operation)
+        assertEquals(createOp.id, ops[0].id)
+        assertEquals(createOp.idempotencyKey, ops[0].idempotencyKey)
+        assertEquals("DELETE", ops[1].operation)
+        assertEquals(created.localId, ops[1].localId)
+        assertNull(ops[1].serverId)
+    }
+
+    @Test
+    fun `pull sync procesa propiedades, aplica borrados remotos y preserva pendientes`() = runBlocking {
+        syncState.setLastSyncAt(SyncEntityType.PROPERTY, "2026-12-01T00:00:00Z", syncState.generation())
+        seedSynced(serverId = 5, localId = "local-5")
+        seedSynced(serverId = 6, localId = "local-6")
         database.propertyDao().upsert(
             PropertyEntity(
                 localId = "local-22",
@@ -242,13 +314,15 @@ class PropertyRepositoryTest {
                 updatedAt = "2026-12-01T10:00:00Z",
             ),
         )
+        seedSynced(serverId = 23, localId = "local-23")
         server.enqueue(
             MockResponse(
                 code = 200,
                 headers = jsonHeaders(),
-                body = pageJson(
-                    propertyJson(id = 11) + "," + propertyJson(id = 22, name = "Servidor"),
-                    total = 2,
+                body = syncPullJson(
+                    serverTime = "2026-12-03T11:30:00Z",
+                    propertiesJson = propertyJson(id = 11) + "," + propertyJson(id = 22, name = "Servidor"),
+                    removedPropertyIds = listOf(5, 6, 22, 23),
                 ),
             ),
         )
@@ -256,10 +330,9 @@ class PropertyRepositoryTest {
         repository.pullDelta().getOrThrow()
 
         val request = server.takeRequest()
-        assertEquals("GET", request.method)
-        assertTrue(request.target.orEmpty(), request.target.orEmpty().startsWith("/api/v1/properties?"))
-        assertTrue(request.target.orEmpty(), request.target.orEmpty().contains("updated_since=2026-12-01"))
-        assertTrue(request.target.orEmpty().contains("limit=200"))
+        assertEquals("POST", request.method)
+        assertEquals("/api/v1/sync/pull", request.target)
+        assertTrue(request.bodyText().contains("\"since\":\"2026-12-01T00:00:00Z\""))
 
         val pulled = database.propertyDao().byServerId(11)
         assertNotNull(pulled)
@@ -272,8 +345,32 @@ class PropertyRepositoryTest {
         assertEquals("Local pendiente", pending?.name)
         assertEquals(SyncStatus.PENDING_UPDATE.wire, pending?.syncStatus)
 
-        assertEquals("2026-12-02T10:00:00Z", syncState.lastSyncAt(SyncEntityType.PROPERTY))
-        assertFalse(database.propertyDao().all().isEmpty())
+        assertNull(database.propertyDao().byServerId(5))
+        assertNull(database.propertyDao().byServerId(6))
+        assertNull(database.propertyDao().byServerId(23))
+        assertEquals("2026-12-03T11:30:00Z", syncState.lastSyncAt(SyncEntityType.PROPERTY))
+    }
+
+    @Test
+    fun `pull no resucita una propiedad con DELETE pendiente`() = runBlocking {
+        seedSynced(serverId = 8, localId = "local-8")
+        repository.delete("local-8").getOrThrow()
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = syncPullJson(
+                    propertiesJson = propertyJson(id = 8),
+                ),
+            ),
+        )
+
+        repository.pullDelta().getOrThrow()
+
+        assertNull(database.propertyDao().byServerId(8))
+        val ops = database.pendingSyncOpDao().allFifo()
+        assertEquals(1, ops.size)
+        assertEquals("DELETE", ops.single().operation)
     }
 
     @Test
@@ -314,12 +411,13 @@ class PropertyRepositoryTest {
             syncState = syncState,
             syncTrigger = trigger,
             json = testJson,
+            sessionTokens = tokens,
         )
         server.enqueue(
             MockResponse(
                 code = 200,
                 headers = jsonHeaders(),
-                body = pageJson(propertyJson(id = 11, name = "Servidor")),
+                body = syncPullJson(propertiesJson = propertyJson(id = 11, name = "Servidor")),
             ),
         )
 
@@ -353,6 +451,7 @@ class PropertyRepositoryTest {
             syncState = syncState,
             syncTrigger = trigger,
             json = testJson,
+            sessionTokens = tokens,
         )
 
         val result = failing.create(PropertyDraft(name = "Sin cola", type = PropertyKind.APARTMENT))
@@ -360,6 +459,119 @@ class PropertyRepositoryTest {
         assertTrue(result.isFailure)
         assertNull(database.propertyDao().all().firstOrNull())
         assertTrue(database.pendingSyncOpDao().allFifo().isEmpty())
+    }
+
+    @Test
+    fun `pull que termina tras limpiar la sesion no escribe el cursor anterior`() = runBlocking {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.target == "/api/v1/sync/pull") {
+                    entered.countDown()
+                    if (!release.await(5, TimeUnit.SECONDS)) {
+                        throw AssertionError("No se liberó el pull de propiedades")
+                    }
+                    return MockResponse(
+                        code = 200,
+                        headers = jsonHeaders(),
+                        body = syncPullJson(serverTime = "2026-12-09T10:00:00Z"),
+                    )
+                }
+                return MockResponse(code = 404)
+            }
+        }
+
+        val job = async(Dispatchers.IO) { repository.pullDelta() }
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        syncState.resetForSession()
+        release.countDown()
+        job.await()
+
+        assertNull(syncState.lastSyncAt(SyncEntityType.PROPERTY))
+    }
+
+    @Test
+    fun `editar dos veces campos distintos acumula ambos en el payload UPDATE`() = runBlocking {
+        seedSynced(serverId = 5, localId = "local-5")
+        repository.update(
+            "local-5",
+            PropertyDraft(name = "Depto", type = PropertyKind.APARTMENT, price = "2000.00", surface = "40.00"),
+        ).getOrThrow()
+        repository.update(
+            "local-5",
+            PropertyDraft(
+                name = "Depto",
+                type = PropertyKind.APARTMENT,
+                price = "2000.00",
+                surface = "40.00",
+                city = "Asunción",
+            ),
+        ).getOrThrow()
+
+        val ops = database.pendingSyncOpDao().allFifo()
+        assertEquals(1, ops.size)
+        assertEquals("UPDATE", ops.single().operation)
+        assertTrue(ops.single().payloadJson.contains("\"price\":\"2000.00\""))
+        assertTrue(ops.single().payloadJson.contains("\"city\":\"Asunción\""))
+    }
+
+    @Test
+    fun `applyPull procesa propiedades, borrados remotos y avanza el cursor`() = runBlocking {
+        syncState.setLastSyncAt(SyncEntityType.PROPERTY, "2026-12-01T00:00:00Z", syncState.generation())
+        seedSynced(serverId = 6, localId = "local-6")
+        val response = SyncPullResponseDto(
+            serverTime = "2026-12-05T10:00:00Z",
+            properties = listOf(PropertyDto(id = 11, name = "Remota", type = "apartment")),
+            removedPropertyIds = listOf(6),
+        )
+
+        repository.applyPull(response, tokens.sessionId).getOrThrow()
+
+        assertNull(database.propertyDao().byServerId(6))
+        assertNotNull(database.propertyDao().byServerId(11))
+        assertEquals("2026-12-05T10:00:00Z", syncState.lastSyncAt(SyncEntityType.PROPERTY))
+    }
+
+    @Test
+    fun `applyPull con sesion cambiada no escribe ni avanza el cursor`() = runBlocking {
+        val sessionId = tokens.sessionId
+        tokens.advanceSession()
+        val response = SyncPullResponseDto(
+            serverTime = "2026-12-07T10:00:00Z",
+            properties = listOf(PropertyDto(id = 13, name = "Remota", type = "apartment")),
+        )
+
+        val result = repository.applyPull(response, sessionId)
+
+        assertTrue(result.isFailure)
+        assertNull(database.propertyDao().byServerId(13))
+        assertNull(syncState.lastSyncAt(SyncEntityType.PROPERTY))
+    }
+
+    @Test
+    fun `applyPull con fallo al aplicar no avanza el cursor`() = runBlocking {
+        val failingDao = object : PropertyDao by database.propertyDao() {
+            override suspend fun byServerId(serverId: Int): PropertyEntity? =
+                throw IOException("falla la lectura")
+        }
+        val failing = DefaultPropertyRepository(
+            api = deptosApi(server.url("/")),
+            db = database,
+            dao = failingDao,
+            opDao = database.pendingSyncOpDao(),
+            syncState = syncState,
+            syncTrigger = trigger,
+            json = testJson,
+            sessionTokens = tokens,
+        )
+        val response = SyncPullResponseDto(
+            serverTime = "2026-12-06T10:00:00Z",
+            properties = listOf(PropertyDto(id = 12, name = "Remota", type = "apartment")),
+        )
+
+        assertTrue(failing.applyPull(response, tokens.sessionId).isFailure)
+        assertNull(syncState.lastSyncAt(SyncEntityType.PROPERTY))
     }
 }
 

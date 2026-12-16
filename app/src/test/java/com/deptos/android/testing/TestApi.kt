@@ -99,3 +99,130 @@ fun errorJson(code: String, message: String): String =
 
 /** Cuerpo del request registrado por MockWebServer como texto. */
 fun mockwebserver3.RecordedRequest.bodyText(): String = body?.utf8().orEmpty()
+
+fun tenantJson(
+    id: Int = 21,
+    name: String = "Inquilino " + TestData.email.take(4),
+    leaseId: Int = 3,
+    status: String = "active",
+    updatedAt: String = "2026-12-02T10:00:00Z",
+    terminationDate: String? = null,
+    endDate: String = "2026-12-31",
+    renewalCount: Int = 0,
+    lastRenewedAt: String? = null,
+    depositBalance: String = "1500000.00",
+    contactsJson: String =
+        """[{"id":1,"name":"Contacto Uno","email":null,"phone1":"0981","phone2":null}]""",
+    propertiesJson: String =
+        """[{"id":2,"property_id":5,"rent":"1500000.00","expenses":[{"title":"Expensas","amount":"100000.00","begin_date":null,"end_date":null}],"entry_date":"2026-01-01","exit_date":null}]""",
+    depositsJson: String =
+        """[{"id":3,"kind":"entry","amount":"1500000.00","date":"2026-01-05","payment_type":"transfer","reference":null,"created_at":"2026-01-05T10:00:00Z","updated_at":"2026-01-05T10:00:00Z"}]""",
+): String {
+    val termination = if (terminationDate == null) "null" else "\"$terminationDate\""
+    val lastRenewed = if (lastRenewedAt == null) "null" else "\"$lastRenewedAt\""
+    return """
+    {
+      "id": $id,
+      "reference": "REF-$id",
+      "lease_id": $leaseId,
+      "name": "$name",
+      "is_company": false,
+      "company": null,
+      "manager": null,
+      "legal_form": null,
+      "tax_id": null,
+      "capital": null,
+      "street1": "Av. Siempreviva 742",
+      "street2": null,
+      "zip_code": "1001",
+      "city": "Asunción",
+      "state": "Capital",
+      "country": "Paraguay",
+      "begin_date": "2026-01-01",
+      "end_date": "$endDate",
+      "termination_date": $termination,
+      "is_vat": false,
+      "vat_ratio": "0.00",
+      "discount": "0.00",
+      "expected_security_deposit": "1500000.00",
+      "renewal_count": $renewalCount,
+      "last_renewed_at": $lastRenewed,
+      "status": "$status",
+      "contacts": $contactsJson,
+      "properties": $propertiesJson,
+      "deposits": $depositsJson,
+      "deposit_balance": "$depositBalance",
+      "created_at": "2026-12-01T10:00:00Z",
+      "updated_at": "$updatedAt"
+    }
+    """.trimIndent()
+}
+
+fun tenantPageJson(items: String, total: Int = if (items.isBlank()) 0 else 1): String =
+    """{"items":[$items],"total":$total,"limit":200,"offset":0}"""
+
+fun syncPullJson(
+    serverTime: String = "2026-12-02T10:00:00Z",
+    propertiesJson: String = "",
+    leasesJson: String = "",
+    tenantsJson: String = "",
+    removedPropertyIds: List<Int> = emptyList(),
+    removedLeaseIds: List<Int> = emptyList(),
+    removedTenantIds: List<Int> = emptyList(),
+): String {
+    val removedProperties = removedPropertyIds.joinToString(",")
+    val removedLeases = removedLeaseIds.joinToString(",")
+    val removedTenants = removedTenantIds.joinToString(",")
+    return """
+    {
+      "server_time": "$serverTime",
+      "properties": [$propertiesJson],
+      "leases": [$leasesJson],
+      "tenants": [$tenantsJson],
+      "removed_property_ids": [$removedProperties],
+      "removed_lease_ids": [$removedLeases],
+      "removed_tenant_ids": [$removedTenants]
+    }
+    """.trimIndent()
+}
+
+fun propertyJson(
+    id: Int = 5,
+    name: String = "Depto Centro",
+    city: String? = "Asunción",
+): String {
+    val cityJson = if (city == null) "null" else "\"$city\""
+    return """{"id":$id,"name":"$name","type":"apartment","description":null,"city":$cityJson,"status":"vacant"}"""
+}
+
+fun leaseJson(
+    id: Int = 3,
+    name: String = "Mensual",
+    description: String? = null,
+): String {
+    val descriptionJson = if (description == null) "null" else "\"$description\""
+    return """{"id":$id,"name":"$name","description":$descriptionJson,"number_of_terms":12,"time_range":"months","active":true,"auto_renew":false}"""
+}
+
+fun searchJson(
+    q: String,
+    propertiesJson: String = "",
+    leasesJson: String = "",
+    tenantsJson: String = "",
+): String =
+    """{"q":"$q","properties":[$propertiesJson],"leases":[$leasesJson],"tenants":[$tenantsJson]}"""
+
+fun contractNearRenewalJson(
+    tenantId: Int,
+    tenantName: String,
+    endDate: String,
+    daysRemaining: Int,
+    reference: String? = "REF-$tenantId",
+    propertyIds: List<Int> = emptyList(),
+    propertyNames: List<String> = emptyList(),
+): String {
+    val referenceJson = if (reference == null) "null" else "\"$reference\""
+    val ids = propertyIds.joinToString(",")
+    val names = propertyNames.joinToString(",") { "\"$it\"" }
+    return """{"tenant_id":$tenantId,"tenant_name":"$tenantName","reference":$referenceJson,"end_date":"$endDate","days_remaining":$daysRemaining,"property_ids":[$ids],"property_names":[$names]}"""
+}

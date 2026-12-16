@@ -7,8 +7,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import com.deptos.android.R
 import com.deptos.android.domain.model.LeaseTimeRange
+import com.deptos.android.domain.model.PaymentType
 import com.deptos.android.domain.model.PropertyKind
+import com.deptos.android.domain.model.SecurityDepositKind
 import com.deptos.android.domain.model.SyncStatus
+import com.deptos.android.domain.model.TenantStatus
 
 @Composable
 fun syncStatusLabel(status: SyncStatus): String? = when (status) {
@@ -55,5 +58,33 @@ fun LeaseTimeRange.label(): String = stringResource(
         LeaseTimeRange.WEEKS -> R.string.range_weeks
         LeaseTimeRange.MONTHS -> R.string.range_months
         LeaseTimeRange.YEARS -> R.string.range_years
+    },
+)
+
+@Composable
+fun TenantStatus.label(): String = stringResource(
+    when (this) {
+        TenantStatus.ACTIVE -> R.string.tenant_status_active
+        TenantStatus.TERMINATED -> R.string.tenant_status_terminated
+    },
+)
+
+@Composable
+fun PaymentType.label(): String = stringResource(
+    when (this) {
+        PaymentType.TRANSFER -> R.string.tenant_payment_transfer
+        PaymentType.CARD -> R.string.tenant_payment_card
+        PaymentType.CASH -> R.string.tenant_payment_cash
+        PaymentType.CHEQUE -> R.string.tenant_payment_cheque
+        PaymentType.DIRECT_DEBIT -> R.string.tenant_payment_direct_debit
+        PaymentType.OTHER -> R.string.tenant_payment_other
+    },
+)
+
+@Composable
+fun SecurityDepositKind.label(): String = stringResource(
+    when (this) {
+        SecurityDepositKind.ENTRY -> R.string.tenant_deposit_entry
+        SecurityDepositKind.REFUND -> R.string.tenant_deposit_refund
     },
 )

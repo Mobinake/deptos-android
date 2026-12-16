@@ -1,6 +1,9 @@
 package com.deptos.android.data.local
 
+import androidx.room.withTransaction
+import com.deptos.android.core.network.SessionTokens
 import com.deptos.android.core.session.SessionLocalStore
+import com.deptos.android.core.datastore.SyncStateStorage
 import com.deptos.android.domain.model.UserAccount
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -8,6 +11,8 @@ import javax.inject.Singleton
 @Singleton
 class RoomSessionLocalStore @Inject constructor(
     private val database: DeptosDatabase,
+    private val sessionTokens: SessionTokens = SessionTokens(),
+    private val syncState: SyncStateStorage,
 ) : SessionLocalStore {
     override suspend fun cacheUser(user: UserAccount) {
         database.userSessionDao().upsert(
@@ -24,7 +29,16 @@ class RoomSessionLocalStore @Inject constructor(
     }
 
     override suspend fun clearLocalData() {
-        database.userSessionDao().clear()
-        database.realmDao().clear()
+        sessionTokens.advanceSession()
+        syncState.resetForSession()
+        database.withTransaction {
+            database.userSessionDao().clear()
+            database.realmDao().clear()
+            database.propertyDao().clear()
+            database.leaseDao().clear()
+            database.pendingSyncOpDao().clear()
+            database.tenantDao().clear()
+            database.localMetaDao().clear()
+        }
     }
 }

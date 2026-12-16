@@ -5,10 +5,12 @@ import com.deptos.android.domain.model.RealmRole
 import com.deptos.android.domain.model.UserAccount
 import com.deptos.android.domain.navigation.NavSection
 import com.deptos.android.domain.navigation.visibleSections
+import com.deptos.android.feature.shell.TenantsRoute
 import com.deptos.android.testing.collaboratorUser
 import com.deptos.android.testing.ownerUser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -28,6 +30,7 @@ class NavSectionTest {
         assertFalse(sections.contains(NavSection.ACCESS))
         assertTrue(sections.contains(NavSection.PROPERTIES))
         assertTrue(sections.contains(NavSection.LEASES))
+        assertTrue(sections.contains(NavSection.TENANTS))
         assertTrue(sections.contains(NavSection.SETTINGS))
     }
 
@@ -52,6 +55,19 @@ class NavSectionTest {
     }
 
     @Test
+    fun `inquilinos requiere el permiso tenant_view`() {
+        val user = UserAccount(
+            id = 5,
+            email = "inquilinos@deptos.test",
+            role = RealmRole.COLLABORATOR,
+            permissions = setOf(Permissions.PROPERTY_VIEW),
+        )
+
+        assertFalse(NavSection.TENANTS.isVisibleFor(user))
+        assertTrue(NavSection.TENANTS.isVisibleFor(collaboratorUser()))
+    }
+
+    @Test
     fun `sin sesion no hay secciones`() {
         assertTrue(visibleSections(null).isEmpty())
     }
@@ -63,5 +79,36 @@ class NavSectionTest {
         assertFalse(NavSection.ORGANIZATION.isVisibleFor(soloLectura))
         assertFalse(NavSection.ACCESS.isVisibleFor(soloLectura))
         assertTrue(soloLectura.hasPermission(Permissions.REALM_VIEW))
+    }
+
+    @Test
+    fun `dashboard requiere dashboard_view y busqueda requiere realm_view`() {
+        val conDashboard = UserAccount(
+            id = 6,
+            email = "dashboard@deptos.test",
+            role = RealmRole.COLLABORATOR,
+            permissions = setOf(Permissions.DASHBOARD_VIEW),
+        )
+        val conRealmView = UserAccount(
+            id = 7,
+            email = "busqueda@deptos.test",
+            role = RealmRole.COLLABORATOR,
+            permissions = setOf(Permissions.REALM_VIEW),
+        )
+
+        assertTrue(NavSection.DASHBOARD.isVisibleFor(conDashboard))
+        assertFalse(NavSection.SEARCH.isVisibleFor(conDashboard))
+        assertTrue(NavSection.SEARCH.isVisibleFor(conRealmView))
+        assertFalse(NavSection.DASHBOARD.isVisibleFor(conRealmView))
+        assertTrue(NavSection.DASHBOARD.isVisibleFor(collaboratorUser()))
+    }
+
+    @Test
+    fun `la ruta de inquilinos transporta el local id opcional`() {
+        val route = TenantsRoute(openLocalId = "local-21")
+
+        assertEquals("local-21", route.openLocalId)
+        assertNull(TenantsRoute().openLocalId)
+        assertEquals(TenantsRoute(), TenantsRoute(openLocalId = null))
     }
 }

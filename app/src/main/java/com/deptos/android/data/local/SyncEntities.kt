@@ -59,6 +59,8 @@ data class PendingSyncOpEntity(
     @ColumnInfo(name = "retry_count") val retryCount: Int = 0,
     @ColumnInfo(name = "last_error") val lastError: String? = null,
     @ColumnInfo(name = "created_at") val createdAt: Long,
+    @ColumnInfo(name = "dispatched_at") val dispatchedAt: Long? = null,
+    @ColumnInfo(name = "server_id") val serverId: Int? = null,
 )
 
 @Dao
@@ -88,6 +90,22 @@ interface PropertyDao {
 
     @Query("SELECT * FROM properties ORDER BY name COLLATE NOCASE ASC")
     suspend fun all(): List<PropertyEntity>
+
+    @Query(
+        """
+        SELECT * FROM properties
+        WHERE name LIKE '%' || :query || '%' COLLATE NOCASE
+           OR IFNULL(description, '') LIKE '%' || :query || '%' COLLATE NOCASE
+           OR IFNULL(city, '') LIKE '%' || :query || '%' COLLATE NOCASE
+           OR IFNULL(street1, '') LIKE '%' || :query || '%' COLLATE NOCASE
+        ORDER BY name COLLATE NOCASE ASC
+        LIMIT :limit
+        """,
+    )
+    fun search(query: String, limit: Int): Flow<List<PropertyEntity>>
+
+    @Query("SELECT * FROM properties ORDER BY name COLLATE NOCASE ASC")
+    fun observeAll(): Flow<List<PropertyEntity>>
 
     @Upsert
     suspend fun upsert(entity: PropertyEntity)
@@ -122,6 +140,17 @@ interface LeaseDao {
     @Query("SELECT * FROM leases ORDER BY name COLLATE NOCASE ASC")
     suspend fun all(): List<LeaseEntity>
 
+    @Query(
+        """
+        SELECT * FROM leases
+        WHERE name LIKE '%' || :query || '%' COLLATE NOCASE
+           OR IFNULL(description, '') LIKE '%' || :query || '%' COLLATE NOCASE
+        ORDER BY name COLLATE NOCASE ASC
+        LIMIT :limit
+        """,
+    )
+    fun search(query: String, limit: Int): Flow<List<LeaseEntity>>
+
     @Upsert
     suspend fun upsert(entity: LeaseEntity)
 
@@ -137,6 +166,12 @@ interface PendingSyncOpDao {
     @Query("SELECT * FROM pending_sync_ops ORDER BY id ASC")
     suspend fun allFifo(): List<PendingSyncOpEntity>
 
+    @Query("SELECT * FROM pending_sync_ops WHERE id > :afterId ORDER BY id ASC LIMIT 1")
+    suspend fun nextOpAfter(afterId: Long): PendingSyncOpEntity?
+
+    @Query("SELECT MAX(id) FROM pending_sync_ops")
+    suspend fun maxId(): Long?
+
     @Query("SELECT * FROM pending_sync_ops WHERE local_id = :localId ORDER BY id DESC LIMIT 1")
     suspend fun latestForLocal(localId: String): PendingSyncOpEntity?
 
@@ -149,8 +184,58 @@ interface PendingSyncOpDao {
     @Query("DELETE FROM pending_sync_ops WHERE id = :id")
     suspend fun deleteById(id: Long)
 
+    @Query("DELETE FROM pending_sync_ops WHERE id = :id AND payload_json = :payloadJson")
+    suspend fun deleteIfPayloadMatches(id: Long, payloadJson: String): Int
+
+    @Query(
+        "UPDATE pending_sync_ops SET retry_count = :retryCount, last_error = :lastError " +
+            "WHERE id = :id AND payload_json = :payloadJson",
+    )
+    suspend fun updateFailureIfPayloadMatches(
+        id: Long,
+        payloadJson: String,
+        retryCount: Int,
+        lastError: String?,
+    ): Int
+
+    @Query(
+        "UPDATE pending_sync_ops SET last_error = :lastError, retry_count = 0, dispatched_at = NULL " +
+            "WHERE id = :id AND payload_json = :payloadJson",
+    )
+    suspend fun updateErrorIfPayloadMatches(id: Long, payloadJson: String, lastError: String?): Int
+
+    @Query("UPDATE pending_sync_ops SET operation = :operation WHERE id = :id")
+    suspend fun updateOperation(id: Long, operation: String)
+
+    @Query("UPDATE pending_sync_ops SET dispatched_at = :dispatchedAt WHERE id = :id AND dispatched_at IS NULL")
+    suspend fun markDispatched(id: Long, dispatchedAt: Long)
+
+    @Query(
+        "UPDATE pending_sync_ops SET dispatched_at = :dispatchedAt " +
+            "WHERE id = :id AND payload_json = :payloadJson",
+    )
+    suspend fun markDispatched(id: Long, dispatchedAt: Long, payloadJson: String): Int
+
+    @Query("UPDATE pending_sync_ops SET payload_json = :payloadJson, retry_count = 0, last_error = NULL WHERE id = :id")
+    suspend fun replacePayload(id: Long, payloadJson: String): Int
+
+    @Query("DELETE FROM pending_sync_ops WHERE local_id = :localId AND operation = 'UPDATE'")
+    suspend fun deleteUpdatesForLocal(localId: String)
+
+    @Query("UPDATE pending_sync_ops SET server_id = :serverId, payload_json = :payloadJson WHERE id = :id")
+    suspend fun assignServerId(id: Long, serverId: Int, payloadJson: String): Int
+
+    @Query("SELECT EXISTS(SELECT 1 FROM pending_sync_ops WHERE local_id = :localId AND operation = 'DELETE')")
+    suspend fun hasPendingDeleteForLocal(localId: String): Boolean
+
     @Query("DELETE FROM pending_sync_ops WHERE local_id = :localId")
     suspend fun deleteForLocal(localId: String)
+
+    @Query("SELECT * FROM pending_sync_ops WHERE local_id = :localId ORDER BY id ASC")
+    suspend fun opsForLocal(localId: String): List<PendingSyncOpEntity>
+
+    @Query("SELECT * FROM pending_sync_ops WHERE entity_type = :entityType AND operation = 'DELETE'")
+    suspend fun pendingDeletes(entityType: String): List<PendingSyncOpEntity>
 
     @Query("DELETE FROM pending_sync_ops")
     suspend fun clear()

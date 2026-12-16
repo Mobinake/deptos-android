@@ -17,7 +17,7 @@ sealed class ApiFailure(message: String? = null, cause: Throwable? = null) : Exc
 
     class LockedOut(val retryAfterSeconds: Int?) : ApiFailure("Cuenta bloqueada por intentos fallidos")
 
-    class Unauthorized : ApiFailure("Sesión vencida")
+    class Unauthorized(detail: String = "Sesión vencida") : ApiFailure(detail)
 
     class Forbidden(val detail: String? = null) : ApiFailure(detail ?: "Permiso insuficiente")
 

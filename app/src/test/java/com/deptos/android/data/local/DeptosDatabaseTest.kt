@@ -1,16 +1,24 @@
 package com.deptos.android.data.local
 
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.deptos.android.core.datastore.SyncStateStorage
+import com.deptos.android.core.network.SessionTokens
 import com.deptos.android.domain.model.RealmRole
+import com.deptos.android.domain.model.SyncEntityType
+import com.deptos.android.testing.MemorySyncStateStorage
 import com.deptos.android.testing.TestData
 import com.deptos.android.testing.ownerUser
+import java.util.UUID
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -85,7 +93,7 @@ class DeptosDatabaseTest {
 
     @Test
     fun `RoomSessionLocalStore cachea y borra los datos locales`() = runTest {
-        val store = RoomSessionLocalStore(database)
+        val store = RoomSessionLocalStore(database, syncState = MemorySyncStateStorage())
         val user = ownerUser(id = 1, realmId = 10)
         val realm = RealmEntity(
             id = 10,
@@ -104,5 +112,472 @@ class DeptosDatabaseTest {
         assertNull(database.userSessionDao().get())
         assertNull(database.realmDao().byId(10))
         assertNull(database.realmDao().observe().first())
+    }
+
+    @Test
+    fun `clearLocalData limpia tablas de trabajo y avanza la generacion de sesion`() = runTest {
+        val tokens = SessionTokens()
+        val syncState = MemorySyncStateStorage()
+        val store = RoomSessionLocalStore(database, tokens, syncState)
+        database.propertyDao().upsert(
+            PropertyEntity(
+                localId = "p1",
+                name = "Depto",
+                type = "apartment",
+                status = "vacant",
+                syncStatus = "PENDING_CREATE",
+                createdAt = "2026-12-01T10:00:00Z",
+                updatedAt = "2026-12-01T10:00:00Z",
+            ),
+        )
+        database.leaseDao().upsert(
+            LeaseEntity(
+                localId = "l1",
+                name = "Mensual",
+                numberOfTerms = 12,
+                timeRange = "months",
+                syncStatus = "SYNCED",
+                createdAt = "2026-12-01T10:00:00Z",
+                updatedAt = "2026-12-01T10:00:00Z",
+            ),
+        )
+        database.pendingSyncOpDao().insert(
+            PendingSyncOpEntity(
+                localId = "p1",
+                entityType = "PROPERTY",
+                operation = "CREATE",
+                payloadJson = "{}",
+                idempotencyKey = "key-1",
+                createdAt = 1L,
+            ),
+        )
+        database.tenantDao().upsert(
+            TenantEntity(
+                localId = "t1",
+                leaseId = 3,
+                name = "Inquilino",
+                beginDate = "2026-01-01",
+                endDate = "2026-12-31",
+                createdAt = "2026-12-01T10:00:00Z",
+                updatedAt = "2026-12-01T10:00:00Z",
+            ),
+        )
+        val before = tokens.sessionId
+        val generation = syncState.generation()
+        syncState.setLastSyncAt(SyncEntityType.PROPERTY, "2026-12-02T10:00:00Z", generation)
+        syncState.setLastSyncAt(SyncEntityType.LEASE, "2026-12-02T10:00:00Z", generation)
+        syncState.setLastSyncAt(SyncEntityType.TENANT, "2026-12-02T10:00:00Z", generation)
+
+        store.clearLocalData()
+
+        assertTrue(tokens.sessionId > before)
+        assertTrue(syncState.generation() > generation)
+        assertNull(syncState.lastSyncAt(SyncEntityType.PROPERTY))
+        assertNull(syncState.lastSyncAt(SyncEntityType.LEASE))
+        assertNull(syncState.lastSyncAt(SyncEntityType.TENANT))
+        assertTrue(database.propertyDao().all().isEmpty())
+        assertTrue(database.leaseDao().all().isEmpty())
+        assertTrue(database.pendingSyncOpDao().allFifo().isEmpty())
+        assertTrue(database.tenantDao().all().isEmpty())
+    }
+
+    @Test
+    fun `migracion 2 a 3 conserva datos previos y crea tablas de inquilinos con cascade`() = runTest {
+        val context: Context = ApplicationProvider.getApplicationContext()
+        val name = "migration-2-3-" + UUID.randomUUID().toString().take(8) + ".db"
+        val path = context.getDatabasePath(name)
+        path.parentFile?.mkdirs()
+        val legacy = SQLiteDatabase.openOrCreateDatabase(path, null)
+        legacy.execSQL(
+            "CREATE TABLE IF NOT EXISTS `realms` (`id` INTEGER NOT NULL, `name` TEXT NOT NULL, " +
+                "`currency` TEXT NOT NULL, `payload_json` TEXT NOT NULL, `updated_at` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`id`))",
+        )
+        legacy.execSQL(
+            "CREATE TABLE IF NOT EXISTS `user_session` (`id` INTEGER NOT NULL, `email` TEXT NOT NULL, " +
+                "`firstname` TEXT NOT NULL, `lastname` TEXT NOT NULL, `realm_id` INTEGER NOT NULL, " +
+                "`role` TEXT NOT NULL, `cached_at` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        )
+        legacy.execSQL(
+            "CREATE TABLE IF NOT EXISTS `properties` (`local_id` TEXT NOT NULL, `server_id` INTEGER, " +
+                "`name` TEXT NOT NULL, `type` TEXT NOT NULL, `description` TEXT, `surface` TEXT, `phone` TEXT, " +
+                "`digicode` TEXT, `street1` TEXT, `street2` TEXT, `zip_code` TEXT, `city` TEXT, `state` TEXT, " +
+                "`country` TEXT, `price` TEXT, `status` TEXT NOT NULL, `sync_status` TEXT NOT NULL, " +
+                "`created_at` TEXT NOT NULL, `updated_at` TEXT NOT NULL, PRIMARY KEY(`local_id`))",
+        )
+        legacy.execSQL(
+            "CREATE TABLE IF NOT EXISTS `leases` (`local_id` TEXT NOT NULL, `server_id` INTEGER, " +
+                "`name` TEXT NOT NULL, `description` TEXT, `number_of_terms` INTEGER NOT NULL, " +
+                "`time_range` TEXT NOT NULL, `active` INTEGER NOT NULL, `auto_renew` INTEGER NOT NULL, " +
+                "`sync_status` TEXT NOT NULL, `created_at` TEXT NOT NULL, `updated_at` TEXT NOT NULL, " +
+                "PRIMARY KEY(`local_id`))",
+        )
+        legacy.execSQL(
+            "CREATE TABLE IF NOT EXISTS `pending_sync_ops` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`local_id` TEXT NOT NULL, `entity_type` TEXT NOT NULL, `operation` TEXT NOT NULL, " +
+                "`payload_json` TEXT NOT NULL, `idempotency_key` TEXT NOT NULL, `retry_count` INTEGER NOT NULL, " +
+                "`last_error` TEXT, `created_at` INTEGER NOT NULL)",
+        )
+        legacy.execSQL("INSERT INTO realms VALUES (10, 'Org Legacy', 'PYG', '{}', 1)")
+        legacy.execSQL(
+            "INSERT INTO properties VALUES ('p-legacy', 7, 'Depto Legacy', 'apartment', NULL, NULL, NULL, NULL, " +
+                "NULL, NULL, NULL, 'Asunción', NULL, NULL, '100.00', 'vacant', 'SYNCED', '2026-12-01T10:00:00Z', " +
+                "'2026-12-01T10:00:00Z')",
+        )
+        legacy.execSQL(
+            "INSERT INTO leases VALUES ('l-legacy', 3, 'Mensual', NULL, 12, 'months', 1, 0, 'SYNCED', " +
+                "'2026-12-01T10:00:00Z', '2026-12-01T10:00:00Z')",
+        )
+        legacy.execSQL(
+            "INSERT INTO pending_sync_ops (local_id, entity_type, operation, payload_json, idempotency_key, " +
+                "retry_count, last_error, created_at) VALUES ('p-legacy', 'PROPERTY', 'UPDATE', '{}', 'key-1', 0, NULL, 5)",
+        )
+        legacy.version = 2
+        legacy.close()
+
+        val migrated = Room.databaseBuilder(context, DeptosDatabase::class.java, name)
+            .addMigrations(
+                DatabaseMigrations.MIGRATION_1_2,
+                DatabaseMigrations.MIGRATION_2_3,
+                DatabaseMigrations.MIGRATION_3_4,
+                DatabaseMigrations.MIGRATION_4_5,
+            )
+            .allowMainThreadQueries()
+            .build()
+        try {
+            assertEquals("Org Legacy", migrated.realmDao().byId(10)?.name)
+            assertEquals("Depto Legacy", migrated.propertyDao().byLocalId("p-legacy")?.name)
+            assertEquals(7, migrated.propertyDao().byServerId(7)?.serverId)
+            assertEquals("Mensual", migrated.leaseDao().byLocalId("l-legacy")?.name)
+            assertEquals(1, migrated.pendingSyncOpDao().allFifo().size)
+            assertTrue(migrated.tenantDao().all().isEmpty())
+
+            migrated.tenantDao().replaceWithChildren(
+                entity = TenantEntity(
+                    localId = "t-local",
+                    serverId = 21,
+                    leaseId = 3,
+                    name = "Inquilino Migrado",
+                    beginDate = "2026-01-01",
+                    endDate = "2026-12-31",
+                    createdAt = "2026-12-01T10:00:00Z",
+                    updatedAt = "2026-12-01T10:00:00Z",
+                ),
+                contacts = listOf(
+                    TenantContactEntity(tenantLocalId = "t-local", name = "Contacto"),
+                ),
+                properties = listOf(
+                    TenantPropertyEntity(tenantLocalId = "t-local", propertyId = 7, rent = "1500000.00"),
+                ),
+                deposits = listOf(
+                    SecurityDepositEntity(
+                        tenantLocalId = "t-local",
+                        kind = "entry",
+                        amount = "1500000.00",
+                        date = "2026-01-05",
+                        paymentType = "transfer",
+                    ),
+                ),
+            )
+            val stored = migrated.tenantDao().fullByLocalId("t-local")
+            assertNotNull(stored)
+            assertEquals("Inquilino Migrado", stored?.tenant?.name)
+            assertEquals(1, stored?.contacts?.size)
+            assertEquals(1, stored?.properties?.size)
+            assertEquals(1, stored?.deposits?.size)
+
+            migrated.tenantDao().deleteByLocalId("t-local")
+            assertNull(migrated.tenantDao().byLocalId("t-local"))
+            assertTrue(migrated.tenantDao().contactsFor("t-local").isEmpty())
+            assertTrue(migrated.tenantDao().propertiesFor("t-local").isEmpty())
+            assertTrue(migrated.tenantDao().depositsFor("t-local").isEmpty())
+        } finally {
+            migrated.close()
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test
+    fun `clearLocalData limpia los cursores antes de borrar las tablas locales`() = runTest {
+        val tokens = SessionTokens()
+        val inner = MemorySyncStateStorage()
+        val generation = inner.generation()
+        inner.setLastSyncAt(SyncEntityType.PROPERTY, "2026-12-02T10:00:00Z", generation)
+        database.propertyDao().upsert(
+            PropertyEntity(
+                localId = "p1",
+                name = "Depto",
+                type = "apartment",
+                status = "vacant",
+                syncStatus = "PENDING_CREATE",
+                createdAt = "2026-12-01T10:00:00Z",
+                updatedAt = "2026-12-01T10:00:00Z",
+            ),
+        )
+        var rowsAtReset = -1
+        var cursorAtReset: String? = "sin-leer"
+        val ordered = object : SyncStateStorage by inner {
+            override suspend fun resetForSession(): Long {
+                rowsAtReset = database.propertyDao().all().size
+                cursorAtReset = inner.lastSyncAt(SyncEntityType.PROPERTY)
+                return inner.resetForSession()
+            }
+        }
+        val store = RoomSessionLocalStore(database, tokens, ordered)
+
+        store.clearLocalData()
+
+        assertEquals(1, rowsAtReset)
+        assertEquals("2026-12-02T10:00:00Z", cursorAtReset)
+        assertNull(inner.lastSyncAt(SyncEntityType.PROPERTY))
+        assertTrue(database.propertyDao().all().isEmpty())
+    }
+
+    @Test
+    fun `markDispatched condicional solo reclama la op si el payload coincide`() = runTest {
+        val id = database.pendingSyncOpDao().insert(
+            PendingSyncOpEntity(
+                localId = "p-1",
+                entityType = "PROPERTY",
+                operation = "CREATE",
+                payloadJson = "{\"name\":\"Depto\"}",
+                idempotencyKey = "key-1",
+                createdAt = 5L,
+            ),
+        )
+
+        assertEquals(0, database.pendingSyncOpDao().markDispatched(id, 10L, "{\"name\":\"Otro\"}"))
+        assertNull(database.pendingSyncOpDao().allFifo().single().dispatchedAt)
+        assertEquals(1, database.pendingSyncOpDao().markDispatched(id, 20L, "{\"name\":\"Depto\"}"))
+        assertEquals(20L, database.pendingSyncOpDao().allFifo().single().dispatchedAt)
+        assertEquals(1, database.pendingSyncOpDao().markDispatched(id, 30L, "{\"name\":\"Depto\"}"))
+        database.pendingSyncOpDao().deleteById(id)
+        assertEquals(0, database.pendingSyncOpDao().markDispatched(id, 40L, "{\"name\":\"Depto\"}"))
+    }
+
+    @Test
+    fun `migracion 3 a 4 agrega dispatched_at y server_id conservando las operaciones`() = runTest {
+        val context: Context = ApplicationProvider.getApplicationContext()
+        val name = "migration-3-4-" + UUID.randomUUID().toString().take(8) + ".db"
+        val path = context.getDatabasePath(name)
+        path.parentFile?.mkdirs()
+        val legacy = SQLiteDatabase.openOrCreateDatabase(path, null)
+        legacy.execSQL(
+            "CREATE TABLE IF NOT EXISTS `realms` (`id` INTEGER NOT NULL, `name` TEXT NOT NULL, " +
+                "`currency` TEXT NOT NULL, `payload_json` TEXT NOT NULL, `updated_at` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`id`))",
+        )
+        legacy.execSQL(
+            "CREATE TABLE IF NOT EXISTS `user_session` (`id` INTEGER NOT NULL, `email` TEXT NOT NULL, " +
+                "`firstname` TEXT NOT NULL, `lastname` TEXT NOT NULL, `realm_id` INTEGER NOT NULL, " +
+                "`role` TEXT NOT NULL, `cached_at` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        )
+        legacy.execSQL(
+            "CREATE TABLE IF NOT EXISTS `properties` (`local_id` TEXT NOT NULL, `server_id` INTEGER, " +
+                "`name` TEXT NOT NULL, `type` TEXT NOT NULL, `description` TEXT, `surface` TEXT, `phone` TEXT, " +
+                "`digicode` TEXT, `street1` TEXT, `street2` TEXT, `zip_code` TEXT, `city` TEXT, `state` TEXT, " +
+                "`country` TEXT, `price` TEXT, `status` TEXT NOT NULL, `sync_status` TEXT NOT NULL, " +
+                "`created_at` TEXT NOT NULL, `updated_at` TEXT NOT NULL, PRIMARY KEY(`local_id`))",
+        )
+        legacy.execSQL(
+            "CREATE TABLE IF NOT EXISTS `leases` (`local_id` TEXT NOT NULL, `server_id` INTEGER, " +
+                "`name` TEXT NOT NULL, `description` TEXT, `number_of_terms` INTEGER NOT NULL, " +
+                "`time_range` TEXT NOT NULL, `active` INTEGER NOT NULL, `auto_renew` INTEGER NOT NULL, " +
+                "`sync_status` TEXT NOT NULL, `created_at` TEXT NOT NULL, `updated_at` TEXT NOT NULL, " +
+                "PRIMARY KEY(`local_id`))",
+        )
+        legacy.execSQL(
+            "CREATE TABLE IF NOT EXISTS `pending_sync_ops` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`local_id` TEXT NOT NULL, `entity_type` TEXT NOT NULL, `operation` TEXT NOT NULL, " +
+                "`payload_json` TEXT NOT NULL, `idempotency_key` TEXT NOT NULL, `retry_count` INTEGER NOT NULL, " +
+                "`last_error` TEXT, `created_at` INTEGER NOT NULL)",
+        )
+        legacy.execSQL(
+            "CREATE TABLE IF NOT EXISTS `tenants` (`local_id` TEXT NOT NULL, `server_id` INTEGER, " +
+                "`reference` TEXT, `lease_id` INTEGER NOT NULL, `name` TEXT NOT NULL, `is_company` INTEGER NOT NULL, " +
+                "`company` TEXT, `manager` TEXT, `legal_form` TEXT, `tax_id` TEXT, `capital` TEXT, " +
+                "`street1` TEXT, `street2` TEXT, `zip_code` TEXT, `city` TEXT, `state` TEXT, " +
+                "`country` TEXT, `begin_date` TEXT NOT NULL, `end_date` TEXT NOT NULL, " +
+                "`termination_date` TEXT, `is_vat` INTEGER NOT NULL, `vat_ratio` TEXT NOT NULL, " +
+                "`discount` TEXT NOT NULL, `expected_security_deposit` TEXT, " +
+                "`renewal_count` INTEGER NOT NULL, `last_renewed_at` TEXT, `status` TEXT NOT NULL, " +
+                "`deposit_balance` TEXT NOT NULL, `sync_status` TEXT NOT NULL, " +
+                "`created_at` TEXT NOT NULL, `updated_at` TEXT NOT NULL, PRIMARY KEY(`local_id`))",
+        )
+        legacy.execSQL(
+            "CREATE TABLE IF NOT EXISTS `tenant_contacts` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`tenant_local_id` TEXT NOT NULL, `server_id` INTEGER, `name` TEXT NOT NULL, `email` TEXT, " +
+                "`phone1` TEXT, `phone2` TEXT, FOREIGN KEY(`tenant_local_id`) REFERENCES `tenants`(`local_id`) " +
+                "ON UPDATE NO ACTION ON DELETE CASCADE )",
+        )
+        legacy.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_tenant_contacts_tenant_local_id` " +
+                "ON `tenant_contacts` (`tenant_local_id`)",
+        )
+        legacy.execSQL(
+            "CREATE TABLE IF NOT EXISTS `tenant_properties` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`tenant_local_id` TEXT NOT NULL, `server_id` INTEGER, `property_id` INTEGER NOT NULL, " +
+                "`rent` TEXT NOT NULL, `expenses_json` TEXT NOT NULL, `entry_date` TEXT, `exit_date` TEXT, " +
+                "FOREIGN KEY(`tenant_local_id`) REFERENCES `tenants`(`local_id`) " +
+                "ON UPDATE NO ACTION ON DELETE CASCADE )",
+        )
+        legacy.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_tenant_properties_tenant_local_id` " +
+                "ON `tenant_properties` (`tenant_local_id`)",
+        )
+        legacy.execSQL(
+            "CREATE TABLE IF NOT EXISTS `security_deposits` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`tenant_local_id` TEXT NOT NULL, `server_id` INTEGER, `kind` TEXT NOT NULL, `amount` TEXT NOT NULL, " +
+                "`date` TEXT NOT NULL, `payment_type` TEXT NOT NULL, `reference` TEXT, " +
+                "`created_at` TEXT NOT NULL, `updated_at` TEXT NOT NULL, " +
+                "FOREIGN KEY(`tenant_local_id`) REFERENCES `tenants`(`local_id`) " +
+                "ON UPDATE NO ACTION ON DELETE CASCADE )",
+        )
+        legacy.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_security_deposits_tenant_local_id` " +
+                "ON `security_deposits` (`tenant_local_id`)",
+        )
+        legacy.execSQL(
+            "INSERT INTO pending_sync_ops (local_id, entity_type, operation, payload_json, idempotency_key, " +
+                "retry_count, last_error, created_at) VALUES ('p-1', 'PROPERTY', 'CREATE', '{\"name\":\"Depto\"}', " +
+                "'key-1', 2, 'fallo previo', 5)",
+        )
+        legacy.version = 3
+        legacy.close()
+
+        val migrated = Room.databaseBuilder(context, DeptosDatabase::class.java, name)
+            .addMigrations(DatabaseMigrations.MIGRATION_3_4, DatabaseMigrations.MIGRATION_4_5)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val op = migrated.pendingSyncOpDao().allFifo().single()
+            assertEquals("p-1", op.localId)
+            assertEquals("CREATE", op.operation)
+            assertEquals("{\"name\":\"Depto\"}", op.payloadJson)
+            assertEquals(2, op.retryCount)
+            assertEquals(5L, op.dispatchedAt)
+            assertNull(op.serverId)
+
+            migrated.pendingSyncOpDao().markDispatched(op.id, 77L)
+            assertEquals(5L, migrated.pendingSyncOpDao().allFifo().single().dispatchedAt)
+            assertEquals(1, migrated.pendingSyncOpDao().markDispatched(op.id, 99L, op.payloadJson))
+            migrated.pendingSyncOpDao().assignServerId(op.id, 42, "{\"id\":42}")
+            val updated = migrated.pendingSyncOpDao().allFifo().single()
+            assertEquals(99L, updated.dispatchedAt)
+            assertEquals(42, updated.serverId)
+        } finally {
+            migrated.close()
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test
+    fun `migracion 4 a 5 crea local_meta y conserva datos previos`() = runTest {
+        val context: Context = ApplicationProvider.getApplicationContext()
+        val name = "migration-4-5-" + UUID.randomUUID().toString().take(8) + ".db"
+        val path = context.getDatabasePath(name)
+        path.parentFile?.mkdirs()
+        val legacy = SQLiteDatabase.openOrCreateDatabase(path, null)
+        legacy.execSQL(
+            "CREATE TABLE IF NOT EXISTS `realms` (`id` INTEGER NOT NULL, `name` TEXT NOT NULL, " +
+                "`currency` TEXT NOT NULL, `payload_json` TEXT NOT NULL, `updated_at` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`id`))",
+        )
+        legacy.execSQL(
+            "CREATE TABLE IF NOT EXISTS `user_session` (`id` INTEGER NOT NULL, `email` TEXT NOT NULL, " +
+                "`firstname` TEXT NOT NULL, `lastname` TEXT NOT NULL, `realm_id` INTEGER NOT NULL, " +
+                "`role` TEXT NOT NULL, `cached_at` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        )
+        legacy.execSQL(
+            "CREATE TABLE IF NOT EXISTS `properties` (`local_id` TEXT NOT NULL, `server_id` INTEGER, " +
+                "`name` TEXT NOT NULL, `type` TEXT NOT NULL, `description` TEXT, `surface` TEXT, `phone` TEXT, " +
+                "`digicode` TEXT, `street1` TEXT, `street2` TEXT, `zip_code` TEXT, `city` TEXT, `state` TEXT, " +
+                "`country` TEXT, `price` TEXT, `status` TEXT NOT NULL, `sync_status` TEXT NOT NULL, " +
+                "`created_at` TEXT NOT NULL, `updated_at` TEXT NOT NULL, PRIMARY KEY(`local_id`))",
+        )
+        legacy.execSQL(
+            "CREATE TABLE IF NOT EXISTS `leases` (`local_id` TEXT NOT NULL, `server_id` INTEGER, " +
+                "`name` TEXT NOT NULL, `description` TEXT, `number_of_terms` INTEGER NOT NULL, " +
+                "`time_range` TEXT NOT NULL, `active` INTEGER NOT NULL, `auto_renew` INTEGER NOT NULL, " +
+                "`sync_status` TEXT NOT NULL, `created_at` TEXT NOT NULL, `updated_at` TEXT NOT NULL, " +
+                "PRIMARY KEY(`local_id`))",
+        )
+        legacy.execSQL(
+            "CREATE TABLE IF NOT EXISTS `pending_sync_ops` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`local_id` TEXT NOT NULL, `entity_type` TEXT NOT NULL, `operation` TEXT NOT NULL, " +
+                "`payload_json` TEXT NOT NULL, `idempotency_key` TEXT NOT NULL, `retry_count` INTEGER NOT NULL, " +
+                "`last_error` TEXT, `created_at` INTEGER NOT NULL, `dispatched_at` INTEGER, `server_id` INTEGER)",
+        )
+        legacy.execSQL(
+            "CREATE TABLE IF NOT EXISTS `tenants` (`local_id` TEXT NOT NULL, `server_id` INTEGER, " +
+                "`reference` TEXT, `lease_id` INTEGER NOT NULL, `name` TEXT NOT NULL, `is_company` INTEGER NOT NULL, " +
+                "`company` TEXT, `manager` TEXT, `legal_form` TEXT, `tax_id` TEXT, `capital` TEXT, " +
+                "`street1` TEXT, `street2` TEXT, `zip_code` TEXT, `city` TEXT, `state` TEXT, " +
+                "`country` TEXT, `begin_date` TEXT NOT NULL, `end_date` TEXT NOT NULL, " +
+                "`termination_date` TEXT, `is_vat` INTEGER NOT NULL, `vat_ratio` TEXT NOT NULL, " +
+                "`discount` TEXT NOT NULL, `expected_security_deposit` TEXT, " +
+                "`renewal_count` INTEGER NOT NULL, `last_renewed_at` TEXT, `status` TEXT NOT NULL, " +
+                "`deposit_balance` TEXT NOT NULL, `sync_status` TEXT NOT NULL, " +
+                "`created_at` TEXT NOT NULL, `updated_at` TEXT NOT NULL, PRIMARY KEY(`local_id`))",
+        )
+        legacy.execSQL(
+            "CREATE TABLE IF NOT EXISTS `tenant_contacts` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`tenant_local_id` TEXT NOT NULL, `server_id` INTEGER, `name` TEXT NOT NULL, `email` TEXT, " +
+                "`phone1` TEXT, `phone2` TEXT, FOREIGN KEY(`tenant_local_id`) REFERENCES `tenants`(`local_id`) " +
+                "ON UPDATE NO ACTION ON DELETE CASCADE )",
+        )
+        legacy.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_tenant_contacts_tenant_local_id` " +
+                "ON `tenant_contacts` (`tenant_local_id`)",
+        )
+        legacy.execSQL(
+            "CREATE TABLE IF NOT EXISTS `tenant_properties` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`tenant_local_id` TEXT NOT NULL, `server_id` INTEGER, `property_id` INTEGER NOT NULL, " +
+                "`rent` TEXT NOT NULL, `expenses_json` TEXT NOT NULL, `entry_date` TEXT, `exit_date` TEXT, " +
+                "FOREIGN KEY(`tenant_local_id`) REFERENCES `tenants`(`local_id`) " +
+                "ON UPDATE NO ACTION ON DELETE CASCADE )",
+        )
+        legacy.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_tenant_properties_tenant_local_id` " +
+                "ON `tenant_properties` (`tenant_local_id`)",
+        )
+        legacy.execSQL(
+            "CREATE TABLE IF NOT EXISTS `security_deposits` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`tenant_local_id` TEXT NOT NULL, `server_id` INTEGER, `kind` TEXT NOT NULL, `amount` TEXT NOT NULL, " +
+                "`date` TEXT NOT NULL, `payment_type` TEXT NOT NULL, `reference` TEXT, " +
+                "`created_at` TEXT NOT NULL, `updated_at` TEXT NOT NULL, " +
+                "FOREIGN KEY(`tenant_local_id`) REFERENCES `tenants`(`local_id`) " +
+                "ON UPDATE NO ACTION ON DELETE CASCADE )",
+        )
+        legacy.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_security_deposits_tenant_local_id` " +
+                "ON `security_deposits` (`tenant_local_id`)",
+        )
+        legacy.execSQL(
+            "INSERT INTO tenants (local_id, server_id, reference, lease_id, name, is_company, begin_date, " +
+                "end_date, is_vat, vat_ratio, discount, renewal_count, status, deposit_balance, sync_status, " +
+                "created_at, updated_at) VALUES ('t-local', 21, 'REF', 3, 'Inquilino Legacy', 0, '2026-01-01', " +
+                "'2026-12-31', 0, '0', '0', 0, 'active', '0.00', 'SYNCED', '2026-12-01T10:00:00Z', " +
+                "'2026-12-01T10:00:00Z')",
+        )
+        legacy.version = 4
+        legacy.close()
+
+        val migrated = Room.databaseBuilder(context, DeptosDatabase::class.java, name)
+            .addMigrations(DatabaseMigrations.MIGRATION_4_5)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            assertEquals("Inquilino Legacy", migrated.tenantDao().byLocalId("t-local")?.name)
+            assertEquals(0L, migrated.localMetaDao().current(LocalMetaKeys.TENANT_ONLINE_EPOCH))
+            assertEquals(1L, migrated.localMetaDao().bump(LocalMetaKeys.TENANT_ONLINE_EPOCH))
+            assertEquals(2L, migrated.localMetaDao().bump(LocalMetaKeys.TENANT_ONLINE_EPOCH))
+            assertEquals(2L, migrated.localMetaDao().current(LocalMetaKeys.TENANT_ONLINE_EPOCH))
+            migrated.localMetaDao().clear()
+            assertEquals(0L, migrated.localMetaDao().current(LocalMetaKeys.TENANT_ONLINE_EPOCH))
+        } finally {
+            migrated.close()
+            context.deleteDatabase(name)
+        }
     }
 }

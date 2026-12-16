@@ -1,0 +1,180 @@
+package com.deptos.android.feature.search
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.deptos.android.R
+import com.deptos.android.domain.model.Lease
+import com.deptos.android.domain.model.Property
+import com.deptos.android.domain.model.Tenant
+import com.deptos.android.ui.messageText
+
+@Composable
+fun SearchScreen(
+    onOpenProperty: () -> Unit,
+    onOpenLease: () -> Unit,
+    onOpenTenant: () -> Unit,
+    viewModel: SearchViewModel = hiltViewModel(),
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val results = state.results
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        OutlinedTextField(
+            value = state.query,
+            onValueChange = viewModel::onQueryChange,
+            label = { Text(stringResource(R.string.search_hint)) },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { viewModel.submitSearch() }),
+            trailingIcon = {
+                IconButton(onClick = viewModel::submitSearch) {
+                    Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.search_submit))
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        state.error?.let { error ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = error.messageText(),
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = viewModel::submitSearch) {
+                    Text(stringResource(R.string.search_retry))
+                }
+                TextButton(onClick = viewModel::clearError) {
+                    Text(stringResource(R.string.search_clear))
+                }
+            }
+        }
+        if (state.loadingRemote) {
+            CircularProgressIndicator(modifier = Modifier.padding(8.dp))
+        }
+        if (state.query.isBlank()) return@Column
+        if (results.isEmpty) {
+            Text(
+                text = stringResource(R.string.search_empty),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            return@Column
+        }
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (results.properties.isNotEmpty()) {
+                item { SectionTitle(stringResource(R.string.search_section_properties, results.properties.size)) }
+                items(results.properties, key = { "property-${it.localId}" }) { property ->
+                    PropertyResult(property, onOpenProperty)
+                }
+            }
+            if (results.leases.isNotEmpty()) {
+                item { SectionTitle(stringResource(R.string.search_section_leases, results.leases.size)) }
+                items(results.leases, key = { "lease-${it.localId}" }) { lease ->
+                    LeaseResult(lease, onOpenLease)
+                }
+            }
+            if (results.tenants.isNotEmpty()) {
+                item { SectionTitle(stringResource(R.string.search_section_tenants, results.tenants.size)) }
+                items(results.tenants, key = { "tenant-${it.localId}" }) { tenant ->
+                    TenantResult(tenant, onOpenTenant)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionTitle(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.SemiBold,
+    )
+}
+
+@Composable
+private fun PropertyResult(property: Property, onClick: () -> Unit) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(property.name, style = MaterialTheme.typography.titleSmall)
+            listOfNotNull(property.city, property.street1).joinToString(", ").takeIf { it.isNotBlank() }?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+@Composable
+private fun LeaseResult(lease: Lease, onClick: () -> Unit) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(lease.name, style = MaterialTheme.typography.titleSmall)
+            lease.description?.takeIf { it.isNotBlank() }?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TenantResult(tenant: Tenant, onClick: () -> Unit) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(tenant.name, style = MaterialTheme.typography.titleSmall)
+            listOfNotNull(tenant.reference, tenant.company, tenant.city)
+                .filter { it.isNotBlank() }
+                .joinToString(" · ")
+                .takeIf { it.isNotBlank() }
+                ?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        }
+    }
+}
