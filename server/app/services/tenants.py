@@ -581,9 +581,19 @@ def _extend_end_date(current: date, number_of_terms: int, time_range: LeaseTimeR
     return _add_months(current, number_of_terms * 12)
 
 
-def renew_tenant(db: Session, realm: Realm, tenant_id: int) -> TenantOut:
+def renew_tenant(
+    db: Session,
+    realm: Realm,
+    tenant_id: int,
+    *,
+    idempotency_request: idempotency.IdempotencyRequest | None = None,
+) -> idempotency.IdempotentOutcome:
     lock_realm(db, realm.id)
     tenant = _get_tenant_for_update(db, realm, tenant_id)
+    if idempotency_request is not None:
+        replayed = idempotency.replay(db, realm.id, idempotency_request)
+        if replayed is not None:
+            return replayed
     if tenant.termination_date is not None:
         raise ConflictError(
             "No se puede renovar un contrato terminado.",
@@ -621,6 +631,22 @@ def renew_tenant(db: Session, realm: Realm, tenant_id: int) -> TenantOut:
     now = datetime.now(UTC)
     tenant.last_renewed_at = now
     tenant.updated_at = now
+    db.flush()
+    body = to_tenant_out(db, tenant).model_dump(mode="json")
+    if idempotency_request is not None:
+        idempotency.record(
+            db,
+            realm.id,
+            idempotency_request,
+            status_code=200,
+            body=body,
+        )
     db.commit()
     db.refresh(tenant)
-    return to_tenant_out(db, tenant)
+    if idempotency_request is not None:
+        return idempotency.IdempotentOutcome(status_code=200, body=body, replayed=False)
+    return idempotency.IdempotentOutcome(
+        status_code=200,
+        body=to_tenant_out(db, tenant).model_dump(mode="json"),
+        replayed=False,
+    )

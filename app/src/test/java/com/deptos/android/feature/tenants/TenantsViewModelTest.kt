@@ -445,6 +445,41 @@ class TenantsViewModelTest {
     }
 
     @Test
+    fun `reintento de renovacion reusa la key y el exito genera una nueva`() = runTest {
+        val repository = FakeTenantRepository(listOf(sampleTenant(localId = "t1", serverId = 21)))
+        repository.renewResult = Result.failure(ApiFailure.Network(java.io.IOException("sin red")))
+        val handle = SavedStateHandle()
+        val viewModel = viewModel(repository, handle = handle)
+        viewModel.openDetail("t1")
+
+        viewModel.requestRenew("t1")
+        viewModel.confirmRenew()
+        viewModel.requestRenew("t1")
+        viewModel.confirmRenew()
+
+        assertEquals(2, repository.renewKeys.size)
+        val firstKey = repository.renewKeys[0]
+        assertTrue(!firstKey.isNullOrBlank())
+        assertEquals(firstKey, repository.renewKeys[1])
+
+        val recreated = viewModel(repository, handle = handle)
+        recreated.openDetail("t1")
+        recreated.requestRenew("t1")
+        recreated.confirmRenew()
+        assertEquals(firstKey, repository.renewKeys[2])
+
+        repository.renewResult = null
+        recreated.requestRenew("t1")
+        recreated.confirmRenew()
+        assertEquals(firstKey, repository.renewKeys[3])
+
+        recreated.requestRenew("t1")
+        recreated.confirmRenew()
+        assertEquals(5, repository.renewKeys.size)
+        assertTrue(repository.renewKeys[4] != firstKey)
+    }
+
+    @Test
     fun `canWrite se actualiza cuando cambia el estado de auth`() = runTest {
         val repository = FakeTenantRepository()
         val gateway = FakeAuthGateway(initialState = SessionState.LoggedIn(collaboratorUser()))

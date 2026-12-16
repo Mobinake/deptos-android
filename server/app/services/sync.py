@@ -73,12 +73,21 @@ def _removed_ids(
     entity_type: str,
     cutoff: datetime | None,
 ) -> list[int]:
+    # why: SQLite puede reutilizar el id de una fila borrada para una fila
+    # nueva viva; devolverlo como removed haría que el cliente borre lo vivo
+    live_model = {
+        "property": Property,
+        "lease": Lease,
+        "tenant": Tenant,
+    }[entity_type]
+    live_ids = select(live_model.id).where(live_model.realm_id == realm_id)
     query = (
         select(SyncTombstone.entity_id)
         .distinct()
         .where(
             SyncTombstone.realm_id == realm_id,
             SyncTombstone.entity_type == entity_type,
+            SyncTombstone.entity_id.not_in(live_ids),
         )
     )
     if cutoff is not None:

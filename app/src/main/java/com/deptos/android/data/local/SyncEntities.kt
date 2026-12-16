@@ -59,6 +59,8 @@ data class PendingSyncOpEntity(
     @ColumnInfo(name = "retry_count") val retryCount: Int = 0,
     @ColumnInfo(name = "last_error") val lastError: String? = null,
     @ColumnInfo(name = "created_at") val createdAt: Long,
+    @ColumnInfo(name = "dispatched_at") val dispatchedAt: Long? = null,
+    @ColumnInfo(name = "server_id") val serverId: Int? = null,
 )
 
 @Dao
@@ -191,13 +193,28 @@ interface PendingSyncOpDao {
     ): Int
 
     @Query(
-        "UPDATE pending_sync_ops SET last_error = :lastError " +
+        "UPDATE pending_sync_ops SET last_error = :lastError, retry_count = 0, dispatched_at = NULL " +
             "WHERE id = :id AND payload_json = :payloadJson",
     )
     suspend fun updateErrorIfPayloadMatches(id: Long, payloadJson: String, lastError: String?): Int
 
     @Query("UPDATE pending_sync_ops SET operation = :operation WHERE id = :id")
     suspend fun updateOperation(id: Long, operation: String)
+
+    @Query("UPDATE pending_sync_ops SET dispatched_at = :dispatchedAt WHERE id = :id AND dispatched_at IS NULL")
+    suspend fun markDispatched(id: Long, dispatchedAt: Long)
+
+    @Query("UPDATE pending_sync_ops SET payload_json = :payloadJson, retry_count = 0, last_error = NULL WHERE id = :id")
+    suspend fun replacePayload(id: Long, payloadJson: String): Int
+
+    @Query("DELETE FROM pending_sync_ops WHERE local_id = :localId AND operation = 'UPDATE'")
+    suspend fun deleteUpdatesForLocal(localId: String)
+
+    @Query("UPDATE pending_sync_ops SET server_id = :serverId, payload_json = :payloadJson WHERE id = :id")
+    suspend fun assignServerId(id: Long, serverId: Int, payloadJson: String): Int
+
+    @Query("SELECT EXISTS(SELECT 1 FROM pending_sync_ops WHERE local_id = :localId AND operation = 'DELETE')")
+    suspend fun hasPendingDeleteForLocal(localId: String): Boolean
 
     @Query("DELETE FROM pending_sync_ops WHERE local_id = :localId")
     suspend fun deleteForLocal(localId: String)

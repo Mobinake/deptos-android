@@ -107,6 +107,7 @@ fun tenantJson(
     status: String = "active",
     updatedAt: String = "2026-12-02T10:00:00Z",
     terminationDate: String? = null,
+    endDate: String = "2026-12-31",
     renewalCount: Int = 0,
     depositBalance: String = "1500000.00",
     contactsJson: String =
@@ -136,7 +137,7 @@ fun tenantJson(
       "state": "Capital",
       "country": "Paraguay",
       "begin_date": "2026-01-01",
-      "end_date": "2026-12-31",
+      "end_date": "$endDate",
       "termination_date": $termination,
       "is_vat": false,
       "vat_ratio": "0.00",

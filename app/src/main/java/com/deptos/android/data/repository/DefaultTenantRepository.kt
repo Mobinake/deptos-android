@@ -14,6 +14,7 @@ import com.deptos.android.data.local.TenantDao
 import com.deptos.android.data.remote.DeptosApi
 import com.deptos.android.data.remote.dto.SyncPullRequestDto
 import com.deptos.android.data.remote.dto.TenantDto
+import com.deptos.android.data.remote.dto.TenantWriteDto
 import com.deptos.android.domain.model.SecurityDeposit
 import com.deptos.android.domain.model.SecurityDepositDraft
 import com.deptos.android.domain.model.SecurityDepositKind
@@ -111,10 +112,12 @@ class DefaultTenantRepository @Inject constructor(
                 val createOp = ops.firstOrNull { it.operation == SyncOperation.CREATE.wire }
                 val pending = ops.lastOrNull()
                 if (createOp != null) {
-                    ops.lastOrNull { it.operation == SyncOperation.UPDATE.wire }?.let { stale ->
-                        opDao.deleteById(stale.id)
+                    opDao.deleteUpdatesForLocal(localId)
+                    if (createOp.dispatchedAt == null) {
+                        opDao.replacePayload(createOp.id, payload)
+                    } else {
+                        enqueue(localId, SyncOperation.UPDATE, payload, UUID.randomUUID().toString())
                     }
-                    enqueue(localId, SyncOperation.UPDATE, payload, UUID.randomUUID().toString())
                 } else if (pending != null && pending.operation != SyncOperation.DELETE.wire) {
                     opDao.deleteById(pending.id)
                     val operation = if (existing.tenant.serverId == null) SyncOperation.CREATE else SyncOperation.UPDATE
@@ -135,10 +138,23 @@ class DefaultTenantRepository @Inject constructor(
         localCall {
             db.withTransaction {
                 val existing = dao.fullByLocalId(localId) ?: failNotFound()
-                opDao.deleteForLocal(localId)
                 if (existing.tenant.serverId == null) {
+                    val createOp = opDao.opsForLocal(localId)
+                        .firstOrNull { it.operation == SyncOperation.CREATE.wire }
+                    if (createOp != null && createOp.dispatchedAt != null) {
+                        opDao.deleteUpdatesForLocal(localId)
+                        enqueue(
+                            localId = localId,
+                            operation = SyncOperation.DELETE,
+                            payloadJson = json.encodeToString(existing.toServerDto()),
+                            idempotencyKey = UUID.randomUUID().toString(),
+                        )
+                    } else {
+                        opDao.deleteForLocal(localId)
+                    }
                     dao.deleteByLocalId(localId)
                 } else {
+                    opDao.deleteForLocal(localId)
                     enqueue(
                         localId = localId,
                         operation = SyncOperation.DELETE,
@@ -156,7 +172,8 @@ class DefaultTenantRepository @Inject constructor(
         localCall {
             db.withTransaction {
                 val existing = dao.fullByLocalId(localId) ?: failNotFound()
-                val pending = opDao.latestForLocal(localId)
+                val ops = opDao.opsForLocal(localId)
+                val pending = ops.lastOrNull()
                 if (pending == null) {
                     val operation = if (existing.tenant.serverId == null) SyncOperation.CREATE else SyncOperation.UPDATE
                     val status = if (existing.tenant.serverId == null) {
@@ -181,7 +198,13 @@ class DefaultTenantRepository @Inject constructor(
                         SyncStatus.PENDING_UPDATE
                     }
                     dao.upsert(existing.tenant.copy(syncStatus = status.wire))
-                    opDao.update(pending.copy(retryCount = 0, lastError = null))
+                    val createOp = ops.firstOrNull { it.operation == SyncOperation.CREATE.wire }
+                    if (createOp != null && existing.tenant.serverId == null) {
+                        opDao.deleteUpdatesForLocal(localId)
+                        opDao.replacePayload(createOp.id, json.encodeToString(existing.toWriteDto()))
+                    } else {
+                        opDao.update(pending.copy(retryCount = 0, lastError = null))
+                    }
                 }
             }
             syncTrigger.requestSync()
@@ -208,23 +231,54 @@ class DefaultTenantRepository @Inject constructor(
             } catch (error: Throwable) {
                 throw mapOnlineFailure(error, "Se necesita conexión para registrar depósitos")
             }
+            val fresh = if (sessionTokens.sessionId == sessionId) {
+                try {
+                    api.getTenant(serverId)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    null
+                }
+            } else {
+                null
+            }
             mutationMutex.withLock {
                 db.withTransaction {
                     if (sessionTokens.sessionId != sessionId) return@withTransaction
-                    val current = dao.byLocalId(tenantLocalId) ?: failNotFound()
-                    dao.insertDeposit(dto.toEntity(tenantLocalId))
-                    val balance = computeBalance(dao.depositsFor(tenantLocalId))
-                    val latest = dao.byLocalId(tenantLocalId) ?: current
-                    dao.upsert(latest.copy(depositBalance = balance, updatedAt = nowIso()))
+                    val current = dao.fullByLocalId(tenantLocalId) ?: failNotFound()
+                    val pending = opDao.latestForLocal(tenantLocalId) != null ||
+                        SyncStatus.fromWire(current.tenant.syncStatus) != SyncStatus.SYNCED
+                    if (fresh != null) {
+                        if (pending) {
+                            dao.upsert(current.tenant.copy(depositBalance = fresh.depositBalance))
+                            dao.deleteDepositsFor(tenantLocalId)
+                            dao.insertDeposits(fresh.toDepositEntities(tenantLocalId))
+                        } else {
+                            dao.replaceWithChildren(
+                                entity = fresh.toEntity(localId = tenantLocalId, syncStatus = SyncStatus.SYNCED),
+                                contacts = fresh.toContactEntities(tenantLocalId),
+                                properties = fresh.toPropertyEntities(tenantLocalId),
+                                deposits = fresh.toDepositEntities(tenantLocalId),
+                            )
+                        }
+                    } else {
+                        dao.insertDeposit(dto.toEntity(tenantLocalId))
+                        val balance = computeBalance(dao.depositsFor(tenantLocalId))
+                        dao.upsert(current.tenant.copy(depositBalance = balance, updatedAt = nowIso()))
+                    }
                 }
             }
             dto.toDomain()
         }
     }
 
-    override suspend fun renew(tenantLocalId: String): Result<Tenant> = onlineMutex.withLock {
+    override suspend fun renew(
+        tenantLocalId: String,
+        idempotencyKey: String?,
+    ): Result<Tenant> = onlineMutex.withLock {
         localCall {
             val sessionId = sessionTokens.sessionId
+            val key = idempotencyKey?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
             val snapshot = mutationMutex.withLock {
                 val existing = dao.fullByLocalId(tenantLocalId) ?: failNotFound()
                 val currentStatus = SyncStatus.fromWire(existing.tenant.syncStatus)
@@ -241,10 +295,11 @@ class DefaultTenantRepository @Inject constructor(
                     serverId = serverId,
                     status = existing.tenant.syncStatus,
                     updatedAt = existing.tenant.updatedAt,
+                    endDate = existing.tenant.endDate,
                 )
             }
             val dto = try {
-                api.renewTenant(snapshot.serverId)
+                api.renewTenant(snapshot.serverId, key)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
@@ -260,21 +315,40 @@ class DefaultTenantRepository @Inject constructor(
                         latest.tenant.updatedAt != snapshot.updatedAt ||
                         SyncStatus.fromWire(latest.tenant.syncStatus) != SyncStatus.SYNCED
                     if (changedDuringRequest) {
+                        val userChangedEndDate = latest.tenant.endDate != snapshot.endDate
+                        val targetEndDate = if (userChangedEndDate) latest.tenant.endDate else dto.endDate
                         dao.upsert(
                             latest.tenant.copy(
                                 serverId = dto.id,
                                 renewalCount = dto.renewalCount,
                                 lastRenewedAt = dto.lastRenewedAt,
+                                endDate = targetEndDate,
                             ),
                         )
+                        if (!userChangedEndDate &&
+                            pendingNow != null &&
+                            pendingNow.operation == SyncOperation.UPDATE.wire
+                        ) {
+                            val pendingBody = runCatching {
+                                json.decodeFromString<TenantWriteDto>(pendingNow.payloadJson)
+                            }.getOrNull()
+                            if (pendingBody != null) {
+                                opDao.update(
+                                    pendingNow.copy(
+                                        payloadJson = json.encodeToString(
+                                            pendingBody.copy(endDate = targetEndDate),
+                                        ),
+                                    ),
+                                )
+                            }
+                        }
                     } else {
-                        dao.upsert(dto.toEntity(localId = tenantLocalId, syncStatus = SyncStatus.SYNCED))
-                        dao.deleteContactsFor(tenantLocalId)
-                        dao.insertContacts(dto.toContactEntities(tenantLocalId))
-                        dao.deletePropertiesFor(tenantLocalId)
-                        dao.insertProperties(dto.toPropertyEntities(tenantLocalId))
-                        dao.deleteDepositsFor(tenantLocalId)
-                        dao.insertDeposits(dto.toDepositEntities(tenantLocalId))
+                        dao.replaceWithChildren(
+                            entity = dto.toEntity(localId = tenantLocalId, syncStatus = SyncStatus.SYNCED),
+                            contacts = dto.toContactEntities(tenantLocalId),
+                            properties = dto.toPropertyEntities(tenantLocalId),
+                            deposits = dto.toDepositEntities(tenantLocalId),
+                        )
                         opDao.deleteForLocal(tenantLocalId)
                     }
                 }
@@ -287,7 +361,9 @@ class DefaultTenantRepository @Inject constructor(
     override suspend fun pullDelta(): Result<Unit> = onlineMutex.withLock {
         localCall {
             val sessionId = sessionTokens.sessionId
+            val generation = syncState.generation()
             val since = syncState.lastSyncAt(SyncEntityType.TENANT)
+            if (sessionTokens.sessionId != sessionId) return@localCall
             val response = api.syncPull(SyncPullRequestDto(since = since))
             if (sessionTokens.sessionId != sessionId) return@localCall
             response.tenants.forEach { dto ->
@@ -304,7 +380,7 @@ class DefaultTenantRepository @Inject constructor(
                 }
             }
             if (sessionTokens.sessionId == sessionId && response.serverTime.isNotBlank()) {
-                syncState.setLastSyncAt(SyncEntityType.TENANT, response.serverTime)
+                syncState.setLastSyncAt(SyncEntityType.TENANT, response.serverTime, generation)
             }
         }
     }
@@ -352,7 +428,9 @@ class DefaultTenantRepository @Inject constructor(
     }
 
     private suspend fun hasPendingDelete(serverId: Int): Boolean =
-        opDao.pendingDeletes(SyncEntityType.TENANT.wire).any { op -> payloadId(op.payloadJson) == serverId }
+        opDao.pendingDeletes(SyncEntityType.TENANT.wire).any { op ->
+            op.serverId == serverId || payloadId(op.payloadJson) == serverId
+        }
 
     private fun payloadId(payloadJson: String): Int? = runCatching {
         json.parseToJsonElement(payloadJson).jsonObject["id"]?.jsonPrimitive?.intOrNull
@@ -363,6 +441,7 @@ class DefaultTenantRepository @Inject constructor(
         operation: SyncOperation,
         payloadJson: String,
         idempotencyKey: String,
+        serverId: Int? = null,
     ) {
         opDao.insert(
             PendingSyncOpEntity(
@@ -374,6 +453,7 @@ class DefaultTenantRepository @Inject constructor(
                 retryCount = 0,
                 lastError = null,
                 createdAt = System.currentTimeMillis(),
+                serverId = serverId,
             ),
         )
     }
@@ -409,6 +489,7 @@ class DefaultTenantRepository @Inject constructor(
         val serverId: Int,
         val status: String,
         val updatedAt: String,
+        val endDate: String,
     )
 
     private companion object {

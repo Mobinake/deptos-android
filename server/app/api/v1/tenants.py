@@ -117,5 +117,21 @@ def create_deposit(
 
 
 @router.post("/{tenant_id}/renew", response_model=TenantOut)
-def renew_tenant(tenant_id: int, context: TenantWriter, db: DbSession) -> TenantOut:
-    return tenant_service.renew_tenant(db, context.realm, tenant_id)
+def renew_tenant(
+    tenant_id: int,
+    context: TenantWriter,
+    db: DbSession,
+    idempotency_key: IdempotencyKeyHeader = None,
+) -> JSONResponse:
+    request = idempotency.request_from_header(
+        idempotency_key,
+        method="POST",
+        path=f"{_TENANTS_PATH}/{tenant_id}/renew",
+    )
+    outcome = tenant_service.renew_tenant(
+        db,
+        context.realm,
+        tenant_id,
+        idempotency_request=request,
+    )
+    return JSONResponse(status_code=outcome.status_code, content=outcome.body)

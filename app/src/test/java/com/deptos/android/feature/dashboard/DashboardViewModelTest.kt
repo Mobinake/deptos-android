@@ -1,5 +1,6 @@
 package com.deptos.android.feature.dashboard
 
+import androidx.lifecycle.SavedStateHandle
 import com.deptos.android.core.network.ApiFailure
 import com.deptos.android.core.session.SessionState
 import com.deptos.android.domain.model.ContractNearRenewal
@@ -59,10 +60,12 @@ class DashboardViewModelTest {
         tenantRepository: FakeTenantRepository,
         state: SessionState = SessionState.LoggedIn(ownerUser()),
         gateway: FakeAuthGateway? = null,
+        handle: SavedStateHandle = SavedStateHandle(),
     ) = DashboardViewModel(
         searchRepository = searchRepository,
         tenantRepository = tenantRepository,
         auth = gateway ?: FakeAuthGateway(initialState = state),
+        savedStateHandle = handle,
     )
 
     @Test
@@ -227,6 +230,39 @@ class DashboardViewModelTest {
         assertTrue(request != null)
         assertNull(request?.localId)
         assertEquals(21, request?.serverId)
+    }
+
+    @Test
+    fun `reintento de renovacion reusa la key y el exito genera una nueva`() = runTest {
+        val search = FakeSearchRepository(initialNear = listOf(contract()))
+        val tenants = FakeTenantRepository(listOf(sampleTenant(localId = "local-21", serverId = 21)))
+        tenants.renewResult = Result.failure(ApiFailure.Network(IOException("sin red")))
+        val handle = SavedStateHandle()
+        val vm = viewModel(search, tenants, handle = handle)
+
+        vm.requestRenew(vm.uiState.value.contracts.single())
+        vm.confirmRenew()
+        vm.requestRenew(vm.uiState.value.contracts.single())
+        vm.confirmRenew()
+
+        assertEquals(2, tenants.renewKeys.size)
+        val firstKey = tenants.renewKeys[0]
+        assertTrue(!firstKey.isNullOrBlank())
+        assertEquals(firstKey, tenants.renewKeys[1])
+
+        val recreated = viewModel(search, tenants, handle = handle)
+        recreated.requestRenew(recreated.uiState.value.contracts.single())
+        recreated.confirmRenew()
+        assertEquals(firstKey, tenants.renewKeys[2])
+
+        tenants.renewResult = null
+        recreated.requestRenew(recreated.uiState.value.contracts.single())
+        recreated.confirmRenew()
+        assertEquals(firstKey, tenants.renewKeys[3])
+        recreated.requestRenew(recreated.uiState.value.contracts.single())
+        recreated.confirmRenew()
+        assertEquals(5, tenants.renewKeys.size)
+        assertTrue(tenants.renewKeys[4] != firstKey)
     }
 
     @Test

@@ -153,7 +153,13 @@ interface DeptosApi {
     ): SecurityDepositDto
 
     @POST("api/v1/tenants/{id}/renew")
-    suspend fun renewTenant(@Path("id") id: Int): TenantDto
+    suspend fun renewTenant(
+        @Path("id") id: Int,
+        @Header("Idempotency-Key") idempotencyKey: String,
+    ): TenantDto
+
+    @GET("api/v1/tenants/{id}")
+    suspend fun getTenant(@Path("id") id: Int): TenantDto
 
     @GET("api/v1/search")
     suspend fun search(

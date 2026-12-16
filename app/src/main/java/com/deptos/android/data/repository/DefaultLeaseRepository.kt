@@ -85,10 +85,12 @@ class DefaultLeaseRepository @Inject constructor(
             val createOp = ops.firstOrNull { it.operation == SyncOperation.CREATE.wire }
             val pending = ops.lastOrNull()
             if (createOp != null) {
-                ops.lastOrNull { it.operation == SyncOperation.UPDATE.wire }?.let { stale ->
-                    opDao.deleteById(stale.id)
+                opDao.deleteUpdatesForLocal(localId)
+                if (createOp.dispatchedAt == null) {
+                    opDao.replacePayload(createOp.id, payload)
+                } else {
+                    enqueue(localId, SyncOperation.UPDATE, payload, UUID.randomUUID().toString())
                 }
-                enqueue(localId, SyncOperation.UPDATE, payload, UUID.randomUUID().toString())
             } else if (pending != null && pending.operation != SyncOperation.DELETE.wire) {
                 opDao.deleteById(pending.id)
                 val operation = if (existing.serverId == null) SyncOperation.CREATE else SyncOperation.UPDATE
@@ -107,10 +109,23 @@ class DefaultLeaseRepository @Inject constructor(
     override suspend fun delete(localId: String): Result<Unit> = localCall {
         db.withTransaction {
             val existing = dao.byLocalId(localId) ?: failNotFound()
-            opDao.deleteForLocal(localId)
             if (existing.serverId == null) {
+                val createOp = opDao.opsForLocal(localId)
+                    .firstOrNull { it.operation == SyncOperation.CREATE.wire }
+                if (createOp != null && createOp.dispatchedAt != null) {
+                    opDao.deleteUpdatesForLocal(localId)
+                    enqueue(
+                        localId = localId,
+                        operation = SyncOperation.DELETE,
+                        payloadJson = json.encodeToString(existing.toServerDto()),
+                        idempotencyKey = UUID.randomUUID().toString(),
+                    )
+                } else {
+                    opDao.deleteForLocal(localId)
+                }
                 dao.deleteByLocalId(localId)
             } else {
+                opDao.deleteForLocal(localId)
                 enqueue(
                     localId = localId,
                     operation = SyncOperation.DELETE,
@@ -126,7 +141,8 @@ class DefaultLeaseRepository @Inject constructor(
     override suspend fun retryConflict(localId: String): Result<Unit> = localCall {
         db.withTransaction {
             val existing = dao.byLocalId(localId) ?: failNotFound()
-            val pending = opDao.latestForLocal(localId)
+            val ops = opDao.opsForLocal(localId)
+            val pending = ops.lastOrNull()
             if (pending == null) {
                 val operation = if (existing.serverId == null) SyncOperation.CREATE else SyncOperation.UPDATE
                 val status = if (existing.serverId == null) SyncStatus.PENDING_CREATE else SyncStatus.PENDING_UPDATE
@@ -143,7 +159,13 @@ class DefaultLeaseRepository @Inject constructor(
             } else {
                 val status = if (existing.serverId == null) SyncStatus.PENDING_CREATE else SyncStatus.PENDING_UPDATE
                 dao.upsert(existing.copy(syncStatus = status.wire))
-                opDao.update(pending.copy(retryCount = 0, lastError = null))
+                val createOp = ops.firstOrNull { it.operation == SyncOperation.CREATE.wire }
+                if (createOp != null && existing.serverId == null) {
+                    opDao.deleteUpdatesForLocal(localId)
+                    opDao.replacePayload(createOp.id, json.encodeToString(existing.toWriteDto()))
+                } else {
+                    opDao.update(pending.copy(retryCount = 0, lastError = null))
+                }
             }
         }
         syncTrigger.requestSync()
@@ -151,7 +173,9 @@ class DefaultLeaseRepository @Inject constructor(
 
     override suspend fun pullDelta(): Result<Unit> = localCall {
         val sessionId = sessionTokens.sessionId
+        val generation = syncState.generation()
         val since = syncState.lastSyncAt(SyncEntityType.LEASE)
+        if (sessionTokens.sessionId != sessionId) return@localCall
         val response = api.syncPull(SyncPullRequestDto(since = since))
         if (sessionTokens.sessionId != sessionId) return@localCall
         response.leases.forEach { dto ->
@@ -166,7 +190,7 @@ class DefaultLeaseRepository @Inject constructor(
             }
         }
         if (sessionTokens.sessionId == sessionId && response.serverTime.isNotBlank()) {
-            syncState.setLastSyncAt(SyncEntityType.LEASE, response.serverTime)
+            syncState.setLastSyncAt(SyncEntityType.LEASE, response.serverTime, generation)
         }
     }
 
@@ -196,7 +220,9 @@ class DefaultLeaseRepository @Inject constructor(
     }
 
     private suspend fun hasPendingDelete(serverId: Int): Boolean =
-        opDao.pendingDeletes(SyncEntityType.LEASE.wire).any { op -> payloadId(op.payloadJson) == serverId }
+        opDao.pendingDeletes(SyncEntityType.LEASE.wire).any { op ->
+            op.serverId == serverId || payloadId(op.payloadJson) == serverId
+        }
 
     private fun payloadId(payloadJson: String): Int? = runCatching {
         json.parseToJsonElement(payloadJson).jsonObject["id"]?.jsonPrimitive?.intOrNull
@@ -207,6 +233,7 @@ class DefaultLeaseRepository @Inject constructor(
         operation: SyncOperation,
         payloadJson: String,
         idempotencyKey: String,
+        serverId: Int? = null,
     ) {
         opDao.insert(
             PendingSyncOpEntity(
@@ -218,6 +245,7 @@ class DefaultLeaseRepository @Inject constructor(
                 retryCount = 0,
                 lastError = null,
                 createdAt = System.currentTimeMillis(),
+                serverId = serverId,
             ),
         )
     }

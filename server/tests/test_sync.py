@@ -858,6 +858,53 @@ def test_sync_push_chained_create_and_update_are_idempotent(client) -> None:
     assert listing["total"] == 1
 
 
+def test_sync_pull_excludes_reused_live_ids_from_removed_ids(client) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+    lease = create_lease(client, headers)
+    property_ = create_property(client, headers)
+    tenant = create_tenant(client, headers, lease["id"], property_["id"])
+
+    before_delete = (datetime.now(UTC) - timedelta(minutes=5)).isoformat().replace(
+        "+00:00",
+        "Z",
+    )
+    assert (
+        client.delete(f"/api/v1/tenants/{tenant['id']}", headers=headers).status_code
+        == 204
+    )
+    assert (
+        client.delete(f"/api/v1/properties/{property_['id']}", headers=headers).status_code
+        == 204
+    )
+    assert (
+        client.delete(f"/api/v1/leases/{lease['id']}", headers=headers).status_code
+        == 204
+    )
+
+    new_lease = create_lease(client, headers, name="Reutilizado L")
+    new_property = create_property(client, headers, name="Reutilizada P")
+    new_tenant = create_tenant(client, headers, new_lease["id"], new_property["id"])
+
+    assert new_lease["id"] == lease["id"]
+    assert new_property["id"] == property_["id"]
+    assert new_tenant["id"] == tenant["id"]
+
+    pull = client.post(
+        "/api/v1/sync/pull",
+        headers=headers,
+        json={"since": before_delete},
+    )
+    assert pull.status_code == 200, pull.text
+    body = pull.json()
+    assert [item["id"] for item in body["properties"]] == [new_property["id"]]
+    assert [item["id"] for item in body["leases"]] == [new_lease["id"]]
+    assert [item["id"] for item in body["tenants"]] == [new_tenant["id"]]
+    assert body["removed_property_ids"] == []
+    assert body["removed_lease_ids"] == []
+    assert body["removed_tenant_ids"] == []
+
+
 def test_lock_realm_uses_for_update_on_postgresql() -> None:
     class _Recorder:
         statement = None

@@ -29,8 +29,10 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -99,7 +101,7 @@ class LeaseRepositoryTest {
     """.trimIndent()
 
     @Test
-    fun `crear y editar plantilla offline conserva el CREATE original y encola UPDATE detras`() = runBlocking {
+    fun `editar una plantilla antes de despachar el CREATE reemplaza el payload en el lugar`() = runBlocking {
         val created = repository.create(
             LeaseDraft(
                 name = "Mensual 12",
@@ -134,14 +136,45 @@ class LeaseRepositoryTest {
 
         assertEquals(SyncStatus.PENDING_CREATE, edited.syncStatus)
         val ops = database.pendingSyncOpDao().allFifo()
+        assertEquals(1, ops.size)
+        assertEquals(createOp.id, ops[0].id)
+        assertEquals(createOp.idempotencyKey, ops[0].idempotencyKey)
+        assertNull(ops[0].dispatchedAt)
+        assertEquals("CREATE", ops[0].operation)
+        assertTrue(ops[0].payloadJson.contains("\"number_of_terms\":24"))
+        assertTrue(ops[0].payloadJson.contains("\"active\":false"))
+    }
+
+    @Test
+    fun `editar una plantilla con CREATE despachado conserva el original y encola UPDATE detras`() = runBlocking {
+        val created = repository.create(
+            LeaseDraft(
+                name = "Mensual 12",
+                numberOfTerms = 12,
+                timeRange = LeaseTimeRange.MONTHS,
+            ),
+        ).getOrThrow()
+        val createOp = database.pendingSyncOpDao().allFifo().single()
+        database.pendingSyncOpDao().markDispatched(createOp.id, 77L)
+
+        repository.update(
+            created.localId,
+            LeaseDraft(
+                name = "Mensual 24",
+                numberOfTerms = 24,
+                timeRange = LeaseTimeRange.YEARS,
+            ),
+        ).getOrThrow()
+
+        val ops = database.pendingSyncOpDao().allFifo()
         assertEquals(2, ops.size)
+        assertEquals("CREATE", ops[0].operation)
         assertEquals(createOp.id, ops[0].id)
         assertEquals(createOp.idempotencyKey, ops[0].idempotencyKey)
         assertEquals(createOp.payloadJson, ops[0].payloadJson)
         assertEquals("UPDATE", ops[1].operation)
         assertTrue(ops[1].idempotencyKey != createOp.idempotencyKey)
         assertTrue(ops[1].payloadJson.contains("\"number_of_terms\":24"))
-        assertTrue(ops[1].payloadJson.contains("\"active\":false"))
     }
 
     @Test
@@ -183,7 +216,7 @@ class LeaseRepositoryTest {
 
     @Test
     fun `pull sync de plantillas envia since, aplica borrados remotos y preserva pendientes`() = runBlocking {
-        syncState.setLastSyncAt(SyncEntityType.LEASE, "2026-12-01T00:00:00Z")
+        syncState.setLastSyncAt(SyncEntityType.LEASE, "2026-12-01T00:00:00Z", syncState.generation())
         database.leaseDao().upsert(
             LeaseEntity(
                 localId = "lease-8",
@@ -358,6 +391,56 @@ class LeaseRepositoryTest {
         assertTrue(result.isFailure)
         assertNull(database.leaseDao().all().firstOrNull())
         assertTrue(database.pendingSyncOpDao().allFifo().isEmpty())
+    }
+
+    @Test
+    fun `borrar con CREATE despachado conserva el CREATE y encola DELETE con server_id nulo`() = runBlocking {
+        val created = repository.create(
+            LeaseDraft(name = "En vuelo", numberOfTerms = 12, timeRange = LeaseTimeRange.MONTHS),
+        ).getOrThrow()
+        val createOp = database.pendingSyncOpDao().allFifo().single()
+        database.pendingSyncOpDao().markDispatched(createOp.id, 88L)
+
+        repository.delete(created.localId).getOrThrow()
+
+        assertNull(database.leaseDao().byLocalId(created.localId))
+        val ops = database.pendingSyncOpDao().allFifo()
+        assertEquals(2, ops.size)
+        assertEquals("CREATE", ops[0].operation)
+        assertEquals(createOp.id, ops[0].id)
+        assertEquals(createOp.idempotencyKey, ops[0].idempotencyKey)
+        assertEquals("DELETE", ops[1].operation)
+        assertNull(ops[1].serverId)
+    }
+
+    @Test
+    fun `pull que termina tras limpiar la sesion no escribe el cursor anterior`() = runBlocking {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.target == "/api/v1/sync/pull") {
+                    entered.countDown()
+                    if (!release.await(5, TimeUnit.SECONDS)) {
+                        throw AssertionError("No se liberó el pull de plantillas")
+                    }
+                    return MockResponse(
+                        code = 200,
+                        headers = jsonHeaders(),
+                        body = syncPullJson(serverTime = "2026-12-09T11:00:00Z"),
+                    )
+                }
+                return MockResponse(code = 404)
+            }
+        }
+
+        val job = async(Dispatchers.IO) { repository.pullDelta() }
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        syncState.resetForSession()
+        release.countDown()
+        job.await()
+
+        assertNull(syncState.lastSyncAt(SyncEntityType.LEASE))
     }
 }
 

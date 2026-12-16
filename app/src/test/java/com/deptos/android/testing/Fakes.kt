@@ -352,20 +352,41 @@ class RecordingSyncTrigger : SyncTrigger {
 }
 
 class MemorySyncStateStorage : SyncStateStorage {
+    private var generationValue = 0L
     private val values = mutableMapOf<SyncEntityType, String>()
+    private val sessions = mutableMapOf<SyncEntityType, Long>()
 
-    override suspend fun lastSyncAt(entityType: SyncEntityType): String? = values[entityType]
+    override suspend fun generation(): Long = generationValue
 
-    override suspend fun setLastSyncAt(entityType: SyncEntityType, value: String) {
+    override suspend fun lastSyncAt(entityType: SyncEntityType): String? {
+        val storedSession = sessions[entityType]
+        if (storedSession != null && storedSession != generationValue) return null
+        return values[entityType]
+    }
+
+    override suspend fun setLastSyncAt(entityType: SyncEntityType, value: String, expectedSession: Long) {
+        if (expectedSession != generationValue) return
+        val storedSession = sessions[entityType]
+        if (storedSession != null && storedSession != expectedSession) return
         values[entityType] = value
+        sessions[entityType] = expectedSession
+    }
+
+    override suspend fun resetForSession(): Long {
+        generationValue += 1
+        values.clear()
+        sessions.clear()
+        return generationValue
     }
 
     override suspend fun clear(entityType: SyncEntityType) {
         values.remove(entityType)
+        sessions.remove(entityType)
     }
 
     override suspend fun clear() {
         values.clear()
+        sessions.clear()
     }
 }
 
@@ -660,6 +681,7 @@ class FakeTenantRepository(initial: List<Tenant> = emptyList()) : TenantReposito
     val deposits = mutableListOf<Pair<String, SecurityDepositDraft>>()
     val depositKeys = mutableListOf<String?>()
     val renewed = mutableListOf<String>()
+    val renewKeys = mutableListOf<String?>()
     var createResult: Result<Tenant>? = null
     var updateResult: Result<Tenant>? = null
     var deleteResult: Result<Unit>? = null
@@ -805,8 +827,9 @@ class FakeTenantRepository(initial: List<Tenant> = emptyList()) : TenantReposito
         return Result.success(created)
     }
 
-    override suspend fun renew(tenantLocalId: String): Result<Tenant> {
+    override suspend fun renew(tenantLocalId: String, idempotencyKey: String?): Result<Tenant> {
         renewed += tenantLocalId
+        renewKeys += idempotencyKey
         renewGate?.await()
         renewResult?.let { return it }
         val existing = items.value.firstOrNull { it.localId == tenantLocalId }

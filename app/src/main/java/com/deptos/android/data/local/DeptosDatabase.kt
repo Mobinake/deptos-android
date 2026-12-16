@@ -17,7 +17,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TenantPropertyEntity::class,
         SecurityDepositEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class DeptosDatabase : RoomDatabase() {
@@ -115,6 +115,13 @@ object DatabaseMigrations {
                 "CREATE INDEX IF NOT EXISTS `index_security_deposits_tenant_local_id` " +
                     "ON `security_deposits` (`tenant_local_id`)",
             )
+        }
+    }
+
+    val MIGRATION_3_4 = object : Migration(3, 4) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `pending_sync_ops` ADD COLUMN `dispatched_at` INTEGER")
+            db.execSQL("ALTER TABLE `pending_sync_ops` ADD COLUMN `server_id` INTEGER")
         }
     }
 }
