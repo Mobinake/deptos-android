@@ -40,9 +40,9 @@ import com.deptos.android.ui.messageText
 
 @Composable
 fun SearchScreen(
-    onOpenProperty: () -> Unit,
-    onOpenLease: () -> Unit,
-    onOpenTenant: () -> Unit,
+    onOpenProperty: (String?, Int?) -> Unit,
+    onOpenLease: (String?, Int?) -> Unit,
+    onOpenTenant: (String?, Int?) -> Unit,
     viewModel: SearchViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -101,19 +101,19 @@ fun SearchScreen(
             if (results.properties.isNotEmpty()) {
                 item { SectionTitle(stringResource(R.string.search_section_properties, results.properties.size)) }
                 items(results.properties, key = { "property-${it.localId}" }) { property ->
-                    PropertyResult(property, onOpenProperty)
+                    PropertyResult(property) { onOpenProperty(property.localId, property.serverId) }
                 }
             }
             if (results.leases.isNotEmpty()) {
                 item { SectionTitle(stringResource(R.string.search_section_leases, results.leases.size)) }
                 items(results.leases, key = { "lease-${it.localId}" }) { lease ->
-                    LeaseResult(lease, onOpenLease)
+                    LeaseResult(lease) { onOpenLease(lease.localId, lease.serverId) }
                 }
             }
             if (results.tenants.isNotEmpty()) {
                 item { SectionTitle(stringResource(R.string.search_section_tenants, results.tenants.size)) }
                 items(results.tenants, key = { "tenant-${it.localId}" }) { tenant ->
-                    TenantResult(tenant, onOpenTenant)
+                    TenantResult(tenant) { onOpenTenant(tenant.localId, tenant.serverId) }
                 }
             }
         }

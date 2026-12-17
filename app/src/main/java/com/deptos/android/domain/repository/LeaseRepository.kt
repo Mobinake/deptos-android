@@ -26,4 +26,6 @@ interface LeaseRepository {
         expectedGeneration: Long? = null,
         expectedOnlineEpoch: Long? = null,
     ): Result<Unit>
+
+    suspend fun findLocalIdByServerId(serverId: Int): String?
 }

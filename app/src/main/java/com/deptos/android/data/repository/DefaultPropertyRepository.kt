@@ -215,6 +215,9 @@ class DefaultPropertyRepository @Inject constructor(
         applyPropertyPull(response, sessionId, generation, epoch)
     }
 
+    override suspend fun findLocalIdByServerId(serverId: Int): String? =
+        dao.byServerId(serverId)?.localId
+
     private suspend fun applyPropertyPull(
         response: SyncPullResponseDto,
         sessionId: Long,

@@ -439,4 +439,6 @@
     <string name="rent_adjustment_save">Guardar ajustes</string>
     <string name="rent_adjustment_saving">Guardando…</string>
     <string name="rent_adjustment_online_required">Sin conexión a internet. Editar ajustes es solo online.</string>
+    <string name="rent_view_tenant">Ver inquilino</string>
+    <string name="rent_view_property">Ver propiedad</string>
 </resources>

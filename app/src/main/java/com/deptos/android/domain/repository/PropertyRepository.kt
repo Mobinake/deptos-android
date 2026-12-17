@@ -27,4 +27,6 @@ interface PropertyRepository {
         expectedGeneration: Long? = null,
         expectedOnlineEpoch: Long? = null,
     ): Result<Unit>
+
+    suspend fun findLocalIdByServerId(serverId: Int): String?
 }

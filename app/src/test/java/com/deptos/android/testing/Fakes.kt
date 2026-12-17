@@ -593,6 +593,9 @@ class FakePropertyRepository(initial: List<Property> = emptyList()) : PropertyRe
         expectedGeneration: Long?,
         expectedOnlineEpoch: Long?,
     ): Result<Unit> = Result.success(Unit)
+
+    override suspend fun findLocalIdByServerId(serverId: Int): String? =
+        items.value.firstOrNull { it.serverId == serverId }?.localId
 }
 
 class FakeLeaseRepository(initial: List<Lease> = emptyList()) : LeaseRepository {
@@ -687,6 +690,9 @@ class FakeLeaseRepository(initial: List<Lease> = emptyList()) : LeaseRepository 
         expectedGeneration: Long?,
         expectedOnlineEpoch: Long?,
     ): Result<Unit> = Result.success(Unit)
+
+    override suspend fun findLocalIdByServerId(serverId: Int): String? =
+        items.value.firstOrNull { it.serverId == serverId }?.localId
 }
 
 fun sampleTenant(
