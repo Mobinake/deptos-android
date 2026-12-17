@@ -1,7 +1,10 @@
 package com.deptos.android.feature.tenants
 
+import com.deptos.android.testing.sampleLease
+import com.deptos.android.testing.sampleProperty
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -134,5 +137,66 @@ class TenantFormTest {
         assertFalse(property.expenses[1].hasAmountError())
         assertFalse(property.expenses[1].hasEndDateError())
         assertTrue(property.hasRentError())
+    }
+
+    @Test
+    fun `seleccionar plantilla guarda su id de servidor y resuelve el nombre legible`() {
+        val lease = sampleLease(serverId = 7, name = "Anual")
+
+        val updated = TenantForm().withLeaseSelection(lease)
+
+        assertEquals("7", updated.leaseId)
+        assertEquals("Anual", leaseNameForId(updated.leaseId, listOf(lease)))
+        assertNull(leaseNameForId("99", listOf(lease)))
+        assertNull(leaseNameForId("invalido", listOf(lease)))
+    }
+
+    @Test
+    fun `seleccionar propiedad prellena la renta con su precio base y conserva el resto`() {
+        val form = TenantForm(
+            properties = listOf(
+                TenantPropertyForm(propertyId = "1", rent = "100", entryDate = "2026-01-01"),
+            ),
+        )
+        val property = sampleProperty(serverId = 5, name = "Depto Centro", price = "1500000.00")
+
+        val updated = form.withPropertySelection(0, property)
+
+        assertEquals("5", updated.properties[0].propertyId)
+        assertEquals("1500000.00", updated.properties[0].rent)
+        assertEquals("2026-01-01", updated.properties[0].entryDate)
+    }
+
+    @Test
+    fun `seleccionar propiedad sin precio conserva la renta existente`() {
+        val form = TenantForm(
+            properties = listOf(TenantPropertyForm(propertyId = "1", rent = "250")),
+        )
+        val property = sampleProperty(serverId = 6, price = null)
+
+        val updated = form.withPropertySelection(0, property)
+
+        assertEquals("6", updated.properties[0].propertyId)
+        assertEquals("250", updated.properties[0].rent)
+    }
+
+    @Test
+    fun `agregar propiedad preselecciona la disponible y usa su precio base`() {
+        val property = sampleProperty(serverId = 9, price = "800000.00")
+
+        val updated = TenantForm().addProperty(property)
+
+        assertEquals(1, updated.properties.size)
+        assertEquals("9", updated.properties.single().propertyId)
+        assertEquals("800000.00", updated.properties.single().rent)
+    }
+
+    @Test
+    fun `agregar propiedad sin disponibles deja la fila vacia`() {
+        val updated = TenantForm().addProperty(null)
+
+        assertEquals(1, updated.properties.size)
+        assertEquals("", updated.properties.single().propertyId)
+        assertEquals("0", updated.properties.single().rent)
     }
 }
