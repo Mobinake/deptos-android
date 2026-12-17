@@ -34,6 +34,7 @@ import com.deptos.android.ui.messageText
 fun SettingsScreen(
     onOpenOrganization: () -> Unit,
     onOpenAccess: () -> Unit,
+    onOpenHelp: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -48,6 +49,7 @@ fun SettingsScreen(
         onLogout = viewModel::logout,
         onOpenOrganization = onOpenOrganization,
         onOpenAccess = onOpenAccess,
+        onOpenHelp = onOpenHelp,
     )
 }
 
@@ -63,6 +65,7 @@ fun SettingsContent(
     onLogout: () -> Unit,
     onOpenOrganization: () -> Unit,
     onOpenAccess: () -> Unit,
+    onOpenHelp: () -> Unit = {},
 ) {
     Column(
         modifier = Modifier
@@ -244,6 +247,20 @@ fun SettingsContent(
                     Button(onClick = onSaveServerUrl, modifier = Modifier.fillMaxWidth()) {
                         Text(stringResource(R.string.settings_server_save))
                     }
+                }
+            }
+        }
+
+        Card {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(text = stringResource(R.string.settings_help_title), style = MaterialTheme.typography.titleSmall)
+                Text(
+                    text = stringResource(R.string.settings_help_body),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedButton(onClick = onOpenHelp, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.settings_open_help))
                 }
             }
         }
