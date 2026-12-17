@@ -23,7 +23,7 @@ on:
         default: false
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
@@ -33,6 +33,8 @@ jobs:
   verify:
     name: Verificar tag, server y Android
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     outputs:
       version: ${{ steps.tag_check.outputs.version }}
       tag: ${{ steps.tag_check.outputs.tag }}
@@ -136,6 +138,8 @@ jobs:
     name: Compilar, firmar y publicar release
     needs: verify
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository

@@ -102,7 +102,7 @@ Podés compilar usando `keystore.properties` en la raíz del repo o pasando las 
 
 ```bash
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"
-export JAVA_HOME="${JAVA_HOME:-/home/tufdora/Descargas/android-studio/jbr}"
+export JAVA_HOME="${JAVA_HOME:-/ruta/a/tu/jdk-21}" # ej. JBR de Android Studio
 
 # Compilar APK y AAB firmados con R8 habilitado
 ./gradlew :app:assembleRelease :app:bundleRelease --no-daemon
