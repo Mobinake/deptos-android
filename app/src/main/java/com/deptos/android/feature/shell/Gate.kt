@@ -10,6 +10,7 @@ import com.deptos.android.core.datastore.OnboardingStorage
 import com.deptos.android.core.session.AuthGateway
 import com.deptos.android.core.session.SessionState
 import com.deptos.android.domain.model.UserAccount
+import com.deptos.android.domain.repository.RealmRepository
 import com.deptos.android.feature.organization.OnboardingScreen
 import com.deptos.android.ui.LoadingScreen
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -30,6 +31,7 @@ data class GateUiState(
 class GateViewModel @Inject constructor(
     private val auth: AuthGateway,
     private val onboardingStorage: OnboardingStorage,
+    private val realmRepository: RealmRepository,
 ) : ViewModel() {
     private val user: UserAccount? = (auth.state.value as? SessionState.LoggedIn)?.user
     private val _state = MutableStateFlow(GateUiState())
@@ -37,12 +39,29 @@ class GateViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
+            val current = user
+            if (current == null || !current.isOwner) {
+                _state.value = GateUiState(loading = false, needsOnboarding = false)
+                return@launch
+            }
             val completedRealm = onboardingStorage.completedRealmId.first()
-            _state.value = GateUiState(
-                loading = false,
-                needsOnboarding = user != null && user.isOwner && completedRealm != user.realmId,
-            )
+            if (completedRealm == current.realmId) {
+                _state.value = GateUiState(loading = false, needsOnboarding = false)
+                return@launch
+            }
+            if (hasConfiguredServerData()) {
+                onboardingStorage.markCompleted(current.realmId)
+                _state.value = GateUiState(loading = false, needsOnboarding = false)
+            } else {
+                _state.value = GateUiState(loading = false, needsOnboarding = true)
+            }
         }
+    }
+
+    private suspend fun hasConfiguredServerData(): Boolean {
+        val fresh = realmRepository.refresh().getOrNull()
+        if (fresh != null) return fresh.hasConfiguredData
+        return realmRepository.observe().first()?.hasConfiguredData == true
     }
 
     fun complete() {

@@ -439,4 +439,11 @@
     <string name="rent_adjustment_save">Guardar ajustes</string>
     <string name="rent_adjustment_saving">Guardando…</string>
     <string name="rent_adjustment_online_required">Sin conexión a internet. Editar ajustes es solo online.</string>
+    <string name="section_essentials">Datos esenciales</string>
+    <string name="onboarding_intro">Solo necesitás estos datos para empezar. Los datos fiscales, societarios y bancarios son opcionales y podés completarlos más tarde desde Configuración.</string>
+    <string name="onboarding_optional_show">Completar datos fiscales y bancarios más tarde</string>
+    <string name="onboarding_optional_hide">Ocultar datos fiscales y bancarios</string>
+    <string name="onboarding_done_title">Organización lista</string>
+    <string name="onboarding_done_body">Ya podés empezar a trabajar. Los datos fiscales, societarios y bancarios se pueden completar o editar cuando quieras desde Configuración → Organización.</string>
+    <string name="onboarding_continue">Continuar</string>
 </resources>
