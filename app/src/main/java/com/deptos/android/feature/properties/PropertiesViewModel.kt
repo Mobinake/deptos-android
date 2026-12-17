@@ -11,6 +11,7 @@ import com.deptos.android.domain.model.Property
 import com.deptos.android.domain.model.PropertyKind
 import com.deptos.android.domain.repository.PropertyRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.util.Locale
 import javax.inject.Inject
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,11 +21,39 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 
+enum class PropertyStatusFilter(val status: String?) {
+    ALL(null),
+    VACANT(Property.STATUS_VACANT),
+    OCCUPIED(Property.STATUS_OCCUPIED),
+    ;
+
+    companion object {
+        fun fromName(value: String?): PropertyStatusFilter =
+            entries.firstOrNull { it.name == value } ?: ALL
+    }
+}
+
+enum class PropertySortOrder {
+    NAME_ASC,
+    NAME_DESC,
+    PRICE_ASC,
+    PRICE_DESC,
+    ;
+
+    companion object {
+        fun fromName(value: String?): PropertySortOrder =
+            entries.firstOrNull { it.name == value } ?: NAME_ASC
+    }
+}
+
 data class PropertiesUiState(
     val loading: Boolean = true,
     val properties: List<Property> = emptyList(),
     val query: String = "",
     val kindFilter: PropertyKind? = null,
+    val statusFilter: PropertyStatusFilter = PropertyStatusFilter.ALL,
+    val sortOrder: PropertySortOrder = PropertySortOrder.NAME_ASC,
+    val hasAnyData: Boolean = false,
     val canWrite: Boolean = false,
     val formVisible: Boolean = false,
     val editingLocalId: String? = null,
@@ -37,7 +66,10 @@ data class PropertiesUiState(
     val detail: Property? = null,
     val deleting: Boolean = false,
     val error: ApiFailure? = null,
-)
+) {
+    val hasActiveFilters: Boolean
+        get() = query.isNotBlank() || kindFilter != null || statusFilter != PropertyStatusFilter.ALL
+}
 
 @HiltViewModel
 class PropertiesViewModel @Inject constructor(
@@ -47,12 +79,16 @@ class PropertiesViewModel @Inject constructor(
     private val json: Json,
 ) : ViewModel() {
     private var listJob: Job? = null
+    private var allJob: Job? = null
     private var detailJob: Job? = null
+    private var latestProperties: List<Property> = emptyList()
 
     private val _uiState = MutableStateFlow(
         PropertiesUiState(
             query = savedStateHandle[QUERY_KEY] ?: "",
             kindFilter = savedStateHandle.get<String>(KIND_KEY)?.let(PropertyKind::fromWire),
+            statusFilter = PropertyStatusFilter.fromName(savedStateHandle[STATUS_KEY]),
+            sortOrder = PropertySortOrder.fromName(savedStateHandle[SORT_KEY]),
             canWrite = canWrite(),
             formVisible = savedStateHandle.get<Boolean>(FORM_VISIBLE_KEY) == true,
             editingLocalId = savedStateHandle[EDITING_KEY],
@@ -64,6 +100,7 @@ class PropertiesViewModel @Inject constructor(
 
     init {
         observeList()
+        observeHasData()
         openRouteDetail()
     }
 
@@ -76,6 +113,36 @@ class PropertiesViewModel @Inject constructor(
     fun onKindFilterChange(kind: PropertyKind?) {
         savedStateHandle[KIND_KEY] = kind?.wire
         _uiState.update { it.copy(kindFilter = kind) }
+        observeList()
+    }
+
+    fun onStatusFilterChange(filter: PropertyStatusFilter) {
+        savedStateHandle[STATUS_KEY] = filter.name
+        _uiState.update { state ->
+            state.copy(
+                statusFilter = filter,
+                properties = applyStatusAndSort(latestProperties, filter, state.sortOrder),
+            )
+        }
+    }
+
+    fun onSortOrderChange(order: PropertySortOrder) {
+        savedStateHandle[SORT_KEY] = order.name
+        _uiState.update { state ->
+            state.copy(
+                sortOrder = order,
+                properties = applyStatusAndSort(latestProperties, state.statusFilter, order),
+            )
+        }
+    }
+
+    fun clearFilters() {
+        savedStateHandle[QUERY_KEY] = ""
+        savedStateHandle[KIND_KEY] = null
+        savedStateHandle[STATUS_KEY] = PropertyStatusFilter.ALL.name
+        _uiState.update {
+            it.copy(query = "", kindFilter = null, statusFilter = PropertyStatusFilter.ALL)
+        }
         observeList()
     }
 
@@ -275,7 +342,22 @@ class PropertiesViewModel @Inject constructor(
         val state = _uiState.value
         listJob = viewModelScope.launch {
             repository.observeProperties(state.query, state.kindFilter).collect { properties ->
-                _uiState.update { it.copy(properties = properties, loading = false) }
+                latestProperties = properties
+                _uiState.update { current ->
+                    current.copy(
+                        properties = applyStatusAndSort(properties, current.statusFilter, current.sortOrder),
+                        loading = false,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun observeHasData() {
+        allJob?.cancel()
+        allJob = viewModelScope.launch {
+            repository.observeProperties("", null).collect { properties ->
+                _uiState.update { it.copy(hasAnyData = properties.isNotEmpty()) }
             }
         }
     }
@@ -324,6 +406,50 @@ class PropertiesViewModel @Inject constructor(
         return user.hasPermission(Permissions.PROPERTY_WRITE)
     }
 
+    private fun applyStatusAndSort(
+        properties: List<Property>,
+        statusFilter: PropertyStatusFilter,
+        sortOrder: PropertySortOrder,
+    ): List<Property> {
+        val filtered = properties.filter { property ->
+            statusFilter.status == null || property.status == statusFilter.status
+        }
+        return when (sortOrder) {
+            PropertySortOrder.NAME_ASC -> filtered.sortedWith(compareBy(::normalizedName).thenBy { it.localId })
+            PropertySortOrder.NAME_DESC -> filtered.sortedWith(
+                compareByDescending<Property>(::normalizedName).thenBy { it.localId },
+            )
+            PropertySortOrder.PRICE_ASC -> filtered.sortedWith(
+                Comparator { a, b ->
+                    comparePrices(a.price, b.price, descending = false)
+                        .takeIf { it != 0 }
+                        ?: compareBy(::normalizedName).thenBy { it.localId }.compare(a, b)
+                },
+            )
+            PropertySortOrder.PRICE_DESC -> filtered.sortedWith(
+                Comparator { a, b ->
+                    comparePrices(a.price, b.price, descending = true)
+                        .takeIf { it != 0 }
+                        ?: compareBy(::normalizedName).thenBy { it.localId }.compare(a, b)
+                },
+            )
+        }
+    }
+
+    private fun normalizedName(property: Property): String = property.name.lowercase(Locale.ROOT)
+
+    private fun comparePrices(first: String?, second: String?, descending: Boolean): Int {
+        val a = first?.trim()?.toBigDecimalOrNull()
+        val b = second?.trim()?.toBigDecimalOrNull()
+        return when {
+            a == null && b == null -> 0
+            a == null -> 1
+            b == null -> -1
+            descending -> b.compareTo(a)
+            else -> a.compareTo(b)
+        }
+    }
+
     private data class Validation(
         val nameError: Boolean,
         val surfaceError: Boolean,
@@ -335,6 +461,8 @@ class PropertiesViewModel @Inject constructor(
     private companion object {
         const val QUERY_KEY = "properties_query"
         const val KIND_KEY = "properties_kind"
+        const val STATUS_KEY = "properties_status"
+        const val SORT_KEY = "properties_sort"
         const val FORM_KEY = "property_form"
         const val FORM_VISIBLE_KEY = "property_form_visible"
         const val EDITING_KEY = "property_editing_local_id"

@@ -77,7 +77,9 @@ fun LeasesScreen(viewModel: LeasesViewModel = hiltViewModel()) {
     } else {
         LeaseListScreen(
             state = state,
-            onActiveOnlyChange = viewModel::onActiveOnlyChange,
+            onActiveFilterChange = viewModel::onActiveFilterChange,
+            onSortOrderChange = viewModel::onSortOrderChange,
+            onClearFilters = viewModel::clearFilters,
             onCreate = viewModel::openCreateForm,
             onOpen = viewModel::openEditForm,
             onRetry = viewModel::retryConflict,
@@ -89,7 +91,9 @@ fun LeasesScreen(viewModel: LeasesViewModel = hiltViewModel()) {
 @Composable
 private fun LeaseListScreen(
     state: LeasesUiState,
-    onActiveOnlyChange: (Boolean) -> Unit,
+    onActiveFilterChange: (LeaseStatusFilter) -> Unit,
+    onSortOrderChange: (LeaseSortOrder) -> Unit,
+    onClearFilters: () -> Unit,
     onCreate: () -> Unit,
     onOpen: (Lease) -> Unit,
     onRetry: (String) -> Unit,
@@ -100,11 +104,34 @@ private fun LeaseListScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        FilterChip(
-            selected = state.activeOnly,
-            onClick = { onActiveOnlyChange(!state.activeOnly) },
-            label = { Text(stringResource(R.string.leases_active_only)) },
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            LeaseStatusFilter.entries.forEach { filter ->
+                FilterChip(
+                    selected = state.activeFilter == filter,
+                    onClick = { onActiveFilterChange(filter) },
+                    label = { Text(leaseStatusFilterLabel(filter)) },
+                )
+            }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            LeaseSortOrder.entries.forEach { order ->
+                FilterChip(
+                    selected = state.sortOrder == order,
+                    onClick = { onSortOrderChange(order) },
+                    label = { Text(leaseSortLabel(order)) },
+                )
+            }
+        }
         if (state.canWrite) {
             Button(onClick = onCreate, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.lease_new))
@@ -125,10 +152,25 @@ private fun LeaseListScreen(
                     .semantics { contentDescription = loadingDescription },
             )
         } else if (state.leases.isEmpty()) {
-            Text(
-                text = stringResource(R.string.leases_empty),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(
+                        if (state.hasAnyData) R.string.leases_empty else R.string.leases_empty_no_data,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (state.hasAnyData) {
+                    if (state.hasActiveFilters) {
+                        TextButton(onClick = onClearFilters) {
+                            Text(stringResource(R.string.leases_clear_filters))
+                        }
+                    }
+                } else if (state.canWrite) {
+                    Button(onClick = onCreate) {
+                        Text(stringResource(R.string.lease_new))
+                    }
+                }
+            }
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -201,6 +243,24 @@ private fun LeaseCard(
         }
     }
 }
+
+@Composable
+private fun leaseStatusFilterLabel(filter: LeaseStatusFilter): String = stringResource(
+    when (filter) {
+        LeaseStatusFilter.ALL -> R.string.leases_filter_all
+        LeaseStatusFilter.ACTIVE -> R.string.leases_active_only
+        LeaseStatusFilter.INACTIVE -> R.string.leases_filter_inactive
+    },
+)
+
+@Composable
+private fun leaseSortLabel(order: LeaseSortOrder): String = stringResource(
+    when (order) {
+        LeaseSortOrder.NAME_ASC -> R.string.sort_name_asc
+        LeaseSortOrder.NAME_DESC -> R.string.sort_name_desc
+        LeaseSortOrder.TERMS_DESC -> R.string.sort_terms_desc
+    },
+)
 
 private enum class LeaseFormSection(val titleRes: Int, val defaultExpanded: Boolean) {
     GENERAL(R.string.lease_section_general, true),

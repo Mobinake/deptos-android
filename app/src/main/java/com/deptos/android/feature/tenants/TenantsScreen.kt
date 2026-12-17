@@ -124,6 +124,8 @@ fun TenantsScreen(
             state = state,
             onQueryChange = viewModel::onQueryChange,
             onStatusChange = viewModel::onStatusFilterChange,
+            onSortChange = viewModel::onSortOrderChange,
+            onClearFilters = viewModel::clearFilters,
             onCreate = viewModel::openCreateForm,
             onOpen = viewModel::openDetail,
             onRetry = viewModel::retryConflict,
@@ -138,6 +140,8 @@ private fun TenantListScreen(
     state: TenantsUiState,
     onQueryChange: (String) -> Unit,
     onStatusChange: (TenantStatus?) -> Unit,
+    onSortChange: (TenantSortOrder) -> Unit,
+    onClearFilters: () -> Unit,
     onCreate: () -> Unit,
     onOpen: (String) -> Unit,
     onRetry: (String) -> Unit,
@@ -175,6 +179,20 @@ private fun TenantListScreen(
                 )
             }
         }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            TenantSortOrder.entries.forEach { order ->
+                FilterChip(
+                    selected = state.sortOrder == order,
+                    onClick = { onSortChange(order) },
+                    label = { Text(tenantSortLabel(order)) },
+                )
+            }
+        }
         if (state.canWrite) {
             Button(onClick = onCreate, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.tenant_new))
@@ -200,10 +218,25 @@ private fun TenantListScreen(
                     .semantics { contentDescription = loadingDescription },
             )
         } else if (state.tenants.isEmpty()) {
-            Text(
-                text = stringResource(R.string.tenants_empty),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(
+                        if (state.hasAnyData) R.string.tenants_empty else R.string.tenants_empty_no_data,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (state.hasAnyData) {
+                    if (state.hasActiveFilters) {
+                        TextButton(onClick = onClearFilters) {
+                            Text(stringResource(R.string.tenants_clear_filters))
+                        }
+                    }
+                } else if (state.canWrite) {
+                    Button(onClick = onCreate) {
+                        Text(stringResource(R.string.tenant_new))
+                    }
+                }
+            }
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -222,6 +255,15 @@ private fun TenantListScreen(
         }
     }
 }
+
+@Composable
+private fun tenantSortLabel(order: TenantSortOrder): String = stringResource(
+    when (order) {
+        TenantSortOrder.NAME_ASC -> R.string.sort_name_asc
+        TenantSortOrder.NAME_DESC -> R.string.sort_name_desc
+        TenantSortOrder.END_DATE_ASC -> R.string.sort_end_date_asc
+    },
+)
 
 @Composable
 private fun TenantCard(

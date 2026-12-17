@@ -124,6 +124,75 @@ class SearchViewModelTest {
     }
 
     @Test
+    fun `limpiar consulta cancela busqueda remota y vuelve al estado inicial`() = runTest {
+        val repository = FakeSearchRepository().apply {
+            remoteResult = Result.success(
+                SearchResults(properties = listOf(sampleProperty(localId = "rp", name = "Remoto"))),
+            )
+        }
+        val vm = viewModel(repository)
+
+        vm.onQueryChange("depto")
+        vm.submitSearch()
+        assertTrue(vm.uiState.value.isRemote)
+
+        vm.clearQuery()
+
+        val state = vm.uiState.value
+        assertEquals("", state.query)
+        assertNull(state.remoteResults)
+        assertFalse(state.loadingRemote)
+        assertNull(state.error)
+        assertEquals("", repository.observedQueries.last())
+    }
+
+    @Test
+    fun `chip de categoria filtra resultados visibles y persiste`() = runTest {
+        val local = SearchResults(
+            properties = listOf(sampleProperty(localId = "p1")),
+            leases = listOf(sampleLease(localId = "l1")),
+            tenants = listOf(sampleTenant(localId = "t1")),
+        )
+        val repository = FakeSearchRepository(initialLocal = local)
+        val handle = SavedStateHandle()
+        val vm = viewModel(repository, handle)
+
+        vm.onQueryChange("cen")
+        vm.onCategoryChange(SearchCategory.TENANTS)
+
+        val filtered = vm.uiState.value.visibleResults
+        assertTrue(filtered.properties.isEmpty())
+        assertTrue(filtered.leases.isEmpty())
+        assertEquals(listOf("t1"), filtered.tenants.map { it.localId })
+        assertEquals("TENANTS", handle.get<String>("search_category"))
+
+        val recreated = viewModel(repository, handle)
+        assertEquals(SearchCategory.TENANTS, recreated.uiState.value.category)
+
+        recreated.onCategoryChange(SearchCategory.ALL)
+        assertEquals(local, recreated.uiState.value.visibleResults)
+    }
+
+    @Test
+    fun `guardar busquedas recientes deduplica y persiste`() = runTest {
+        val repository = FakeSearchRepository()
+        val handle = SavedStateHandle()
+        val vm = viewModel(repository, handle)
+
+        vm.onQueryChange("depto")
+        vm.submitSearch()
+        vm.onQueryChange("casa")
+        vm.submitSearch()
+        vm.onQueryChange("DEPTO")
+        vm.submitSearch()
+
+        assertEquals(listOf("DEPTO", "casa"), vm.uiState.value.recentQueries)
+
+        val recreated = viewModel(repository, handle)
+        assertEquals(listOf("DEPTO", "casa"), recreated.uiState.value.recentQueries)
+    }
+
+    @Test
     fun `una nueva consulta cancela la busqueda remota anterior`() = runTest {
         val gate = CompletableDeferred<Unit>()
         val repository = FakeSearchRepository().apply {
