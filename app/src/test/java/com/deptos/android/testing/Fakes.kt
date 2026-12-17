@@ -332,8 +332,14 @@ fun sampleOrganization(
     timezone = "America/Asuncion",
 )
 
+fun freshOrganization(
+    id: Int = 10,
+    name: String = TestData.realmName,
+): Organization = Organization(id = id, name = name)
+
 class FakeRealmRepository(
     var organization: Organization = sampleOrganization(),
+    var refreshResult: Result<Organization>? = null,
     var updateResult: Result<Organization>? = null,
     var membersResult: Result<List<OrganizationMember>> = Result.success(emptyList()),
     var addMemberResult: Result<OrganizationMember>? = null,
@@ -349,6 +355,11 @@ class FakeRealmRepository(
 
     override suspend fun refresh(): Result<Organization> {
         refreshCalls += 1
+        val configuredResult = refreshResult
+        if (configuredResult != null) {
+            configuredResult.getOrNull()?.let { flow.value = it }
+            return configuredResult
+        }
         flow.value = organization
         return Result.success(organization)
     }

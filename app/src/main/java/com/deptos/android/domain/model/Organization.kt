@@ -47,6 +47,16 @@ data class Organization(
     val locale: String = DEFAULT_LOCALE,
     val timezone: String = DEFAULT_TIMEZONE,
 ) {
+    val hasConfiguredData: Boolean
+        get() = companyInfo.hasData() ||
+            address.hasData() ||
+            contact?.hasData() == true ||
+            bankInfo.hasData() ||
+            currency != DEFAULT_CURRENCY ||
+            currencySymbol != DEFAULT_CURRENCY_SYMBOL ||
+            locale != DEFAULT_LOCALE ||
+            timezone != DEFAULT_TIMEZONE
+
     companion object {
         const val DEFAULT_CURRENCY = "PYG"
         const val DEFAULT_CURRENCY_SYMBOL = "₲"
@@ -86,3 +96,15 @@ data class NewMember(
     val lastname: String,
     val password: String,
 )
+
+private fun CompanyInfo.hasData(): Boolean =
+    listOf(legalName, taxId, legalStructure, capital, representative, manager).any { it.isNotBlank() }
+
+private fun Address.hasData(): Boolean =
+    listOf(street1, street2, zipCode, city, state, country).any { it.isNotBlank() }
+
+private fun OrganizationContact.hasData(): Boolean =
+    listOf(name, email, phone1, phone2).any { it.isNotBlank() }
+
+private fun BankInfo.hasData(): Boolean =
+    listOf(name, accountName, iban, bic, accountNumber, branch).any { it.isNotBlank() }

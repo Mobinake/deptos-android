@@ -21,11 +21,15 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -38,12 +42,18 @@ fun OnboardingScreen(
     viewModel: OrganizationViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    var showNextStep by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(state.saved) {
         if (state.saved) {
             viewModel.consumeSaved()
-            onCompleted()
+            showNextStep = true
         }
+    }
+
+    if (showNextStep) {
+        OnboardingNextStep(onContinue = onCompleted)
+        return
     }
 
     OrganizationFormContent(
@@ -53,6 +63,7 @@ fun OnboardingScreen(
         modifier = Modifier
             .fillMaxSize()
             .safeDrawingPadding(),
+        compact = true,
         header = {
             Text(
                 text = stringResource(R.string.onboarding_title),
@@ -60,15 +71,43 @@ fun OnboardingScreen(
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
-                text = stringResource(R.string.onboarding_subtitle),
+                text = stringResource(R.string.onboarding_intro),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         },
         secondaryLabel = stringResource(R.string.onboarding_skip),
-        onSecondary = onCompleted,
+        onSecondary = { showNextStep = true },
         primaryLabel = stringResource(R.string.onboarding_save),
     )
+}
+
+@Composable
+private fun OnboardingNextStep(onContinue: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .safeDrawingPadding()
+            .padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = stringResource(R.string.onboarding_done_title),
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+        )
+        Text(
+            text = stringResource(R.string.onboarding_done_body),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        Button(onClick = onContinue, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.onboarding_continue))
+        }
+    }
 }
 
 @Composable
@@ -101,9 +140,11 @@ fun OrganizationFormContent(
     primaryLabel: String = stringResource(R.string.org_save),
     secondaryLabel: String? = null,
     onSecondary: (() -> Unit)? = null,
+    compact: Boolean = false,
 ) {
     val form = state.form
     val enabled = state.canEdit && !state.saving && !state.loading
+    var optionalExpanded by rememberSaveable { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -118,188 +159,390 @@ fun OrganizationFormContent(
             CircularProgressIndicator(modifier = Modifier.padding(top = 12.dp))
         }
 
-        SectionTitle(stringResource(R.string.section_general))
-        Field(
-            value = form.name,
-            label = stringResource(R.string.org_name),
-            enabled = enabled,
-            onChange = { onFormChange(form.copy(name = it)) },
-        )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(
-                checked = form.isCompany,
-                onCheckedChange = { onFormChange(form.copy(isCompany = it)) },
+        if (compact) {
+            SectionTitle(stringResource(R.string.section_essentials))
+            Field(
+                value = form.name,
+                label = stringResource(R.string.org_name),
                 enabled = enabled,
+                onChange = { onFormChange(form.copy(name = it)) },
             )
-            Text(stringResource(R.string.org_is_company))
+            Field(
+                value = form.currency,
+                label = stringResource(R.string.org_currency),
+                enabled = enabled,
+                onChange = { onFormChange(form.copy(currency = it)) },
+            )
+            Field(
+                value = form.country,
+                label = stringResource(R.string.org_country),
+                enabled = enabled,
+                onChange = { onFormChange(form.copy(country = it)) },
+            )
+            Field(
+                value = form.contactEmail,
+                label = stringResource(R.string.org_contact_email),
+                enabled = enabled,
+                keyboardType = KeyboardType.Email,
+                onChange = { onFormChange(form.copy(contactEmail = it)) },
+            )
+            TextButton(
+                onClick = { optionalExpanded = !optionalExpanded },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    stringResource(
+                        if (optionalExpanded) {
+                            R.string.onboarding_optional_hide
+                        } else {
+                            R.string.onboarding_optional_show
+                        },
+                    ),
+                )
+            }
+            if (optionalExpanded) {
+                SectionTitle(stringResource(R.string.section_general))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        checked = form.isCompany,
+                        onCheckedChange = { onFormChange(form.copy(isCompany = it)) },
+                        enabled = enabled,
+                    )
+                    Text(stringResource(R.string.org_is_company))
+                }
+                Field(
+                    value = form.legalName,
+                    label = stringResource(R.string.org_legal_name),
+                    enabled = enabled,
+                    onChange = { onFormChange(form.copy(legalName = it)) },
+                )
+                Field(
+                    value = form.taxId,
+                    label = stringResource(R.string.org_tax_id),
+                    enabled = enabled,
+                    onChange = { onFormChange(form.copy(taxId = it)) },
+                )
+                Field(
+                    value = form.legalStructure,
+                    label = stringResource(R.string.org_legal_structure),
+                    enabled = enabled,
+                    onChange = { onFormChange(form.copy(legalStructure = it)) },
+                )
+                Field(
+                    value = form.capital,
+                    label = stringResource(R.string.org_capital),
+                    enabled = enabled,
+                    onChange = { onFormChange(form.copy(capital = it)) },
+                )
+                Field(
+                    value = form.representative,
+                    label = stringResource(R.string.org_representative),
+                    enabled = enabled,
+                    onChange = { onFormChange(form.copy(representative = it)) },
+                )
+                Field(
+                    value = form.manager,
+                    label = stringResource(R.string.org_manager),
+                    enabled = enabled,
+                    onChange = { onFormChange(form.copy(manager = it)) },
+                )
+
+                SectionTitle(stringResource(R.string.section_address))
+                Field(
+                    value = form.street1,
+                    label = stringResource(R.string.org_street1),
+                    enabled = enabled,
+                    onChange = { onFormChange(form.copy(street1 = it)) },
+                )
+                Field(
+                    value = form.street2,
+                    label = stringResource(R.string.org_street2),
+                    enabled = enabled,
+                    onChange = { onFormChange(form.copy(street2 = it)) },
+                )
+                Field(
+                    value = form.zipCode,
+                    label = stringResource(R.string.org_zip),
+                    enabled = enabled,
+                    onChange = { onFormChange(form.copy(zipCode = it)) },
+                )
+                Field(
+                    value = form.city,
+                    label = stringResource(R.string.org_city),
+                    enabled = enabled,
+                    onChange = { onFormChange(form.copy(city = it)) },
+                )
+                Field(
+                    value = form.state,
+                    label = stringResource(R.string.org_state),
+                    enabled = enabled,
+                    onChange = { onFormChange(form.copy(state = it)) },
+                )
+
+                SectionTitle(stringResource(R.string.section_contact))
+                Field(
+                    value = form.contactName,
+                    label = stringResource(R.string.org_contact_name),
+                    enabled = enabled,
+                    onChange = { onFormChange(form.copy(contactName = it)) },
+                )
+                Field(
+                    value = form.contactPhone,
+                    label = stringResource(R.string.org_contact_phone),
+                    enabled = enabled,
+                    keyboardType = KeyboardType.Phone,
+                    onChange = { onFormChange(form.copy(contactPhone = it)) },
+                )
+                Field(
+                    value = form.contactPhone2,
+                    label = stringResource(R.string.org_contact_phone2),
+                    enabled = enabled,
+                    keyboardType = KeyboardType.Phone,
+                    onChange = { onFormChange(form.copy(contactPhone2 = it)) },
+                )
+
+                SectionTitle(stringResource(R.string.section_bank))
+                Field(
+                    value = form.bankName,
+                    label = stringResource(R.string.org_bank_name),
+                    enabled = enabled,
+                    onChange = { onFormChange(form.copy(bankName = it)) },
+                )
+                Field(
+                    value = form.bankAccountName,
+                    label = stringResource(R.string.org_bank_account_name),
+                    enabled = enabled,
+                    onChange = { onFormChange(form.copy(bankAccountName = it)) },
+                )
+                Field(
+                    value = form.bankAccountNumber,
+                    label = stringResource(R.string.org_bank_account_number),
+                    enabled = enabled,
+                    onChange = { onFormChange(form.copy(bankAccountNumber = it)) },
+                )
+                Field(
+                    value = form.bankIban,
+                    label = stringResource(R.string.org_bank_iban),
+                    enabled = enabled,
+                    onChange = { onFormChange(form.copy(bankIban = it)) },
+                )
+                Field(
+                    value = form.bankBic,
+                    label = stringResource(R.string.org_bank_bic),
+                    enabled = enabled,
+                    onChange = { onFormChange(form.copy(bankBic = it)) },
+                )
+                Field(
+                    value = form.bankBranch,
+                    label = stringResource(R.string.org_bank_branch),
+                    enabled = enabled,
+                    onChange = { onFormChange(form.copy(bankBranch = it)) },
+                )
+
+                SectionTitle(stringResource(R.string.section_regional))
+                Field(
+                    value = form.currencySymbol,
+                    label = stringResource(R.string.org_currency_symbol),
+                    enabled = enabled,
+                    onChange = { onFormChange(form.copy(currencySymbol = it)) },
+                )
+                Field(
+                    value = form.locale,
+                    label = stringResource(R.string.org_locale),
+                    enabled = enabled,
+                    onChange = { onFormChange(form.copy(locale = it)) },
+                )
+                Field(
+                    value = form.timezone,
+                    label = stringResource(R.string.org_timezone),
+                    enabled = enabled,
+                    onChange = { onFormChange(form.copy(timezone = it)) },
+                )
+            }
+        } else {
+            SectionTitle(stringResource(R.string.section_general))
+            Field(
+                value = form.name,
+                label = stringResource(R.string.org_name),
+                enabled = enabled,
+                onChange = { onFormChange(form.copy(name = it)) },
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(
+                    checked = form.isCompany,
+                    onCheckedChange = { onFormChange(form.copy(isCompany = it)) },
+                    enabled = enabled,
+                )
+                Text(stringResource(R.string.org_is_company))
+            }
+            Field(
+                value = form.legalName,
+                label = stringResource(R.string.org_legal_name),
+                enabled = enabled,
+                onChange = { onFormChange(form.copy(legalName = it)) },
+            )
+            Field(
+                value = form.taxId,
+                label = stringResource(R.string.org_tax_id),
+                enabled = enabled,
+                onChange = { onFormChange(form.copy(taxId = it)) },
+            )
+            Field(
+                value = form.legalStructure,
+                label = stringResource(R.string.org_legal_structure),
+                enabled = enabled,
+                onChange = { onFormChange(form.copy(legalStructure = it)) },
+            )
+            Field(
+                value = form.capital,
+                label = stringResource(R.string.org_capital),
+                enabled = enabled,
+                onChange = { onFormChange(form.copy(capital = it)) },
+            )
+            Field(
+                value = form.representative,
+                label = stringResource(R.string.org_representative),
+                enabled = enabled,
+                onChange = { onFormChange(form.copy(representative = it)) },
+            )
+            Field(
+                value = form.manager,
+                label = stringResource(R.string.org_manager),
+                enabled = enabled,
+                onChange = { onFormChange(form.copy(manager = it)) },
+            )
+
+            SectionTitle(stringResource(R.string.section_address))
+            Field(
+                value = form.street1,
+                label = stringResource(R.string.org_street1),
+                enabled = enabled,
+                onChange = { onFormChange(form.copy(street1 = it)) },
+            )
+            Field(
+                value = form.street2,
+                label = stringResource(R.string.org_street2),
+                enabled = enabled,
+                onChange = { onFormChange(form.copy(street2 = it)) },
+            )
+            Field(
+                value = form.zipCode,
+                label = stringResource(R.string.org_zip),
+                enabled = enabled,
+                onChange = { onFormChange(form.copy(zipCode = it)) },
+            )
+            Field(
+                value = form.city,
+                label = stringResource(R.string.org_city),
+                enabled = enabled,
+                onChange = { onFormChange(form.copy(city = it)) },
+            )
+            Field(
+                value = form.state,
+                label = stringResource(R.string.org_state),
+                enabled = enabled,
+                onChange = { onFormChange(form.copy(state = it)) },
+            )
+            Field(
+                value = form.country,
+                label = stringResource(R.string.org_country),
+                enabled = enabled,
+                onChange = { onFormChange(form.copy(country = it)) },
+            )
+
+            SectionTitle(stringResource(R.string.section_contact))
+            Field(
+                value = form.contactName,
+                label = stringResource(R.string.org_contact_name),
+                enabled = enabled,
+                onChange = { onFormChange(form.copy(contactName = it)) },
+            )
+            Field(
+                value = form.contactEmail,
+                label = stringResource(R.string.org_contact_email),
+                enabled = enabled,
+                keyboardType = KeyboardType.Email,
+                onChange = { onFormChange(form.copy(contactEmail = it)) },
+            )
+            Field(
+                value = form.contactPhone,
+                label = stringResource(R.string.org_contact_phone),
+                enabled = enabled,
+                keyboardType = KeyboardType.Phone,
+                onChange = { onFormChange(form.copy(contactPhone = it)) },
+            )
+            Field(
+                value = form.contactPhone2,
+                label = stringResource(R.string.org_contact_phone2),
+                enabled = enabled,
+                keyboardType = KeyboardType.Phone,
+                onChange = { onFormChange(form.copy(contactPhone2 = it)) },
+            )
+
+            SectionTitle(stringResource(R.string.section_bank))
+            Field(
+                value = form.bankName,
+                label = stringResource(R.string.org_bank_name),
+                enabled = enabled,
+                onChange = { onFormChange(form.copy(bankName = it)) },
+            )
+            Field(
+                value = form.bankAccountName,
+                label = stringResource(R.string.org_bank_account_name),
+                enabled = enabled,
+                onChange = { onFormChange(form.copy(bankAccountName = it)) },
+            )
+            Field(
+                value = form.bankAccountNumber,
+                label = stringResource(R.string.org_bank_account_number),
+                enabled = enabled,
+                onChange = { onFormChange(form.copy(bankAccountNumber = it)) },
+            )
+            Field(
+                value = form.bankIban,
+                label = stringResource(R.string.org_bank_iban),
+                enabled = enabled,
+                onChange = { onFormChange(form.copy(bankIban = it)) },
+            )
+            Field(
+                value = form.bankBic,
+                label = stringResource(R.string.org_bank_bic),
+                enabled = enabled,
+                onChange = { onFormChange(form.copy(bankBic = it)) },
+            )
+            Field(
+                value = form.bankBranch,
+                label = stringResource(R.string.org_bank_branch),
+                enabled = enabled,
+                onChange = { onFormChange(form.copy(bankBranch = it)) },
+            )
+
+            SectionTitle(stringResource(R.string.section_regional))
+            Field(
+                value = form.currency,
+                label = stringResource(R.string.org_currency),
+                enabled = enabled,
+                onChange = { onFormChange(form.copy(currency = it)) },
+            )
+            Field(
+                value = form.currencySymbol,
+                label = stringResource(R.string.org_currency_symbol),
+                enabled = enabled,
+                onChange = { onFormChange(form.copy(currencySymbol = it)) },
+            )
+            Field(
+                value = form.locale,
+                label = stringResource(R.string.org_locale),
+                enabled = enabled,
+                onChange = { onFormChange(form.copy(locale = it)) },
+            )
+            Field(
+                value = form.timezone,
+                label = stringResource(R.string.org_timezone),
+                enabled = enabled,
+                onChange = { onFormChange(form.copy(timezone = it)) },
+            )
         }
-        Field(
-            value = form.legalName,
-            label = stringResource(R.string.org_legal_name),
-            enabled = enabled,
-            onChange = { onFormChange(form.copy(legalName = it)) },
-        )
-        Field(
-            value = form.taxId,
-            label = stringResource(R.string.org_tax_id),
-            enabled = enabled,
-            onChange = { onFormChange(form.copy(taxId = it)) },
-        )
-        Field(
-            value = form.legalStructure,
-            label = stringResource(R.string.org_legal_structure),
-            enabled = enabled,
-            onChange = { onFormChange(form.copy(legalStructure = it)) },
-        )
-        Field(
-            value = form.capital,
-            label = stringResource(R.string.org_capital),
-            enabled = enabled,
-            onChange = { onFormChange(form.copy(capital = it)) },
-        )
-        Field(
-            value = form.representative,
-            label = stringResource(R.string.org_representative),
-            enabled = enabled,
-            onChange = { onFormChange(form.copy(representative = it)) },
-        )
-        Field(
-            value = form.manager,
-            label = stringResource(R.string.org_manager),
-            enabled = enabled,
-            onChange = { onFormChange(form.copy(manager = it)) },
-        )
-
-        SectionTitle(stringResource(R.string.section_address))
-        Field(
-            value = form.street1,
-            label = stringResource(R.string.org_street1),
-            enabled = enabled,
-            onChange = { onFormChange(form.copy(street1 = it)) },
-        )
-        Field(
-            value = form.street2,
-            label = stringResource(R.string.org_street2),
-            enabled = enabled,
-            onChange = { onFormChange(form.copy(street2 = it)) },
-        )
-        Field(
-            value = form.zipCode,
-            label = stringResource(R.string.org_zip),
-            enabled = enabled,
-            onChange = { onFormChange(form.copy(zipCode = it)) },
-        )
-        Field(
-            value = form.city,
-            label = stringResource(R.string.org_city),
-            enabled = enabled,
-            onChange = { onFormChange(form.copy(city = it)) },
-        )
-        Field(
-            value = form.state,
-            label = stringResource(R.string.org_state),
-            enabled = enabled,
-            onChange = { onFormChange(form.copy(state = it)) },
-        )
-        Field(
-            value = form.country,
-            label = stringResource(R.string.org_country),
-            enabled = enabled,
-            onChange = { onFormChange(form.copy(country = it)) },
-        )
-
-        SectionTitle(stringResource(R.string.section_contact))
-        Field(
-            value = form.contactName,
-            label = stringResource(R.string.org_contact_name),
-            enabled = enabled,
-            onChange = { onFormChange(form.copy(contactName = it)) },
-        )
-        Field(
-            value = form.contactEmail,
-            label = stringResource(R.string.org_contact_email),
-            enabled = enabled,
-            keyboardType = KeyboardType.Email,
-            onChange = { onFormChange(form.copy(contactEmail = it)) },
-        )
-        Field(
-            value = form.contactPhone,
-            label = stringResource(R.string.org_contact_phone),
-            enabled = enabled,
-            keyboardType = KeyboardType.Phone,
-            onChange = { onFormChange(form.copy(contactPhone = it)) },
-        )
-        Field(
-            value = form.contactPhone2,
-            label = stringResource(R.string.org_contact_phone2),
-            enabled = enabled,
-            keyboardType = KeyboardType.Phone,
-            onChange = { onFormChange(form.copy(contactPhone2 = it)) },
-        )
-
-        SectionTitle(stringResource(R.string.section_bank))
-        Field(
-            value = form.bankName,
-            label = stringResource(R.string.org_bank_name),
-            enabled = enabled,
-            onChange = { onFormChange(form.copy(bankName = it)) },
-        )
-        Field(
-            value = form.bankAccountName,
-            label = stringResource(R.string.org_bank_account_name),
-            enabled = enabled,
-            onChange = { onFormChange(form.copy(bankAccountName = it)) },
-        )
-        Field(
-            value = form.bankAccountNumber,
-            label = stringResource(R.string.org_bank_account_number),
-            enabled = enabled,
-            onChange = { onFormChange(form.copy(bankAccountNumber = it)) },
-        )
-        Field(
-            value = form.bankIban,
-            label = stringResource(R.string.org_bank_iban),
-            enabled = enabled,
-            onChange = { onFormChange(form.copy(bankIban = it)) },
-        )
-        Field(
-            value = form.bankBic,
-            label = stringResource(R.string.org_bank_bic),
-            enabled = enabled,
-            onChange = { onFormChange(form.copy(bankBic = it)) },
-        )
-        Field(
-            value = form.bankBranch,
-            label = stringResource(R.string.org_bank_branch),
-            enabled = enabled,
-            onChange = { onFormChange(form.copy(bankBranch = it)) },
-        )
-
-        SectionTitle(stringResource(R.string.section_regional))
-        Field(
-            value = form.currency,
-            label = stringResource(R.string.org_currency),
-            enabled = enabled,
-            onChange = { onFormChange(form.copy(currency = it)) },
-        )
-        Field(
-            value = form.currencySymbol,
-            label = stringResource(R.string.org_currency_symbol),
-            enabled = enabled,
-            onChange = { onFormChange(form.copy(currencySymbol = it)) },
-        )
-        Field(
-            value = form.locale,
-            label = stringResource(R.string.org_locale),
-            enabled = enabled,
-            onChange = { onFormChange(form.copy(locale = it)) },
-        )
-        Field(
-            value = form.timezone,
-            label = stringResource(R.string.org_timezone),
-            enabled = enabled,
-            onChange = { onFormChange(form.copy(timezone = it)) },
-        )
 
         state.error?.let { error ->
             Text(text = error.messageText(), color = MaterialTheme.colorScheme.error)
