@@ -66,6 +66,7 @@ import com.deptos.android.domain.model.RentLineSource
 import com.deptos.android.domain.model.RentMonthTotals
 import com.deptos.android.domain.model.RentStatus
 import com.deptos.android.domain.model.RentSummary
+import com.deptos.android.ui.DatePickerField
 import com.deptos.android.ui.label
 import com.deptos.android.ui.messageText
 import java.math.BigDecimal
@@ -374,7 +375,7 @@ private fun PeriodPickerDialog(
                             FilterChip(
                                 selected = selectedMonth == monthValue,
                                 onClick = { selectedMonth = monthValue },
-                                label = { Text(String.format(Locale.US, "%02d", monthValue)) },
+                                label = { Text(shortMonthLabel(monthValue)) },
                                 modifier = Modifier.weight(1f),
                             )
                         }
@@ -1071,19 +1072,16 @@ private fun RecordPaymentDialog(
                         Text(stringResource(R.string.rent_payment_fill_remaining))
                     }
                 }
-                OutlinedTextField(
+                DatePickerField(
                     value = state.paymentDate,
-                    onValueChange = onDateChange,
-                    label = { Text(stringResource(R.string.rent_payment_date)) },
+                    label = stringResource(R.string.rent_payment_date),
                     enabled = enabled,
-                    singleLine = true,
-                    isError = state.paymentDateError,
-                    supportingText = if (state.paymentDateError) {
-                        { Text(stringResource(R.string.rent_payment_error_date)) }
+                    error = if (state.paymentDateError) {
+                        stringResource(R.string.rent_payment_error_date)
                     } else {
                         null
                     },
-                    modifier = Modifier.fillMaxWidth(),
+                    onChange = onDateChange,
                 )
                 Text(
                     text = stringResource(R.string.rent_payment_type),

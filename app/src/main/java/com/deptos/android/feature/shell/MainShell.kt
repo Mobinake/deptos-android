@@ -219,6 +219,24 @@ fun MainShell(user: UserAccount) {
                             } else {
                                 null
                             },
+                            onOpenLeases = if (user.hasPermission(Permissions.LEASE_VIEW)) {
+                                {
+                                    navController.navigate(LeasesRoute()) {
+                                        launchSingleTop = true
+                                    }
+                                }
+                            } else {
+                                null
+                            },
+                            onOpenProperties = if (user.hasPermission(Permissions.PROPERTY_VIEW)) {
+                                {
+                                    navController.navigate(PropertiesRoute()) {
+                                        launchSingleTop = true
+                                    }
+                                }
+                            } else {
+                                null
+                            },
                         )
                     } else {
                         ForbiddenScreen()

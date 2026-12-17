@@ -25,6 +25,7 @@ import com.deptos.android.testing.sampleOrganization
 import com.deptos.android.testing.sampleRentDetail
 import com.deptos.android.testing.sampleRentSummary
 import java.math.BigDecimal
+import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -565,5 +566,41 @@ class RentsViewModelTest {
         vm.openAdjustmentsDialog()
         assertFalse(vm.uiState.value.adjustmentsDialogVisible)
         assertTrue(repository.adjustedRents.isEmpty())
+    }
+
+    @Test
+    fun `meses del selector usan abreviaturas de enero a diciembre`() {
+        val expected = listOf(
+            "Ene", "Feb", "Mar", "Abr", "May", "Jun",
+            "Jul", "Ago", "Sep", "Oct", "Nov", "Dic",
+        )
+
+        assertEquals(expected, (1..12).map(::shortMonthLabel))
+        assertEquals("13", shortMonthLabel(13))
+    }
+
+    @Test
+    fun `el dialogo de pago prellena la fecha actual`() = runTest {
+        val detail = sampleRentDetail(
+            id = 205,
+            tenantId = 35,
+            term = 2026120100L,
+            grandTotal = BigDecimal("1600000.00"),
+            payment = BigDecimal("0.00"),
+            remaining = BigDecimal("1600000.00"),
+            status = RentStatus.UNPAID,
+        )
+        val repository = FakeRentRepository(initialDetails = listOf(detail))
+        val vm = createViewModel(
+            repository = repository,
+            filterStorage = MemoryRentFilterStorage(RentPeriodFilter(2026, 12)),
+        )
+
+        assertEquals(LocalDate.now().toString(), vm.uiState.value.paymentDate)
+        vm.openDetail(35, 2026120100L)
+        vm.openPaymentDialog()
+
+        assertTrue(vm.uiState.value.paymentDialogVisible)
+        assertEquals(LocalDate.now().toString(), vm.uiState.value.paymentDate)
     }
 }

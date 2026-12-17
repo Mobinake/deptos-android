@@ -40,6 +40,14 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
+private val SHORT_MONTH_LABELS = listOf(
+    "Ene", "Feb", "Mar", "Abr", "May", "Jun",
+    "Jul", "Ago", "Sep", "Oct", "Nov", "Dic",
+)
+
+fun shortMonthLabel(month: Int): String =
+    SHORT_MONTH_LABELS.getOrNull(month - 1) ?: month.toString()
+
 @Serializable
 data class RentAdjustmentRow(
     val id: Long = 0L,

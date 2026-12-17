@@ -25,10 +25,14 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -68,17 +72,21 @@ import com.deptos.android.domain.model.Tenant
 import com.deptos.android.domain.model.TenantStatus
 import com.deptos.android.domain.model.TenantTerminationResult
 import com.deptos.android.ui.CollapsibleSection
+import com.deptos.android.ui.DatePickerField
 import com.deptos.android.ui.FormErrorScroller
 import com.deptos.android.ui.SyncStatusBadge
 import com.deptos.android.ui.label
 import com.deptos.android.ui.messageText
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.time.LocalDate
 
 @Composable
 fun TenantsScreen(
     viewModel: TenantsViewModel = hiltViewModel(),
     onOpenRents: ((Int) -> Unit)? = null,
+    onOpenLeases: (() -> Unit)? = null,
+    onOpenProperties: (() -> Unit)? = null,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     when {
@@ -89,6 +97,8 @@ fun TenantsScreen(
                 onSubmit = viewModel::submit,
                 onBack = viewModel::closeForm,
                 onClearError = viewModel::clearError,
+                onOpenLeases = onOpenLeases,
+                onOpenProperties = onOpenProperties,
             )
         }
         state.detailLocalId != null -> {
@@ -386,7 +396,11 @@ private fun TenantDetailScreen(
             Text(text = tenant.name, style = MaterialTheme.typography.headlineSmall)
             DetailRow(stringResource(R.string.tenant_status), tenant.status.label())
             DetailRow(stringResource(R.string.tenant_reference), tenant.reference.orEmpty())
-            DetailRow(stringResource(R.string.tenant_lease), tenant.leaseId.toString())
+            DetailRow(
+                stringResource(R.string.tenant_lease),
+                leaseNameForId(tenant.leaseId.toString(), state.leases)
+                    ?: stringResource(R.string.tenant_lease_unknown),
+            )
             DetailRow(stringResource(R.string.tenant_company), tenant.company.orEmpty())
             DetailRow(stringResource(R.string.tenant_manager), tenant.manager.orEmpty())
             DetailRow(stringResource(R.string.tenant_legal_form), tenant.legalForm.orEmpty())
@@ -753,19 +767,16 @@ private fun TerminateTenantDialog(
                         )
                     }
                 }
-                OutlinedTextField(
+                DatePickerField(
                     value = state.terminationDate,
-                    onValueChange = onDateChange,
-                    label = { Text(stringResource(R.string.tenant_terminate_date)) },
+                    label = stringResource(R.string.tenant_terminate_date),
                     enabled = enabled,
-                    singleLine = true,
-                    isError = state.terminationDateError,
-                    supportingText = if (state.terminationDateError) {
-                        { Text(stringResource(R.string.tenant_terminate_date_error)) }
+                    error = if (state.terminationDateError) {
+                        stringResource(R.string.tenant_terminate_date_error)
                     } else {
                         null
                     },
-                    modifier = Modifier.fillMaxWidth(),
+                    onChange = onDateChange,
                 )
                 OutlinedTextField(
                     value = state.terminationRefundAmount,
@@ -1067,7 +1078,7 @@ private fun DepositDialog(
 ) {
     var kind by rememberSaveable { mutableStateOf(SecurityDepositKind.ENTRY.wire) }
     var amount by rememberSaveable { mutableStateOf("") }
-    var date by rememberSaveable { mutableStateOf("") }
+    var date by rememberSaveable { mutableStateOf(LocalDate.now().toString()) }
     var paymentType by rememberSaveable { mutableStateOf(PaymentType.TRANSFER.wire) }
     var reference by rememberSaveable { mutableStateOf("") }
     AlertDialog(
@@ -1096,7 +1107,13 @@ private fun DepositDialog(
                 TenantField(amount, stringResource(R.string.tenant_deposit_amount), true, KeyboardType.Decimal) {
                     amount = it
                 }
-                TenantField(date, stringResource(R.string.tenant_deposit_date), true) { date = it }
+                DatePickerField(
+                    value = date,
+                    label = stringResource(R.string.tenant_deposit_date),
+                    enabled = !saving,
+                    modifier = Modifier.fillMaxWidth(),
+                    onChange = { date = it },
+                )
                 Text(stringResource(R.string.tenant_deposit_payment_type), style = MaterialTheme.typography.labelLarge)
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -1183,6 +1200,7 @@ private fun firstPropertyRentError(form: TenantForm): String? {
     return null
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TenantFormScreen(
     state: TenantsUiState,
@@ -1190,9 +1208,28 @@ private fun TenantFormScreen(
     onSubmit: () -> Unit,
     onBack: () -> Unit,
     onClearError: () -> Unit,
+    onOpenLeases: (() -> Unit)?,
+    onOpenProperties: (() -> Unit)?,
 ) {
     val form = state.form
     val enabled = state.canWrite && !state.saving && !state.deleting
+    val leaseOptions = state.leases.filter { it.serverId != null }
+    val propertyOptions = state.properties.filter { it.serverId != null }
+    val occupiedLabel = stringResource(R.string.property_status_occupied)
+    val vacantLabel = stringResource(R.string.property_status_vacant)
+    val leaseDropdownOptions = leaseOptions.map { lease ->
+        TenantDropdownOption(
+            id = lease.serverId.toString(),
+            label = lease.name,
+        )
+    }
+    val propertyDropdownOptions = propertyOptions.map { property ->
+        TenantDropdownOption(
+            id = property.serverId.toString(),
+            label = property.name,
+            supporting = if (property.status == Property.STATUS_OCCUPIED) occupiedLabel else vacantLabel,
+        )
+    }
     val initialForm = remember(state.editingLocalId) { state.form }
     var showDiscardDialog by rememberSaveable { mutableStateOf(false) }
     val hasChanges = form != initialForm
@@ -1387,21 +1424,21 @@ private fun TenantFormScreen(
             onToggle = { toggleSection(TenantFormSection.DATES) },
             hasError = state.datesError,
         ) {
-            TenantField(
+            DatePickerField(
                 value = form.beginDate,
                 label = stringResource(R.string.tenant_begin_date),
                 enabled = enabled,
-                imeAction = ImeAction.Next,
                 error = if (state.datesError) stringResource(R.string.tenant_error_dates) else null,
                 modifier = Modifier.bringIntoViewRequester(errorScroller.requester(KEY_TENANT_BEGIN_DATE)),
-            ) { onFormChange(form.copy(beginDate = it)) }
-            TenantField(
+                onChange = { onFormChange(form.copy(beginDate = it)) },
+            )
+            DatePickerField(
                 value = form.endDate,
                 label = stringResource(R.string.tenant_end_date),
                 enabled = enabled,
-                imeAction = ImeAction.Done,
                 error = if (state.datesError) stringResource(R.string.tenant_error_dates) else null,
-            ) { onFormChange(form.copy(endDate = it)) }
+                onChange = { onFormChange(form.copy(endDate = it)) },
+            )
         }
         CollapsibleSection(
             title = stringResource(R.string.tenant_section_lease),
@@ -1409,30 +1446,42 @@ private fun TenantFormScreen(
             onToggle = { toggleSection(TenantFormSection.LEASE) },
             hasError = state.leaseError,
         ) {
-            TenantField(
-                value = form.leaseId,
-                label = stringResource(R.string.tenant_lease),
-                enabled = enabled,
-                keyboardType = KeyboardType.Number,
-                imeAction = ImeAction.Done,
-                error = if (state.leaseError) stringResource(R.string.tenant_error_lease) else null,
-                modifier = Modifier.bringIntoViewRequester(errorScroller.requester(KEY_TENANT_LEASE_ID)),
-            ) { onFormChange(form.copy(leaseId = it)) }
-            if (state.leases.isNotEmpty()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+            if (leaseOptions.isEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewRequester(errorScroller.requester(KEY_TENANT_LEASE_ID)),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    state.leases.filter { it.serverId != null }.forEach { lease ->
-                        val leaseServerId = lease.serverId?.toString().orEmpty()
-                        FilterChip(
-                            selected = form.leaseId == leaseServerId,
-                            onClick = { onFormChange(form.copy(leaseId = leaseServerId)) },
-                            label = { Text(lease.name) },
-                            enabled = enabled,
-                        )
+                    if (state.leaseError) {
+                        ErrorText(stringResource(R.string.tenant_error_lease))
+                    }
+                    MutedText(stringResource(R.string.leases_empty_no_data))
+                    if (onOpenLeases != null) {
+                        OutlinedButton(onClick = onOpenLeases, enabled = enabled) {
+                            Text(stringResource(R.string.tenant_go_to_leases))
+                        }
                     }
                 }
+            } else {
+                TenantDropdownField(
+                    label = stringResource(R.string.tenant_lease),
+                    selectedId = form.leaseId,
+                    selectedFallback = if (form.leaseId.isBlank()) {
+                        ""
+                    } else {
+                        stringResource(R.string.tenant_lease_unknown)
+                    },
+                    options = leaseDropdownOptions,
+                    enabled = enabled,
+                    error = if (state.leaseError) stringResource(R.string.tenant_error_lease) else null,
+                    modifier = Modifier.bringIntoViewRequester(errorScroller.requester(KEY_TENANT_LEASE_ID)),
+                    onSelect = { id ->
+                        leaseOptions.firstOrNull { it.serverId.toString() == id }?.let { lease ->
+                            onFormChange(form.withLeaseSelection(lease))
+                        }
+                    },
+                )
             }
         }
         CollapsibleSection(
@@ -1603,62 +1652,54 @@ private fun TenantFormScreen(
             if (state.propertyRentError) {
                 ErrorText(stringResource(R.string.tenant_error_property_rent))
             }
+            if (propertyOptions.isEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewRequester(errorScroller.requester(KEY_TENANT_PROPERTY_ADD)),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    MutedText(stringResource(R.string.tenant_property_unavailable))
+                    if (onOpenProperties != null) {
+                        OutlinedButton(onClick = onOpenProperties, enabled = enabled) {
+                            Text(stringResource(R.string.tenant_go_to_properties))
+                        }
+                    }
+                }
+            }
             form.properties.forEachIndexed { index, property ->
                 val idError = state.propertiesError && property.hasIdError()
                 val rentError = state.propertyRentError && property.hasRentValueError()
                 val entryError = state.propertyRentError && property.hasEntryDateError()
                 val exitError = state.propertyRentError && property.hasExitDateError()
+                val selectedPropertyName = property.propertyId.toIntOrNull()?.let { id ->
+                    state.properties.firstOrNull { it.serverId == id }?.name
+                } ?: if (property.propertyId.isBlank()) {
+                    ""
+                } else {
+                    stringResource(R.string.tenant_property_label, property.propertyId.toIntOrNull() ?: 0)
+                }
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier.padding(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        TenantField(
-                            value = property.propertyId,
+                        TenantDropdownField(
                             label = stringResource(R.string.tenant_property_select),
-                            enabled = enabled,
-                            keyboardType = KeyboardType.Number,
-                            imeAction = ImeAction.Next,
+                            selectedId = property.propertyId,
+                            selectedFallback = selectedPropertyName,
+                            options = propertyDropdownOptions,
+                            enabled = enabled && propertyOptions.isNotEmpty(),
                             error = if (idError) stringResource(R.string.tenant_error_property_select) else null,
                             modifier = Modifier.bringIntoViewRequester(
                                 errorScroller.requester(tenantPropertyKey(index, "id")),
                             ),
-                        ) { value ->
-                            onFormChange(
-                                form.copy(
-                                    properties = form.properties.mapIndexed { i, item ->
-                                        if (i == index) item.copy(propertyId = value) else item
-                                    },
-                                ),
-                            )
-                        }
-                        val available = state.properties.filter { it.serverId != null }
-                        if (available.isEmpty()) {
-                            MutedText(stringResource(R.string.tenant_property_unavailable))
-                        } else {
-                            Row(
-                                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                available.forEach { option ->
-                                    val serverId = option.serverId.toString()
-                                    FilterChip(
-                                        selected = property.propertyId == serverId,
-                                        onClick = {
-                                            onFormChange(
-                                                form.copy(
-                                                    properties = form.properties.mapIndexed { i, item ->
-                                                        if (i == index) item.copy(propertyId = serverId) else item
-                                                    },
-                                                ),
-                                            )
-                                        },
-                                        label = { Text(option.name) },
-                                        enabled = enabled,
-                                    )
+                            onSelect = { id ->
+                                propertyOptions.firstOrNull { it.serverId.toString() == id }?.let { option ->
+                                    onFormChange(form.withPropertySelection(index, option))
                                 }
-                            }
-                        }
+                            },
+                        )
                         TenantField(
                             value = property.rent,
                             label = stringResource(R.string.tenant_property_rent),
@@ -1678,42 +1719,44 @@ private fun TenantFormScreen(
                                 ),
                             )
                         }
-                        TenantField(
+                        DatePickerField(
                             value = property.entryDate,
                             label = stringResource(R.string.tenant_property_entry_date),
                             enabled = enabled,
-                            imeAction = ImeAction.Next,
+                            clearable = true,
                             error = if (entryError) stringResource(R.string.tenant_error_date) else null,
                             modifier = Modifier.bringIntoViewRequester(
                                 errorScroller.requester(tenantPropertyKey(index, "entry")),
                             ),
-                        ) { value ->
-                            onFormChange(
-                                form.copy(
-                                    properties = form.properties.mapIndexed { i, item ->
-                                        if (i == index) item.copy(entryDate = value) else item
-                                    },
-                                ),
-                            )
-                        }
-                        TenantField(
+                            onChange = { value ->
+                                onFormChange(
+                                    form.copy(
+                                        properties = form.properties.mapIndexed { i, item ->
+                                            if (i == index) item.copy(entryDate = value) else item
+                                        },
+                                    ),
+                                )
+                            },
+                        )
+                        DatePickerField(
                             value = property.exitDate,
                             label = stringResource(R.string.tenant_property_exit_date),
                             enabled = enabled,
-                            imeAction = ImeAction.Next,
+                            clearable = true,
                             error = if (exitError) stringResource(R.string.tenant_error_date) else null,
                             modifier = Modifier.bringIntoViewRequester(
                                 errorScroller.requester(tenantPropertyKey(index, "exit")),
                             ),
-                        ) { value ->
-                            onFormChange(
-                                form.copy(
-                                    properties = form.properties.mapIndexed { i, item ->
-                                        if (i == index) item.copy(exitDate = value) else item
-                                    },
-                                ),
-                            )
-                        }
+                            onChange = { value ->
+                                onFormChange(
+                                    form.copy(
+                                        properties = form.properties.mapIndexed { i, item ->
+                                            if (i == index) item.copy(exitDate = value) else item
+                                        },
+                                    ),
+                                )
+                            },
+                        )
                         Text(
                             stringResource(R.string.tenant_property_expenses),
                             style = MaterialTheme.typography.labelLarge,
@@ -1776,58 +1819,60 @@ private fun TenantFormScreen(
                                         ),
                                     )
                                 }
-                                TenantField(
+                                DatePickerField(
                                     value = expense.beginDate,
                                     label = stringResource(R.string.tenant_expense_begin_date),
                                     enabled = enabled,
-                                    imeAction = ImeAction.Next,
+                                    clearable = true,
                                     error = if (beginError) stringResource(R.string.tenant_error_date) else null,
                                     modifier = Modifier.bringIntoViewRequester(
                                         errorScroller.requester(tenantExpenseKey(index, expenseIndex, "begin")),
                                     ),
-                                ) { v ->
-                                    onFormChange(
-                                        form.copy(
-                                            properties = form.properties.mapIndexed { i, item ->
-                                                if (i == index) {
-                                                    item.copy(
-                                                        expenses = item.expenses.mapIndexed { j, row ->
-                                                            if (j == expenseIndex) row.copy(beginDate = v) else row
-                                                        },
-                                                    )
-                                                } else {
-                                                    item
-                                                }
-                                            },
-                                        ),
-                                    )
-                                }
-                                TenantField(
+                                    onChange = { v ->
+                                        onFormChange(
+                                            form.copy(
+                                                properties = form.properties.mapIndexed { i, item ->
+                                                    if (i == index) {
+                                                        item.copy(
+                                                            expenses = item.expenses.mapIndexed { j, row ->
+                                                                if (j == expenseIndex) row.copy(beginDate = v) else row
+                                                            },
+                                                        )
+                                                    } else {
+                                                        item
+                                                    }
+                                                },
+                                            ),
+                                        )
+                                    },
+                                )
+                                DatePickerField(
                                     value = expense.endDate,
                                     label = stringResource(R.string.tenant_expense_end_date),
                                     enabled = enabled,
-                                    imeAction = ImeAction.Done,
+                                    clearable = true,
                                     error = if (endError) stringResource(R.string.tenant_error_date) else null,
                                     modifier = Modifier.bringIntoViewRequester(
                                         errorScroller.requester(tenantExpenseKey(index, expenseIndex, "end")),
                                     ),
-                                ) { v ->
-                                    onFormChange(
-                                        form.copy(
-                                            properties = form.properties.mapIndexed { i, item ->
-                                                if (i == index) {
-                                                    item.copy(
-                                                        expenses = item.expenses.mapIndexed { j, row ->
-                                                            if (j == expenseIndex) row.copy(endDate = v) else row
-                                                        },
-                                                    )
-                                                } else {
-                                                    item
-                                                }
-                                            },
-                                        ),
-                                    )
-                                }
+                                    onChange = { v ->
+                                        onFormChange(
+                                            form.copy(
+                                                properties = form.properties.mapIndexed { i, item ->
+                                                    if (i == index) {
+                                                        item.copy(
+                                                            expenses = item.expenses.mapIndexed { j, row ->
+                                                                if (j == expenseIndex) row.copy(endDate = v) else row
+                                                            },
+                                                        )
+                                                    } else {
+                                                        item
+                                                    }
+                                                },
+                                            ),
+                                        )
+                                    },
+                                )
                                 TextButton(
                                     enabled = enabled,
                                     onClick = {
@@ -1882,17 +1927,14 @@ private fun TenantFormScreen(
                     }
                 }
             }
-            TextButton(
-                enabled = enabled,
-                modifier = Modifier.bringIntoViewRequester(errorScroller.requester(KEY_TENANT_PROPERTY_ADD)),
-                onClick = {
-                    val preselect = state.properties.firstOrNull { it.serverId != null }?.serverId?.toString().orEmpty()
-                    onFormChange(
-                        form.copy(properties = form.properties + TenantPropertyForm(propertyId = preselect)),
-                    )
-                },
-            ) {
-                Text(stringResource(R.string.tenant_property_add))
+            if (propertyOptions.isNotEmpty()) {
+                TextButton(
+                    enabled = enabled,
+                    modifier = Modifier.bringIntoViewRequester(errorScroller.requester(KEY_TENANT_PROPERTY_ADD)),
+                    onClick = { onFormChange(form.addProperty(propertyOptions.firstOrNull())) },
+                ) {
+                    Text(stringResource(R.string.tenant_property_add))
+                }
             }
         }
         state.error?.let { error ->
@@ -1943,6 +1985,77 @@ private fun TenantFormScreen(
 private fun propertyName(propertyId: Int, properties: List<Property>): String =
     properties.firstOrNull { it.serverId == propertyId }?.name
         ?: stringResource(R.string.tenant_property_label, propertyId)
+
+private data class TenantDropdownOption(
+    val id: String,
+    val label: String,
+    val supporting: String? = null,
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TenantDropdownField(
+    label: String,
+    selectedId: String,
+    selectedFallback: String,
+    options: List<TenantDropdownOption>,
+    enabled: Boolean,
+    error: String?,
+    modifier: Modifier = Modifier,
+    onSelect: (String) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val selected = options.firstOrNull { it.id == selectedId }
+    val displayValue = selected?.let { option ->
+        listOfNotNull(option.label, option.supporting).joinToString(" · ")
+    } ?: selectedFallback
+    ExposedDropdownMenuBox(
+        expanded = expanded && enabled,
+        onExpandedChange = { if (enabled) expanded = !expanded },
+        modifier = modifier,
+    ) {
+        OutlinedTextField(
+            value = displayValue,
+            onValueChange = {},
+            readOnly = true,
+            enabled = enabled,
+            singleLine = true,
+            label = { Text(label) },
+            isError = error != null,
+            supportingText = error?.let { { Text(it) } },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+            modifier = Modifier
+                .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled)
+                .fillMaxWidth(),
+        )
+        ExposedDropdownMenu(
+            expanded = expanded && enabled,
+            onDismissRequest = { expanded = false },
+        ) {
+            options.forEach { option ->
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(option.label)
+                            option.supporting?.let { supporting ->
+                                Text(
+                                    text = supporting,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    },
+                    onClick = {
+                        expanded = false
+                        onSelect(option.id)
+                    },
+                    contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding,
+                )
+            }
+        }
+    }
+}
 
 @Composable
 private fun SectionTitle(text: String) {

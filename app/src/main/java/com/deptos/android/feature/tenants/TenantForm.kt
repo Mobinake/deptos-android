@@ -1,6 +1,8 @@
 package com.deptos.android.feature.tenants
 
 import com.deptos.android.domain.model.Expense
+import com.deptos.android.domain.model.Lease
+import com.deptos.android.domain.model.Property
 import com.deptos.android.domain.model.Tenant
 import com.deptos.android.domain.model.TenantContactDraft
 import com.deptos.android.domain.model.TenantDraft
@@ -174,6 +176,40 @@ fun TenantForm.withVat(value: Boolean): TenantForm = if (value) {
     copy(isVat = true)
 } else {
     copy(isVat = false, vatRatio = "0")
+}
+
+fun TenantForm.withLeaseSelection(lease: Lease): TenantForm =
+    copy(leaseId = lease.serverId?.toString().orEmpty())
+
+fun TenantForm.withPropertySelection(index: Int, property: Property): TenantForm =
+    copy(
+        properties = properties.mapIndexed { i, item ->
+            if (i == index) {
+                item.copy(
+                    propertyId = property.serverId?.toString().orEmpty(),
+                    rent = property.price?.trim()?.takeIf { it.isNotEmpty() } ?: item.rent,
+                )
+            } else {
+                item
+            }
+        },
+    )
+
+fun TenantForm.addProperty(property: Property?): TenantForm =
+    copy(
+        properties = properties + if (property?.serverId != null) {
+            TenantPropertyForm(
+                propertyId = property.serverId.toString(),
+                rent = property.price?.trim()?.takeIf { it.isNotEmpty() } ?: "0",
+            )
+        } else {
+            TenantPropertyForm()
+        },
+    )
+
+fun leaseNameForId(leaseId: String, leases: List<Lease>): String? {
+    val id = leaseId.trim().toIntOrNull() ?: return null
+    return leases.firstOrNull { it.serverId == id }?.name
 }
 
 fun TenantForm.contactNameErrorIndices(): Set<Int> = contacts.mapIndexedNotNull { index, contact ->

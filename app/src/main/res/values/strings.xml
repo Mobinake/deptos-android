@@ -240,8 +240,8 @@
     <string name="tenant_city">Ciudad</string>
     <string name="tenant_state">Departamento</string>
     <string name="tenant_country">País</string>
-    <string name="tenant_begin_date">Inicio (AAAA-MM-DD)</string>
-    <string name="tenant_end_date">Fin (AAAA-MM-DD)</string>
+    <string name="tenant_begin_date">Fecha de inicio</string>
+    <string name="tenant_end_date">Fecha de fin</string>
     <string name="tenant_termination_date">Fecha de terminación</string>
     <string name="tenant_lease">Plantilla</string>
     <string name="tenant_lease_none">Elegí una plantilla</string>
@@ -257,7 +257,7 @@
     <string name="tenant_status_terminated">Terminado</string>
     <string name="tenant_error_name">Ingresá un nombre.</string>
     <string name="tenant_error_lease">Elegí una plantilla de contrato.</string>
-    <string name="tenant_error_dates">Fechas inválidas (AAAA-MM-DD, fin no anterior al inicio).</string>
+    <string name="tenant_error_dates">Elegí fechas válidas; el fin no puede ser anterior al inicio.</string>
     <string name="tenant_error_vat">Alícuota IVA inválida.</string>
     <string name="tenant_error_discount">Descuento inválido.</string>
     <string name="tenant_error_capital">Capital inválido.</string>
@@ -275,17 +275,17 @@
     <string name="tenant_property_add">Agregar propiedad</string>
     <string name="tenant_property_remove">Quitar</string>
     <string name="tenant_property_select">Propiedad</string>
-    <string name="tenant_property_unavailable">Sin propiedades sincronizadas para asignar.</string>
+    <string name="tenant_property_unavailable">Todavía no hay propiedades cargadas.</string>
     <string name="tenant_property_rent">Renta</string>
-    <string name="tenant_property_entry_date">Ingreso (AAAA-MM-DD)</string>
-    <string name="tenant_property_exit_date">Egreso (AAAA-MM-DD)</string>
+    <string name="tenant_property_entry_date">Fecha de ingreso</string>
+    <string name="tenant_property_exit_date">Fecha de egreso</string>
     <string name="tenant_property_expenses">Expensas</string>
     <string name="tenant_expense_add">Agregar expensa</string>
     <string name="tenant_expense_remove">Quitar</string>
     <string name="tenant_expense_title">Concepto</string>
     <string name="tenant_expense_amount">Importe</string>
-    <string name="tenant_expense_begin_date">Desde (AAAA-MM-DD)</string>
-    <string name="tenant_expense_end_date">Hasta (AAAA-MM-DD)</string>
+    <string name="tenant_expense_begin_date">Desde</string>
+    <string name="tenant_expense_end_date">Hasta</string>
     <string name="tenant_properties_empty">Sin propiedades asignadas.</string>
     <string name="tenant_property_label">Propiedad #%1$d</string>
     <string name="tenant_deposits_empty">Sin movimientos de depósito.</string>
@@ -294,7 +294,7 @@
     <string name="tenant_deposit_entry">Ingreso</string>
     <string name="tenant_deposit_refund">Devolución</string>
     <string name="tenant_deposit_amount">Importe</string>
-    <string name="tenant_deposit_date">Fecha (AAAA-MM-DD)</string>
+    <string name="tenant_deposit_date">Fecha</string>
     <string name="tenant_deposit_payment_type">Medio de pago</string>
     <string name="tenant_deposit_reference">Referencia</string>
     <string name="tenant_deposit_confirm">Registrar movimiento</string>
@@ -379,8 +379,8 @@
     <string name="tenant_terminate_online_required">Sin conexión a internet. Terminar un contrato es solo online.</string>
     <string name="tenant_terminate_sync_required">Sincronizá el inquilino antes de terminar el contrato.</string>
     <string name="tenant_terminate_warning">Se cerrará el contrato en la fecha indicada, se eliminarán los períodos futuros sin pagos y se liberarán las propiedades asignadas.</string>
-    <string name="tenant_terminate_date">Fecha de terminación (AAAA-MM-DD)</string>
-    <string name="tenant_terminate_date_error">Ingresá una fecha válida (AAAA-MM-DD), no anterior al inicio del contrato.</string>
+    <string name="tenant_terminate_date">Fecha de terminación</string>
+    <string name="tenant_terminate_date_error">Elegí una fecha válida, no anterior al inicio del contrato.</string>
     <string name="tenant_terminate_deposit_summary">Resumen de depósito en garantía</string>
     <string name="tenant_terminate_deposit_received">Recibido</string>
     <string name="tenant_terminate_deposit_refunded">Devuelto</string>
@@ -453,14 +453,14 @@
     <string name="rent_payment_online_required">Sin conexión a internet. El registro de pagos y ajustes es solo online.</string>
     <string name="rent_payment_amount">Importe</string>
     <string name="rent_payment_fill_remaining">Usar saldo pendiente</string>
-    <string name="rent_payment_date">Fecha (AAAA-MM-DD)</string>
+    <string name="rent_payment_date">Fecha</string>
     <string name="rent_payment_type">Medio de pago</string>
     <string name="rent_payment_reference">Referencia (opcional)</string>
     <string name="rent_payment_confirm">Confirmar pago</string>
     <string name="rent_payment_saving">Registrando…</string>
     <string name="rent_payment_saved">Pago registrado correctamente.</string>
     <string name="rent_payment_error_amount">Ingresá un importe mayor a 0.</string>
-    <string name="rent_payment_error_date">Ingresá una fecha válida (AAAA-MM-DD).</string>
+    <string name="rent_payment_error_date">Elegí una fecha válida.</string>
     <string name="rent_cancel">Cancelar</string>
     <string name="rent_edit_adjustments">Ajustar cargos y descuentos</string>
     <string name="rent_adjustments_title">Ajustes manuales del período</string>
@@ -567,7 +567,7 @@
     <string name="lease_section_conditions">Condiciones</string>
     <string name="tenant_error_contact_name">Ingresá un nombre para el contacto.</string>
     <string name="tenant_error_property_select">Elegí una propiedad válida.</string>
-    <string name="tenant_error_date">Fecha inválida (AAAA-MM-DD).</string>
+    <string name="tenant_error_date">Elegí una fecha válida.</string>
 
     <string name="search_clear_query">Limpiar búsqueda</string>
     <string name="search_filter_all">Todo</string>
@@ -617,5 +617,11 @@
     <string name="tenant_terminate_preview_future_periods">Períodos futuros a cerrar</string>
     <string name="tenant_terminate_preview_invalid_date">Ingresá una fecha válida para ver los períodos futuros.</string>
     <string name="tenant_terminate_preview_rent_note">El saldo final de alquileres se recalcula al confirmar.</string>
+    <string name="date_picker_accept">Aceptar</string>
+    <string name="date_picker_cancel">Cancelar</string>
+    <string name="date_picker_clear">Quitar fecha</string>
+    <string name="tenant_go_to_leases">Ir a plantillas de contrato</string>
+    <string name="tenant_go_to_properties">Ir a propiedades</string>
+    <string name="tenant_lease_unknown">Plantilla no disponible</string>
 
 </resources>
