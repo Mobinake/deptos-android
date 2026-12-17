@@ -1,5 +1,6 @@
 package com.deptos.android.domain.model
 
+import java.math.BigDecimal
 import kotlinx.serialization.Serializable
 
 enum class TenantStatus(val wire: String) {
@@ -159,4 +160,38 @@ data class SecurityDepositDraft(
     val date: String,
     val paymentType: PaymentType,
     val reference: String? = null,
+)
+
+data class TenantTerminationDraft(
+    val terminationDate: String,
+    val refundDepositAmount: String? = null,
+    val refundPaymentType: PaymentType? = null,
+    val refundReference: String? = null,
+    val notes: String? = null,
+)
+
+data class TerminationSettlement(
+    val terminationDate: String,
+    val finalRentBalance: BigDecimal,
+    val depositReceived: BigDecimal,
+    val depositRefunded: BigDecimal,
+    val depositNet: BigDecimal,
+    val netSettlement: BigDecimal,
+    val closedFutureRentsCount: Int,
+    val recalculatedRentsCount: Int,
+    val notes: String? = null,
+)
+
+data class ReleasedProperty(
+    val propertyId: Int,
+    val propertyName: String,
+    val entryDate: String? = null,
+    val exitDate: String,
+    val status: String = Property.STATUS_VACANT,
+)
+
+data class TenantTerminationResult(
+    val tenant: Tenant,
+    val settlement: TerminationSettlement,
+    val releasedProperties: List<ReleasedProperty>,
 )

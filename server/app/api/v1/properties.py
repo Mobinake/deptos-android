@@ -75,8 +75,12 @@ def get_property(
     context: PropertyViewer,
     db: DbSession,
 ) -> PropertyDetailOut:
+    property_ = property_service.get_property(db, context.realm, property_id)
+    current_tenant = property_service.get_current_tenant(db, context.realm, property_.id)
     return property_service.to_property_detail_out(
-        property_service.get_property(db, context.realm, property_id)
+        property_,
+        status="occupied" if current_tenant is not None else "vacant",
+        current_tenant=current_tenant,
     )
 
 

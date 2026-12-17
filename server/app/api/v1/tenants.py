@@ -1,10 +1,11 @@
 from datetime import datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Path, Query, status
 from fastapi.responses import JSONResponse
 
 from app.api.deps import AuthContext, DbSession, IdempotencyKeyHeader, require_permission
+from app.core.errors import BadRequestError
 from app.core.rbac import Permission
 from app.schemas.common import Page
 from app.schemas.tenant import (
@@ -13,6 +14,8 @@ from app.schemas.tenant import (
     TenantCreateIn,
     TenantOut,
     TenantPatchIn,
+    TenantTerminateIn,
+    TenantTerminationOut,
 )
 from app.services import idempotency
 from app.services import tenants as tenant_service
@@ -132,6 +135,43 @@ def renew_tenant(
         db,
         context.realm,
         tenant_id,
+        idempotency_request=request,
+    )
+    return JSONResponse(
+        status_code=outcome.status_code,
+        content=outcome.body,
+        headers={"Idempotent-Replayed": "true" if outcome.replayed else "false"},
+    )
+
+
+@router.post(
+    "/{tenant_id}/terminate",
+    response_model=TenantTerminationOut,
+    status_code=status.HTTP_200_OK,
+)
+def terminate_tenant(
+    tenant_id: Annotated[int, Path(ge=1)],
+    payload: TenantTerminateIn,
+    context: TenantWriter,
+    db: DbSession,
+    idempotency_key: IdempotencyKeyHeader = None,
+) -> JSONResponse:
+    request = idempotency.request_from_header(
+        idempotency_key,
+        method="POST",
+        path=f"{_TENANTS_PATH}/{tenant_id}/terminate",
+        request_hash=idempotency.hash_payload(payload.model_dump(mode="json")),
+    )
+    if request is None:
+        raise BadRequestError(
+            "La cabecera Idempotency-Key es obligatoria para terminar un contrato.",
+            code="IDEMPOTENCY_KEY_REQUIRED",
+        )
+    outcome = tenant_service.terminate_tenant(
+        db,
+        context.realm,
+        tenant_id,
+        payload,
         idempotency_request=request,
     )
     return JSONResponse(

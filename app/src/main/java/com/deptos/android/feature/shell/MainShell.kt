@@ -39,6 +39,7 @@ import com.deptos.android.feature.dashboard.DashboardScreen
 import com.deptos.android.feature.leases.LeasesScreen
 import com.deptos.android.feature.organization.OrganizationScreen
 import com.deptos.android.feature.properties.PropertiesScreen
+import com.deptos.android.feature.rents.RentsScreen
 import com.deptos.android.feature.search.SearchScreen
 import com.deptos.android.feature.tenants.TenantsScreen
 import com.deptos.android.feature.settings.SettingsScreen
@@ -71,9 +72,10 @@ fun MainShell(user: UserAccount) {
                         onClick = {
                             scope.launch { drawerState.close() }
                             navController.navigate(section.route()) {
-                                popUpTo(navController.graph.startDestinationId) { saveState = true }
+                                popUpTo(navController.graph.startDestinationId) {
+                                    inclusive = false
+                                }
                                 launchSingleTop = true
-                                restoreState = true
                             }
                         },
                         modifier = Modifier.padding(horizontal = 12.dp),
@@ -132,7 +134,24 @@ fun MainShell(user: UserAccount) {
                 }
                 composable<TenantsRoute> {
                     if (user.hasPermission(Permissions.TENANT_VIEW)) {
-                        TenantsScreen()
+                        TenantsScreen(
+                            onOpenRents = if (user.hasPermission(Permissions.RENT_VIEW)) {
+                                { tenantServerId ->
+                                    navController.navigate(RentsRoute(tenantId = tenantServerId)) {
+                                        launchSingleTop = true
+                                    }
+                                }
+                            } else {
+                                null
+                            },
+                        )
+                    } else {
+                        ForbiddenScreen()
+                    }
+                }
+                composable<RentsRoute> {
+                    if (user.hasPermission(Permissions.RENT_VIEW)) {
+                        RentsScreen()
                     } else {
                         ForbiddenScreen()
                     }
@@ -192,6 +211,7 @@ private fun NavBackStackEntry?.currentSection(): NavSection {
         entry.destination.hasRoute<PropertiesRoute>() -> NavSection.PROPERTIES
         entry.destination.hasRoute<LeasesRoute>() -> NavSection.LEASES
         entry.destination.hasRoute<TenantsRoute>() -> NavSection.TENANTS
+        entry.destination.hasRoute<RentsRoute>() -> NavSection.RENTS
         entry.destination.hasRoute<DashboardRoute>() -> NavSection.DASHBOARD
         entry.destination.hasRoute<SearchRoute>() -> NavSection.SEARCH
         entry.destination.hasRoute<OrganizationRoute>() -> NavSection.ORGANIZATION
@@ -204,6 +224,7 @@ private fun NavSection.route(): Any = when (this) {
     NavSection.PROPERTIES -> PropertiesRoute
     NavSection.LEASES -> LeasesRoute
     NavSection.TENANTS -> TenantsRoute()
+    NavSection.RENTS -> RentsRoute()
     NavSection.DASHBOARD -> DashboardRoute
     NavSection.SEARCH -> SearchRoute
     NavSection.ORGANIZATION -> OrganizationRoute

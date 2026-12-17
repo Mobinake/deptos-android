@@ -9,6 +9,7 @@ import com.deptos.android.R
 import com.deptos.android.domain.model.LeaseTimeRange
 import com.deptos.android.domain.model.PaymentType
 import com.deptos.android.domain.model.PropertyKind
+import com.deptos.android.domain.model.RentStatus
 import com.deptos.android.domain.model.SecurityDepositKind
 import com.deptos.android.domain.model.SyncStatus
 import com.deptos.android.domain.model.TenantStatus
@@ -86,5 +87,15 @@ fun SecurityDepositKind.label(): String = stringResource(
     when (this) {
         SecurityDepositKind.ENTRY -> R.string.tenant_deposit_entry
         SecurityDepositKind.REFUND -> R.string.tenant_deposit_refund
+    },
+)
+
+@Composable
+fun RentStatus.label(): String = stringResource(
+    when (this) {
+        RentStatus.PAID -> R.string.rent_status_paid
+        RentStatus.PARTIALLY_PAID -> R.string.rent_status_partially_paid
+        RentStatus.UNPAID -> R.string.rent_status_unpaid
+        RentStatus.NOT_DUE -> R.string.rent_status_not_due
     },
 )

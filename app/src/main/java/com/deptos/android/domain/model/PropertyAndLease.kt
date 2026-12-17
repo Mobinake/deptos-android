@@ -29,6 +29,7 @@ enum class SyncEntityType(val wire: String) {
     PROPERTY("PROPERTY"),
     LEASE("LEASE"),
     TENANT("TENANT"),
+    RENT("RENT"),
     ;
 
     companion object {

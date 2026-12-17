@@ -7,6 +7,7 @@ from app.api.v1 import (
     meta,
     properties,
     realm,
+    rents,
     search,
     sync,
     tenants,
@@ -20,6 +21,7 @@ api_v1_router.include_router(realm.router)
 api_v1_router.include_router(properties.router)
 api_v1_router.include_router(leases.router)
 api_v1_router.include_router(tenants.router)
+api_v1_router.include_router(rents.router)
 api_v1_router.include_router(search.router)
 api_v1_router.include_router(dashboard.router)
 api_v1_router.include_router(sync.router)

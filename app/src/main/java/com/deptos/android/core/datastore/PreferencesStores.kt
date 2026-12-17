@@ -33,6 +33,21 @@ interface OnboardingStorage {
     suspend fun clear()
 }
 
+data class RentPeriodFilter(
+    val year: Int,
+    val month: Int,
+)
+
+interface RentFilterStorage {
+    val period: Flow<RentPeriodFilter?>
+
+    suspend fun read(): RentPeriodFilter?
+
+    suspend fun write(year: Int, month: Int)
+
+    suspend fun clear()
+}
+
 data class RenewalBaseline(
     val endDate: String,
     val updatedAt: String,
@@ -130,6 +145,44 @@ class OnboardingStore @Inject constructor(
 }
 
 @Singleton
+class RentFilterStore @Inject constructor(
+    @param:ApplicationContext private val context: Context,
+) : RentFilterStorage {
+    private companion object {
+        val RENTS_YEAR_KEY = intPreferencesKey("rents_filter_year")
+        val RENTS_MONTH_KEY = intPreferencesKey("rents_filter_month")
+    }
+
+    override val period: Flow<RentPeriodFilter?> =
+        context.settingsDataStore.data.map { prefs ->
+            val year = prefs[RENTS_YEAR_KEY]
+            val month = prefs[RENTS_MONTH_KEY]
+            if (year != null && month != null && year in 1970..2100 && month in 1..12) {
+                RentPeriodFilter(year = year, month = month)
+            } else {
+                null
+            }
+        }
+
+    override suspend fun read(): RentPeriodFilter? = period.first()
+
+    override suspend fun write(year: Int, month: Int) {
+        if (year !in 1970..2100 || month !in 1..12) return
+        context.settingsDataStore.edit { prefs ->
+            prefs[RENTS_YEAR_KEY] = year
+            prefs[RENTS_MONTH_KEY] = month
+        }
+    }
+
+    override suspend fun clear() {
+        context.settingsDataStore.edit { prefs ->
+            prefs.remove(RENTS_YEAR_KEY)
+            prefs.remove(RENTS_MONTH_KEY)
+        }
+    }
+}
+
+@Singleton
 class SyncStateStore @Inject constructor(
     @param:ApplicationContext private val context: Context,
 ) : SyncStateStorage {
@@ -137,12 +190,15 @@ class SyncStateStore @Inject constructor(
         val PROPERTIES_LAST_SYNC_KEY = stringPreferencesKey("last_sync_at_properties")
         val LEASES_LAST_SYNC_KEY = stringPreferencesKey("last_sync_at_leases")
         val TENANTS_LAST_SYNC_KEY = stringPreferencesKey("last_sync_at_tenants")
+        val RENTS_LAST_SYNC_KEY = stringPreferencesKey("last_sync_at_rents")
         val PROPERTIES_SESSION_KEY = longPreferencesKey("last_sync_session_properties")
         val LEASES_SESSION_KEY = longPreferencesKey("last_sync_session_leases")
         val TENANTS_SESSION_KEY = longPreferencesKey("last_sync_session_tenants")
+        val RENTS_SESSION_KEY = longPreferencesKey("last_sync_session_rents")
         val PROPERTIES_EPOCH_KEY = longPreferencesKey("online_epoch_properties")
         val LEASES_EPOCH_KEY = longPreferencesKey("online_epoch_leases")
         val TENANTS_EPOCH_KEY = longPreferencesKey("online_epoch_tenants")
+        val RENTS_EPOCH_KEY = longPreferencesKey("online_epoch_rents")
         val GENERATION_KEY = longPreferencesKey("sync_generation")
         const val RENEWAL_PREFIX = "tenant_renewal_"
 
@@ -156,18 +212,21 @@ class SyncStateStore @Inject constructor(
             SyncEntityType.PROPERTY -> PROPERTIES_EPOCH_KEY
             SyncEntityType.LEASE -> LEASES_EPOCH_KEY
             SyncEntityType.TENANT -> TENANTS_EPOCH_KEY
+            SyncEntityType.RENT -> RENTS_EPOCH_KEY
         }
 
         fun keyFor(entityType: SyncEntityType) = when (entityType) {
             SyncEntityType.PROPERTY -> PROPERTIES_LAST_SYNC_KEY
             SyncEntityType.LEASE -> LEASES_LAST_SYNC_KEY
             SyncEntityType.TENANT -> TENANTS_LAST_SYNC_KEY
+            SyncEntityType.RENT -> RENTS_LAST_SYNC_KEY
         }
 
         fun sessionKeyFor(entityType: SyncEntityType) = when (entityType) {
             SyncEntityType.PROPERTY -> PROPERTIES_SESSION_KEY
             SyncEntityType.LEASE -> LEASES_SESSION_KEY
             SyncEntityType.TENANT -> TENANTS_SESSION_KEY
+            SyncEntityType.RENT -> RENTS_SESSION_KEY
         }
     }
 
@@ -266,9 +325,11 @@ class SyncStateStore @Inject constructor(
             preferences.remove(PROPERTIES_LAST_SYNC_KEY)
             preferences.remove(LEASES_LAST_SYNC_KEY)
             preferences.remove(TENANTS_LAST_SYNC_KEY)
+            preferences.remove(RENTS_LAST_SYNC_KEY)
             preferences.remove(PROPERTIES_SESSION_KEY)
             preferences.remove(LEASES_SESSION_KEY)
             preferences.remove(TENANTS_SESSION_KEY)
+            preferences.remove(RENTS_SESSION_KEY)
             preferences.asMap().keys
                 .filter { it.name.startsWith(RENEWAL_PREFIX) }
                 .forEach { preferences.remove(it) }
@@ -288,9 +349,11 @@ class SyncStateStore @Inject constructor(
             preferences.remove(PROPERTIES_LAST_SYNC_KEY)
             preferences.remove(LEASES_LAST_SYNC_KEY)
             preferences.remove(TENANTS_LAST_SYNC_KEY)
+            preferences.remove(RENTS_LAST_SYNC_KEY)
             preferences.remove(PROPERTIES_SESSION_KEY)
             preferences.remove(LEASES_SESSION_KEY)
             preferences.remove(TENANTS_SESSION_KEY)
+            preferences.remove(RENTS_SESSION_KEY)
             preferences.asMap().keys
                 .filter { it.name.startsWith(RENEWAL_PREFIX) }
                 .forEach { preferences.remove(it) }

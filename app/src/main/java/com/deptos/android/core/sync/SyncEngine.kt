@@ -20,6 +20,7 @@ import com.deptos.android.data.remote.dto.PropertyWriteDto
 import com.deptos.android.data.remote.dto.SyncPullRequestDto
 import com.deptos.android.data.remote.dto.TenantDto
 import com.deptos.android.data.remote.dto.TenantWriteDto
+import com.deptos.android.data.repository.syncPropertyStatuses
 import com.deptos.android.data.repository.toContactEntities
 import com.deptos.android.data.repository.toDepositEntities
 import com.deptos.android.data.repository.toEntity
@@ -29,6 +30,7 @@ import com.deptos.android.domain.model.SyncOperation
 import com.deptos.android.domain.model.SyncStatus
 import com.deptos.android.domain.repository.LeaseRepository
 import com.deptos.android.domain.repository.PropertyRepository
+import com.deptos.android.domain.repository.RentRepository
 import com.deptos.android.domain.repository.TenantRepository
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -50,6 +52,7 @@ class SyncEngine @Inject constructor(
     private val propertyRepository: PropertyRepository,
     private val leaseRepository: LeaseRepository,
     private val tenantRepository: TenantRepository,
+    private val rentRepository: RentRepository,
     private val json: Json,
     private val sessionTokens: SessionTokens = SessionTokens(),
     private val syncState: SyncStateStorage? = null,
@@ -73,6 +76,7 @@ class SyncEngine @Inject constructor(
                         property = state.onlineEpoch(SyncEntityType.PROPERTY),
                         lease = state.onlineEpoch(SyncEntityType.LEASE),
                         tenant = db.localMetaDao().current(LocalMetaKeys.TENANT_ONLINE_EPOCH),
+                        rent = db.localMetaDao().current(LocalMetaKeys.RENT_ONLINE_EPOCH),
                     )
                     return@withLock pullSnapshot(syncSessionId, propertyCursor, generation, epochs)
                 }
@@ -131,10 +135,18 @@ class SyncEngine @Inject constructor(
             epochs.tenant,
         )
         if (!sessionActive(syncSessionId)) return false
+        val rentResult = rentRepository.applyPull(
+            response,
+            syncSessionId,
+            expectedGeneration,
+            epochs.rent,
+        )
+        if (!sessionActive(syncSessionId)) return false
         val failures = listOfNotNull(
             propertyResult.exceptionOrNull(),
             leaseResult.exceptionOrNull(),
             tenantResult.exceptionOrNull(),
+            rentResult.exceptionOrNull(),
         )
         return failures.any { isRetryable(it.toApiFailure()) }
     }
@@ -143,6 +155,7 @@ class SyncEngine @Inject constructor(
         val property: Long,
         val lease: Long,
         val tenant: Long,
+        val rent: Long,
     )
 
     private suspend fun pushPending(syncSessionId: Long): Boolean {
@@ -157,7 +170,7 @@ class SyncEngine @Inject constructor(
                 SyncEntityType.PROPERTY -> processProperty(op, syncSessionId)
                 SyncEntityType.LEASE -> processLease(op, syncSessionId)
                 SyncEntityType.TENANT -> processTenant(op, syncSessionId)
-                null -> {
+                SyncEntityType.RENT, null -> {
                     opDao.deleteById(op.id)
                     false
                 }
@@ -602,6 +615,11 @@ class SyncEngine @Inject constructor(
             opDao.deleteIfPayloadMatches(op.id, op.payloadJson)
             val pending = opDao.latestForLocal(op.localId)
             val current = tenantDao.byLocalId(op.localId)
+            val priorPropertyIds = if (current != null) {
+                tenantDao.propertiesFor(op.localId).map { it.propertyId }
+            } else {
+                emptyList()
+            }
             when {
                 pending != null && current != null -> {
                     val status = pendingStatus(pending, current.syncStatus)
@@ -613,6 +631,7 @@ class SyncEngine @Inject constructor(
                             updatedAt = response.updatedAt.ifBlank { current.updatedAt },
                         ),
                     )
+                    syncPropertyStatuses(propertyDao, tenantDao, priorPropertyIds)
                 }
                 pending != null -> {
                     if (SyncOperation.fromWire(pending.operation) == SyncOperation.DELETE) {
@@ -646,6 +665,11 @@ class SyncEngine @Inject constructor(
                         properties = response.toPropertyEntities(op.localId),
                         deposits = response.toDepositEntities(op.localId),
                         preserveDeposits = depositsChanged,
+                    )
+                    syncPropertyStatuses(
+                        propertyDao,
+                        tenantDao,
+                        priorPropertyIds + response.properties.map { it.propertyId },
                     )
                 }
                 else -> opDao.insert(
@@ -752,6 +776,11 @@ class SyncEngine @Inject constructor(
                         contacts = snapshot.toContactEntities(op.localId),
                         properties = snapshot.toPropertyEntities(op.localId),
                         deposits = snapshot.toDepositEntities(op.localId),
+                    )
+                    syncPropertyStatuses(
+                        propertyDao,
+                        tenantDao,
+                        snapshot.properties.map { it.propertyId },
                     )
                 }
             }

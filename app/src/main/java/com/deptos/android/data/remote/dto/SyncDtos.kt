@@ -14,7 +14,9 @@ data class SyncPullResponseDto(
     val properties: List<PropertyDto> = emptyList(),
     val leases: List<LeaseDto> = emptyList(),
     val tenants: List<TenantDto> = emptyList(),
+    val rents: List<RentSummaryDto> = emptyList(),
     @SerialName("removed_property_ids") val removedPropertyIds: List<Int> = emptyList(),
     @SerialName("removed_lease_ids") val removedLeaseIds: List<Int> = emptyList(),
     @SerialName("removed_tenant_ids") val removedTenantIds: List<Int> = emptyList(),
+    @SerialName("removed_rent_ids") val removedRentIds: List<Int> = emptyList(),
 )

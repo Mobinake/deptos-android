@@ -286,3 +286,54 @@ class TenantOut(TimestampedOut):
     @field_serializer("last_renewed_at")
     def _serialize_last_renewed_at(self, value: datetime | None) -> str | None:
         return utc_isoformat(value) if value is not None else None
+
+
+class TenantTerminateIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    termination_date: Date
+    refund_deposit_amount: Decimal | None = Field(default=None, ge=0, le=MAX_PRICE)
+    refund_payment_type: PaymentType | None = None
+    refund_reference: str | None = Field(default=None, max_length=120)
+    notes: str | None = Field(default=None, max_length=1000)
+
+    @field_validator("refund_deposit_amount", mode="before")
+    @classmethod
+    def _normalize_decimal(cls, value: Any) -> Decimal | None:
+        return as_decimal(value)
+
+
+class TerminationSettlementOut(BaseModel):
+    termination_date: Date
+    final_rent_balance: Decimal
+    deposit_received: Decimal
+    deposit_refunded: Decimal
+    deposit_net: Decimal
+    net_settlement: Decimal
+    closed_future_rents_count: int
+    recalculated_rents_count: int
+    notes: str | None = None
+
+    @field_serializer(
+        "final_rent_balance",
+        "deposit_received",
+        "deposit_refunded",
+        "deposit_net",
+        "net_settlement",
+    )
+    def _serialize_decimal(self, value: Decimal) -> str:
+        return decimal_to_string(value) or "0.00"
+
+
+class ReleasedPropertyOut(BaseModel):
+    property_id: int
+    property_name: str
+    entry_date: Date | None
+    exit_date: Date
+    status: Literal["occupied", "vacant"] = "vacant"
+
+
+class TenantTerminationOut(BaseModel):
+    tenant: TenantOut
+    settlement: TerminationSettlementOut
+    released_properties: list[ReleasedPropertyOut]

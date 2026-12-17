@@ -5,6 +5,7 @@ import com.deptos.android.core.datastore.RenewalBaseline
 import com.deptos.android.core.datastore.RenewalRecord
 import com.deptos.android.core.datastore.SyncStateStorage
 import com.deptos.android.core.network.ApiFailure
+import com.deptos.android.core.network.NetworkMonitor
 import com.deptos.android.core.network.SessionTokens
 import com.deptos.android.core.network.toApiFailure
 import com.deptos.android.core.sync.SyncTrigger
@@ -28,10 +29,13 @@ import com.deptos.android.domain.model.SyncStatus
 import com.deptos.android.domain.model.Tenant
 import com.deptos.android.domain.model.TenantDraft
 import com.deptos.android.domain.model.TenantStatus
+import com.deptos.android.domain.model.TenantTerminationDraft
+import com.deptos.android.domain.model.TenantTerminationResult
 import com.deptos.android.domain.repository.TenantRepository
 import java.io.IOException
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.time.LocalDate
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -56,6 +60,7 @@ class DefaultTenantRepository @Inject constructor(
     private val syncState: SyncStateStorage,
     private val syncTrigger: SyncTrigger,
     private val json: Json,
+    private val networkMonitor: NetworkMonitor,
     private val sessionTokens: SessionTokens = SessionTokens(),
 ) : TenantRepository {
     private val mutationMutex = Mutex()
@@ -82,6 +87,7 @@ class DefaultTenantRepository @Inject constructor(
                     properties = draft.toPropertyEntities(localId),
                     deposits = emptyList(),
                 )
+                syncPropertyStatuses(db.propertyDao(), dao, draft.properties.map { it.propertyId })
                 enqueue(
                     localId = localId,
                     operation = SyncOperation.CREATE,
@@ -109,11 +115,13 @@ class DefaultTenantRepository @Inject constructor(
                     syncStatus = targetStatus.wire,
                     updatedAt = nowIso(),
                 )
+                val affectedPropertyIds = existing.properties.map { it.propertyId } + draft.properties.map { it.propertyId }
                 dao.replaceEditableChildren(
                     entity = changed,
                     contacts = draft.toContactEntities(localId),
                     properties = draft.toPropertyEntities(localId),
                 )
+                syncPropertyStatuses(db.propertyDao(), dao, affectedPropertyIds)
                 val createPayload = json.encodeToString(draft.toWriteDto())
                 val delta = draft.toPatchJson(json, existing)
                 val ops = opDao.opsForLocal(localId)
@@ -160,6 +168,7 @@ class DefaultTenantRepository @Inject constructor(
         localCall {
             db.withTransaction {
                 val existing = dao.fullByLocalId(localId) ?: failNotFound()
+                val affectedPropertyIds = existing.properties.map { it.propertyId }
                 if (existing.tenant.serverId == null) {
                     val createOp = opDao.opsForLocal(localId)
                         .firstOrNull { it.operation == SyncOperation.CREATE.wire }
@@ -185,6 +194,7 @@ class DefaultTenantRepository @Inject constructor(
                     )
                     dao.deleteByLocalId(localId)
                 }
+                syncPropertyStatuses(db.propertyDao(), dao, affectedPropertyIds)
             }
             syncTrigger.requestSync()
         }
@@ -213,6 +223,7 @@ class DefaultTenantRepository @Inject constructor(
                 } else if (pending.operation == SyncOperation.DELETE.wire) {
                     opDao.update(pending.copy(retryCount = 0, lastError = null))
                     dao.deleteByLocalId(localId)
+                    syncPropertyStatuses(db.propertyDao(), dao, existing.properties.map { it.propertyId })
                 } else {
                     val status = if (existing.tenant.serverId == null) {
                         SyncStatus.PENDING_CREATE
@@ -389,6 +400,11 @@ class DefaultTenantRepository @Inject constructor(
                                 deposits = dto.toDepositEntities(tenantLocalId),
                             )
                             opDao.deleteForLocal(tenantLocalId)
+                            syncPropertyStatuses(
+                                db.propertyDao(),
+                                dao,
+                                latest.properties.map { it.propertyId } + dto.properties.map { it.propertyId },
+                            )
                         }
                     }
                     db.localMetaDao().bump(LocalMetaKeys.TENANT_ONLINE_EPOCH)
@@ -400,6 +416,129 @@ class DefaultTenantRepository @Inject constructor(
                 dao.fullByLocalId(tenantLocalId)?.toDomain()
                     ?: dto.toEntity(localId = tenantLocalId, syncStatus = SyncStatus.SYNCED).toDomainBasic()
             }
+        }
+    }
+
+    override suspend fun terminate(
+        tenantLocalId: String,
+        draft: TenantTerminationDraft,
+        idempotencyKey: String?,
+    ): Result<TenantTerminationResult> = onlineMutex.withLock {
+        localCall {
+            val sessionId = sessionTokens.sessionId
+            val generation = syncState.generation()
+            ensureOnlineSession(sessionId, generation)
+
+            if (!networkMonitor.currentOnline()) {
+                throw ApiFailure.Validation(OFFLINE_TERMINATE_MESSAGE, OFFLINE_TERMINATE_CODE)
+            }
+
+            val dateTrimmed = draft.terminationDate.trim()
+            val parsedTermination = if (DATE_REGEX.matches(dateTrimmed)) {
+                runCatching { LocalDate.parse(dateTrimmed) }.getOrNull()
+            } else {
+                null
+            } ?: throw ApiFailure.Validation("Fecha de terminación inválida (AAAA-MM-DD).")
+
+            val refundTrimmed = draft.refundDepositAmount?.trim().orEmpty()
+            if (refundTrimmed.isNotEmpty()) {
+                val parsedRefund = refundTrimmed.toBigDecimalOrNull()
+                if (parsedRefund == null || parsedRefund < BigDecimal.ZERO) {
+                    throw ApiFailure.Validation("Importe de devolución de depósito inválido.")
+                }
+            }
+
+            val serverId = mutationMutex.withLock {
+                val existing = dao.fullByLocalId(tenantLocalId) ?: failNotFound()
+                val sid = existing.tenant.serverId
+                    ?: throw ApiFailure.Validation(
+                        "El inquilino debe sincronizarse antes de terminar el contrato",
+                    )
+                val parsedBegin = runCatching { LocalDate.parse(existing.tenant.beginDate) }.getOrNull()
+                if (parsedBegin != null && parsedTermination.isBefore(parsedBegin)) {
+                    throw ApiFailure.Validation(
+                        "La fecha de terminación no puede ser anterior al inicio del contrato.",
+                    )
+                }
+                sid
+            }
+
+            ensureOnlineSession(sessionId, generation)
+            val key = idempotencyKey?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
+            val response = try {
+                api.terminateTenant(serverId, key, draft.toTerminateRequest())
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                val mapped = error.toApiFailure()
+                if (mapped is ApiFailure.Network) {
+                    throw ApiFailure.Validation(OFFLINE_TERMINATE_MESSAGE, OFFLINE_TERMINATE_CODE)
+                }
+                throw mapped
+            }
+
+            mutationMutex.withLock {
+                val applied = db.withTransaction {
+                    if (!onlineSessionActive(sessionId, generation)) return@withTransaction false
+                    dao.replaceWithChildren(
+                        entity = response.tenant.toEntity(
+                            localId = tenantLocalId,
+                            syncStatus = SyncStatus.SYNCED,
+                        ),
+                        contacts = response.tenant.toContactEntities(tenantLocalId),
+                        properties = response.tenant.toPropertyEntities(tenantLocalId),
+                        deposits = response.tenant.toDepositEntities(tenantLocalId),
+                    )
+                    opDao.deleteForLocal(tenantLocalId)
+
+                    val propertyDao = db.propertyDao()
+                    for (released in response.releasedProperties) {
+                        val property = propertyDao.byServerId(released.propertyId) ?: continue
+                        val isSynced = SyncStatus.fromWire(property.syncStatus) == SyncStatus.SYNCED
+                        val nextUpdatedAt = if (isSynced && response.tenant.updatedAt.isNotBlank()) {
+                            response.tenant.updatedAt
+                        } else {
+                            property.updatedAt
+                        }
+                        if (property.status != released.status || property.updatedAt != nextUpdatedAt) {
+                            propertyDao.upsert(
+                                property.copy(
+                                    status = released.status,
+                                    updatedAt = nextUpdatedAt,
+                                ),
+                            )
+                        }
+                    }
+
+                    val releasedIds = response.releasedProperties.map { it.propertyId }.toSet()
+                    val remainingIds = response.tenant.properties
+                        .map { it.propertyId }
+                        .filterNot { it in releasedIds }
+                    syncPropertyStatuses(propertyDao, dao, remainingIds)
+
+                    val rentDao = db.rentDao()
+                    rentDao.deleteFutureRentsForTenant(
+                        tenantId = response.tenant.id,
+                        terminationDate = response.settlement.terminationDate,
+                    )
+                    rentDao.clampEndedRentsForTenant(
+                        tenantId = response.tenant.id,
+                        terminationDate = response.settlement.terminationDate,
+                    )
+                    rentDao.invalidateDetailsForTenant(response.tenant.id)
+
+                    db.localMetaDao().bump(LocalMetaKeys.TENANT_ONLINE_EPOCH)
+                    db.localMetaDao().bump(LocalMetaKeys.RENT_ONLINE_EPOCH)
+                    true
+                }
+                if (!applied) throw ApiFailure.Unauthorized("Sesión inválida")
+            }
+
+            if (response.releasedProperties.isNotEmpty()) {
+                syncState.bumpOnlineEpoch(SyncEntityType.PROPERTY)
+            }
+            syncTrigger.requestSync()
+            response.toDomain(tenantLocalId)
         }
     }
 
@@ -507,17 +646,28 @@ class DefaultTenantRepository @Inject constructor(
                             properties = dto.toPropertyEntities(localId),
                             deposits = dto.toDepositEntities(localId),
                         )
+                        syncPropertyStatuses(db.propertyDao(), dao, dto.properties.map { it.propertyId })
                     }
                     SyncStatus.fromWire(existing.syncStatus) == SyncStatus.SYNCED -> {
                         val localId = existing.localId
+                        val priorPropertyIds = dao.propertiesFor(localId).map { it.propertyId }
                         dao.replaceWithChildren(
                             entity = dto.toEntity(localId = localId, syncStatus = SyncStatus.SYNCED),
                             contacts = dto.toContactEntities(localId),
                             properties = dto.toPropertyEntities(localId),
                             deposits = dto.toDepositEntities(localId),
                         )
+                        syncPropertyStatuses(
+                            db.propertyDao(),
+                            dao,
+                            priorPropertyIds + dto.properties.map { it.propertyId },
+                        )
                     }
-                    else -> Unit
+                    else -> syncPropertyStatuses(
+                        db.propertyDao(),
+                        dao,
+                        dao.propertiesFor(existing.localId).map { it.propertyId },
+                    )
                 }
             }
         }
@@ -528,7 +678,9 @@ class DefaultTenantRepository @Inject constructor(
         if (SyncStatus.fromWire(existing.syncStatus) != SyncStatus.SYNCED) return
         if (opDao.latestForLocal(existing.localId) != null) return
         if (hasPendingDelete(serverId)) return
+        val propertyIds = dao.propertiesFor(existing.localId).map { it.propertyId }
         dao.deleteByLocalId(existing.localId)
+        syncPropertyStatuses(db.propertyDao(), dao, propertyIds)
     }
 
     private suspend fun hasPendingDelete(serverId: Int): Boolean =
@@ -601,7 +753,11 @@ class DefaultTenantRepository @Inject constructor(
         val replayed: Boolean,
     )
 
-    private companion object {
+    companion object {
         const val PAGE_LIMIT = 200
+        const val OFFLINE_TERMINATE_CODE = "OFFLINE_TERMINATE_BLOCKED"
+        const val OFFLINE_TERMINATE_MESSAGE =
+            "Sin conexión a internet. Conéctate para terminar el contrato."
+        private val DATE_REGEX = Regex("^\\d{4}-\\d{2}-\\d{2}$")
     }
 }

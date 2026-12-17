@@ -110,6 +110,9 @@ interface PropertyDao {
     @Upsert
     suspend fun upsert(entity: PropertyEntity)
 
+    @Query("UPDATE properties SET status = :status WHERE server_id IN (:serverIds) AND status != :status")
+    suspend fun updateStatusForServerIds(serverIds: List<Int>, status: String)
+
     @Query("DELETE FROM properties WHERE local_id = :localId")
     suspend fun deleteByLocalId(localId: String)
 

@@ -20,10 +20,10 @@ Plan incremental por fases para construir el cliente Android nativo (`app/`) y e
 - [x] **#10 — Bloque 06 (Android)**: Ficha completa de Inquilino offline-first (contactos, propiedades asignadas con renta/expensas, depósitos en garantía y renovación).
 - [x] **#11 — Bloque 07 (Server + Android)**: Buscador global (`Room` + `GET /api/v1/search`) y alertas de contratos próximos a vencer (`near-renewal`).
 
-## Fase 3 — Alquileres, Motor de Cálculo de Saldos y Pagos
-- [ ] **#12 — Bloque 08 (Server)**: Pipeline determinista de 7 pasos en `Decimal` (`base` → `debts` → `discounts` → `vats` → `balance` → `payments` → `total`), generación/recálculo en cascada y registro/edición de pagos con `Idempotency-Key`.
-- [ ] **#13 — Bloque 09 (Android)**: Pantalla mensual de Alquileres (`YYYY/MM`), filtros por estado (`paid`, `partially_paid`, `unpaid`), desglose de período y registro de pagos online-only.
-- [ ] **#14 — Bloque 10 (Server + Android)**: Ajustes manuales (`debts`/`discounts` de período), liquidación final y terminación/cierre de contrato con devolución de depósito y liberación de propiedades.
+## Fase 3 — Alquileres, Motor de Cálculo de Saldos y Pagos *(Completada)*
+- [x] **#12 — Bloque 08 (Server)**: Pipeline determinista de 7 pasos en `Decimal` (`base` → `debts` → `discounts` → `vats` → `balance` → `payments` → `total`), generación/recálculo en cascada y registro/edición de pagos con `Idempotency-Key`.
+- [x] **#13 — Bloque 09 (Android)**: Pantalla mensual de Alquileres (`YYYY/MM`), filtros por estado (`paid`, `partially_paid`, `unpaid`), desglose de período y registro de pagos online-only.
+- [x] **#14 — Bloque 10 (Server + Android)**: Ajustes manuales (`debts`/`discounts` de período), liquidación final y terminación/cierre de contrato con devolución de depósito y liberación de propiedades.
 
 ## Fase 4 — Dashboard, Contabilidad CSV, Documentos, PDFs, WhatsApp y SMTP
 - [ ] **#15 — Bloque 11 (Server)**: Endpoints de Dashboard (KPIs, ocupación, top morosos), Actividad Anual, Contabilidad anual y exportaciones CSV seguras contra CSV injection.

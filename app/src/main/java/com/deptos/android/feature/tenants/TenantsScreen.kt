@@ -20,12 +20,16 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -44,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.deptos.android.R
+import com.deptos.android.domain.model.MoneyFormat
 import com.deptos.android.domain.model.PaymentType
 import com.deptos.android.domain.model.Property
 import com.deptos.android.domain.model.SecurityDepositDraft
@@ -51,12 +56,18 @@ import com.deptos.android.domain.model.SecurityDepositKind
 import com.deptos.android.domain.model.SyncStatus
 import com.deptos.android.domain.model.Tenant
 import com.deptos.android.domain.model.TenantStatus
+import com.deptos.android.domain.model.TenantTerminationResult
 import com.deptos.android.ui.SyncStatusBadge
 import com.deptos.android.ui.label
 import com.deptos.android.ui.messageText
+import java.math.BigDecimal
+import java.math.RoundingMode
 
 @Composable
-fun TenantsScreen(viewModel: TenantsViewModel = hiltViewModel()) {
+fun TenantsScreen(
+    viewModel: TenantsViewModel = hiltViewModel(),
+    onOpenRents: ((Int) -> Unit)? = null,
+) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     when {
         state.formVisible -> {
@@ -70,7 +81,9 @@ fun TenantsScreen(viewModel: TenantsViewModel = hiltViewModel()) {
             )
         }
         state.detailLocalId != null -> {
-            BackHandler(enabled = true) { viewModel.closeDetail() }
+            BackHandler(enabled = !state.deleting && !state.renewing && !state.terminating) {
+                viewModel.closeDetail()
+            }
             TenantDetailScreen(
                 state = state,
                 onBack = viewModel::closeDetail,
@@ -82,6 +95,17 @@ fun TenantsScreen(viewModel: TenantsViewModel = hiltViewModel()) {
                 onCancelRenew = viewModel::cancelRenew,
                 onAddDeposit = viewModel::addDeposit,
                 onDepositSaved = viewModel::consumeDepositSaved,
+                onOpenTerminateDialog = viewModel::openTerminateDialog,
+                onCloseTerminateDialog = viewModel::closeTerminateDialog,
+                onTerminationDateChange = viewModel::onTerminationDateChange,
+                onTerminationRefundAmountChange = viewModel::onTerminationRefundAmountChange,
+                onFillFullDepositRefund = viewModel::fillFullDepositRefund,
+                onTerminationRefundPaymentTypeChange = viewModel::onTerminationRefundPaymentTypeChange,
+                onTerminationRefundReferenceChange = viewModel::onTerminationRefundReferenceChange,
+                onTerminationNotesChange = viewModel::onTerminationNotesChange,
+                onSubmitTermination = viewModel::submitTermination,
+                onConsumeTerminationResult = viewModel::consumeTerminationResult,
+                onOpenRents = onOpenRents,
                 onClearError = viewModel::clearError,
             )
         }
@@ -231,6 +255,17 @@ private fun TenantDetailScreen(
     onCancelRenew: () -> Unit,
     onAddDeposit: (String, SecurityDepositDraft) -> Unit,
     onDepositSaved: () -> Unit,
+    onOpenTerminateDialog: () -> Unit,
+    onCloseTerminateDialog: () -> Unit,
+    onTerminationDateChange: (String) -> Unit,
+    onTerminationRefundAmountChange: (String) -> Unit,
+    onFillFullDepositRefund: () -> Unit,
+    onTerminationRefundPaymentTypeChange: (PaymentType) -> Unit,
+    onTerminationRefundReferenceChange: (String) -> Unit,
+    onTerminationNotesChange: (String) -> Unit,
+    onSubmitTermination: () -> Unit,
+    onConsumeTerminationResult: () -> Unit,
+    onOpenRents: ((Int) -> Unit)? = null,
     onClearError: () -> Unit,
 ) {
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
@@ -250,7 +285,7 @@ private fun TenantDetailScreen(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack, enabled = !state.deleting && !state.renewing) {
+            TextButton(onClick = onBack, enabled = !state.deleting && !state.renewing && !state.terminating) {
                 Text(stringResource(R.string.tenant_back))
             }
             Text(
@@ -258,6 +293,19 @@ private fun TenantDetailScreen(
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
             )
+        }
+        if (!state.isOnline && state.canWrite && tenant?.status == TenantStatus.ACTIVE) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+            ) {
+                Text(
+                    text = stringResource(R.string.tenant_terminate_online_required),
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(12.dp),
+                )
+            }
         }
         state.error?.let { error ->
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -313,6 +361,12 @@ private fun TenantDetailScreen(
             if (tenant.syncStatus == SyncStatus.FAILED_CONFLICT && state.canWrite) {
                 Button(onClick = { onRetry(tenant.localId) }) {
                     Text(stringResource(R.string.sync_retry))
+                }
+            }
+            val tenantServerId = tenant.serverId
+            if (tenantServerId != null && onOpenRents != null) {
+                OutlinedButton(onClick = { onOpenRents(tenantServerId) }) {
+                    Text(stringResource(R.string.tenant_view_rents))
                 }
             }
             SectionTitle(stringResource(R.string.tenant_section_contacts))
@@ -405,12 +459,15 @@ private fun TenantDetailScreen(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Button(onClick = { onEdit(tenant) }, enabled = !state.deleting && !state.renewing) {
+                    Button(
+                        onClick = { onEdit(tenant) },
+                        enabled = !state.deleting && !state.renewing && !state.terminating,
+                    ) {
                         Text(stringResource(R.string.tenant_edit))
                     }
                     Button(
                         onClick = { onRequestRenew(tenant.localId) },
-                        enabled = !state.deleting && !state.renewing,
+                        enabled = !state.deleting && !state.renewing && !state.terminating,
                     ) {
                         Text(
                             stringResource(
@@ -420,13 +477,31 @@ private fun TenantDetailScreen(
                     }
                     TextButton(
                         onClick = { depositDialogVisible = true },
-                        enabled = !state.deleting && !state.renewing && !state.depositSaving,
+                        enabled = !state.deleting && !state.renewing && !state.depositSaving && !state.terminating,
                     ) {
                         Text(stringResource(R.string.tenant_deposit_add))
                     }
+                    if (tenant.status == TenantStatus.ACTIVE) {
+                        OutlinedButton(
+                            onClick = onOpenTerminateDialog,
+                            enabled = state.isOnline && tenant.serverId != null &&
+                                !state.deleting && !state.renewing && !state.terminating,
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    if (state.terminating) R.string.tenant_terminating else R.string.tenant_terminate,
+                                ),
+                                color = if (state.isOnline && tenant.serverId != null) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
+                    }
                     TextButton(
                         onClick = { confirmDelete = true },
-                        enabled = !state.deleting && !state.renewing,
+                        enabled = !state.deleting && !state.renewing && !state.terminating,
                     ) {
                         Text(
                             text = stringResource(R.string.tenant_delete),
@@ -484,6 +559,366 @@ private fun TenantDetailScreen(
             onConfirm = { draft -> onAddDeposit(tenant.localId, draft) },
         )
     }
+    if (state.terminateDialogVisible && tenant != null) {
+        TerminateTenantDialog(
+            state = state,
+            tenant = tenant,
+            onDismiss = onCloseTerminateDialog,
+            onDateChange = onTerminationDateChange,
+            onRefundAmountChange = onTerminationRefundAmountChange,
+            onFillFullRefund = onFillFullDepositRefund,
+            onPaymentTypeChange = onTerminationRefundPaymentTypeChange,
+            onReferenceChange = onTerminationRefundReferenceChange,
+            onNotesChange = onTerminationNotesChange,
+            onConfirm = onSubmitTermination,
+        )
+    }
+    state.terminationResult?.let { result ->
+        TerminationSettlementDialog(
+            result = result,
+            currencySymbol = state.currencySymbol,
+            onDismiss = onConsumeTerminationResult,
+        )
+    }
+}
+
+@Composable
+private fun TerminateTenantDialog(
+    state: TenantsUiState,
+    tenant: Tenant,
+    onDismiss: () -> Unit,
+    onDateChange: (String) -> Unit,
+    onRefundAmountChange: (String) -> Unit,
+    onFillFullRefund: () -> Unit,
+    onPaymentTypeChange: (PaymentType) -> Unit,
+    onReferenceChange: (String) -> Unit,
+    onNotesChange: (String) -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val enabled = !state.terminating
+    val received = tenant.deposits
+        .filter { it.kind == SecurityDepositKind.ENTRY }
+        .fold(BigDecimal.ZERO) { acc, item -> acc.add(MoneyFormat.parse(item.amount)) }
+        .setScale(2, RoundingMode.HALF_UP)
+    val refunded = tenant.deposits
+        .filter { it.kind == SecurityDepositKind.REFUND }
+        .fold(BigDecimal.ZERO) { acc, item -> acc.add(MoneyFormat.parse(item.amount)) }
+        .setScale(2, RoundingMode.HALF_UP)
+    val balance = MoneyFormat.parse(tenant.depositBalance)
+    val parsedRefund = state.terminationRefundAmount.trim().toBigDecimalOrNull()
+    val hasPositiveRefund = parsedRefund != null && parsedRefund > BigDecimal.ZERO
+
+    AlertDialog(
+        onDismissRequest = { if (!state.terminating) onDismiss() },
+        title = { Text(stringResource(R.string.tenant_terminate)) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .imePadding(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (!state.isOnline) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.tenant_terminate_online_required),
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(10.dp),
+                        )
+                    }
+                }
+                Text(
+                    text = stringResource(R.string.tenant_terminate_warning),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.tenant_terminate_deposit_summary),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        SettlementRow(
+                            label = stringResource(R.string.tenant_terminate_deposit_received),
+                            value = MoneyFormat.format(received, state.currencySymbol),
+                        )
+                        SettlementRow(
+                            label = stringResource(R.string.tenant_terminate_deposit_refunded),
+                            value = MoneyFormat.format(refunded, state.currencySymbol),
+                        )
+                        SettlementRow(
+                            label = stringResource(R.string.tenant_terminate_deposit_balance),
+                            value = MoneyFormat.format(balance, state.currencySymbol),
+                            bold = true,
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = state.terminationDate,
+                    onValueChange = onDateChange,
+                    label = { Text(stringResource(R.string.tenant_terminate_date)) },
+                    enabled = enabled,
+                    singleLine = true,
+                    isError = state.terminationDateError,
+                    supportingText = if (state.terminationDateError) {
+                        { Text(stringResource(R.string.tenant_terminate_date_error)) }
+                    } else {
+                        null
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = state.terminationRefundAmount,
+                    onValueChange = onRefundAmountChange,
+                    label = { Text(stringResource(R.string.tenant_terminate_refund_amount)) },
+                    enabled = enabled,
+                    singleLine = true,
+                    isError = state.terminationRefundAmountError,
+                    supportingText = if (state.terminationRefundAmountError) {
+                        { Text(stringResource(R.string.tenant_terminate_refund_amount_error)) }
+                    } else {
+                        null
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (balance > BigDecimal.ZERO) {
+                    OutlinedButton(
+                        onClick = onFillFullRefund,
+                        enabled = enabled,
+                    ) {
+                        Text(stringResource(R.string.tenant_terminate_refund_full))
+                    }
+                }
+                if (hasPositiveRefund) {
+                    Text(
+                        text = stringResource(R.string.tenant_terminate_refund_payment_type),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        PaymentType.entries.forEach { option ->
+                            FilterChip(
+                                selected = state.terminationRefundPaymentType == option,
+                                onClick = { if (enabled) onPaymentTypeChange(option) },
+                                enabled = enabled,
+                                label = { Text(option.label()) },
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = state.terminationRefundReference,
+                        onValueChange = onReferenceChange,
+                        label = { Text(stringResource(R.string.tenant_terminate_refund_reference)) },
+                        enabled = enabled,
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                OutlinedTextField(
+                    value = state.terminationNotes,
+                    onValueChange = onNotesChange,
+                    label = { Text(stringResource(R.string.tenant_terminate_notes)) },
+                    enabled = enabled,
+                    maxLines = 3,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                state.error?.let { error ->
+                    Text(
+                        text = error.messageText(),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onConfirm,
+                enabled = state.isOnline && tenant.serverId != null && !state.terminating,
+            ) {
+                Text(
+                    text = stringResource(
+                        if (state.terminating) R.string.tenant_terminating else R.string.tenant_terminate_confirm,
+                    ),
+                    color = if (state.isOnline && tenant.serverId != null) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !state.terminating) {
+                Text(stringResource(R.string.tenant_cancel))
+            }
+        },
+    )
+}
+
+@Composable
+private fun TerminationSettlementDialog(
+    result: TenantTerminationResult,
+    currencySymbol: String,
+    onDismiss: () -> Unit,
+) {
+    val settlement = result.settlement
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.tenant_settlement_title)) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .imePadding(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                SettlementRow(
+                    label = stringResource(R.string.tenant_settlement_termination_date),
+                    value = settlement.terminationDate,
+                )
+                HorizontalDivider()
+                SettlementRow(
+                    label = stringResource(R.string.tenant_settlement_final_rent_balance),
+                    value = MoneyFormat.format(settlement.finalRentBalance, currencySymbol),
+                    bold = true,
+                )
+                SettlementRow(
+                    label = stringResource(R.string.tenant_settlement_deposit_received),
+                    value = MoneyFormat.format(settlement.depositReceived, currencySymbol),
+                )
+                SettlementRow(
+                    label = stringResource(R.string.tenant_settlement_deposit_refunded),
+                    value = MoneyFormat.format(settlement.depositRefunded, currencySymbol),
+                )
+                SettlementRow(
+                    label = stringResource(R.string.tenant_settlement_deposit_net),
+                    value = MoneyFormat.format(settlement.depositNet, currencySymbol),
+                )
+                HorizontalDivider()
+                SettlementRow(
+                    label = stringResource(R.string.tenant_settlement_net),
+                    value = MoneyFormat.format(settlement.netSettlement, currencySymbol),
+                    bold = true,
+                )
+                SettlementRow(
+                    label = stringResource(R.string.tenant_settlement_closed_future_rents),
+                    value = settlement.closedFutureRentsCount.toString(),
+                )
+                SettlementRow(
+                    label = stringResource(R.string.tenant_settlement_recalculated_rents),
+                    value = settlement.recalculatedRentsCount.toString(),
+                )
+                settlement.notes?.takeIf { it.isNotBlank() }?.let { notes ->
+                    DetailRow(stringResource(R.string.tenant_settlement_notes), notes)
+                }
+                HorizontalDivider()
+                Text(
+                    text = stringResource(R.string.tenant_settlement_released_properties),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                if (result.releasedProperties.isEmpty()) {
+                    MutedText(stringResource(R.string.tenant_settlement_released_empty))
+                } else {
+                    result.releasedProperties.forEach { released ->
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = released.propertyName,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    val statusLabel = stringResource(
+                                        if (released.status == Property.STATUS_OCCUPIED) {
+                                            R.string.property_status_occupied
+                                        } else {
+                                            R.string.property_status_vacant
+                                        },
+                                    )
+                                    Surface(
+                                        color = if (released.status == Property.STATUS_OCCUPIED) {
+                                            MaterialTheme.colorScheme.secondaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.primaryContainer
+                                        },
+                                        shape = MaterialTheme.shapes.small,
+                                    ) {
+                                        Text(
+                                            text = statusLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                }
+                                val rangeText = released.entryDate?.let { entry ->
+                                    stringResource(
+                                        R.string.tenant_settlement_period_range,
+                                        entry,
+                                        released.exitDate,
+                                    )
+                                } ?: stringResource(R.string.tenant_settlement_exit_date, released.exitDate)
+                                Text(
+                                    text = rangeText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.tenant_settlement_close))
+            }
+        },
+    )
+}
+
+@Composable
+private fun SettlementRow(
+    label: String,
+    value: String,
+    bold: Boolean = false,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal,
+        )
+    }
 }
 
 @Composable
@@ -503,7 +938,9 @@ private fun DepositDialog(
         title = { Text(stringResource(R.string.tenant_deposit_add)) },
         text = {
             Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .imePadding(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(stringResource(R.string.tenant_deposit_kind), style = MaterialTheme.typography.labelLarge)

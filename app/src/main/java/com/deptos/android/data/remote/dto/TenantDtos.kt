@@ -130,3 +130,41 @@ data class TenantWriteDto(
     val contacts: List<TenantContactWriteDto> = emptyList(),
     val properties: List<TenantPropertyWriteDto> = emptyList(),
 )
+
+@Serializable
+data class TenantTerminateRequest(
+    @SerialName("termination_date") val terminationDate: String,
+    @SerialName("refund_deposit_amount") val refundDepositAmount: String? = null,
+    @SerialName("refund_payment_type") val refundPaymentType: String? = null,
+    @SerialName("refund_reference") val refundReference: String? = null,
+    val notes: String? = null,
+)
+
+@Serializable
+data class TerminationSettlementDto(
+    @SerialName("termination_date") val terminationDate: String,
+    @SerialName("final_rent_balance") val finalRentBalance: String,
+    @SerialName("deposit_received") val depositReceived: String,
+    @SerialName("deposit_refunded") val depositRefunded: String,
+    @SerialName("deposit_net") val depositNet: String,
+    @SerialName("net_settlement") val netSettlement: String,
+    @SerialName("closed_future_rents_count") val closedFutureRentsCount: Int = 0,
+    @SerialName("recalculated_rents_count") val recalculatedRentsCount: Int = 0,
+    val notes: String? = null,
+)
+
+@Serializable
+data class ReleasedPropertyDto(
+    @SerialName("property_id") val propertyId: Int,
+    @SerialName("property_name") val propertyName: String,
+    @SerialName("entry_date") val entryDate: String? = null,
+    @SerialName("exit_date") val exitDate: String,
+    val status: String = "vacant",
+)
+
+@Serializable
+data class TenantTerminationResponseDto(
+    val tenant: TenantDto,
+    val settlement: TerminationSettlementDto,
+    @SerialName("released_properties") val releasedProperties: List<ReleasedPropertyDto> = emptyList(),
+)

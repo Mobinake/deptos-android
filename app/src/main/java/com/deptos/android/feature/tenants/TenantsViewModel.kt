@@ -4,16 +4,23 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.deptos.android.core.network.ApiFailure
+import com.deptos.android.core.network.NetworkMonitor
 import com.deptos.android.core.session.AuthGateway
 import com.deptos.android.core.session.SessionState
+import com.deptos.android.data.repository.DefaultTenantRepository
 import com.deptos.android.domain.model.Lease
+import com.deptos.android.domain.model.Organization
+import com.deptos.android.domain.model.PaymentType
 import com.deptos.android.domain.model.Permissions
 import com.deptos.android.domain.model.Property
 import com.deptos.android.domain.model.SecurityDepositDraft
 import com.deptos.android.domain.model.Tenant
 import com.deptos.android.domain.model.TenantStatus
+import com.deptos.android.domain.model.TenantTerminationDraft
+import com.deptos.android.domain.model.TenantTerminationResult
 import com.deptos.android.domain.repository.LeaseRepository
 import com.deptos.android.domain.repository.PropertyRepository
+import com.deptos.android.domain.repository.RealmRepository
 import com.deptos.android.domain.repository.TenantRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.math.BigDecimal
@@ -58,6 +65,18 @@ data class TenantsUiState(
     val pendingRenewLocalId: String? = null,
     val depositSaving: Boolean = false,
     val depositSaved: Boolean = false,
+    val isOnline: Boolean = true,
+    val currencySymbol: String = Organization.DEFAULT_CURRENCY_SYMBOL,
+    val terminateDialogVisible: Boolean = false,
+    val terminationDate: String = LocalDate.now().toString(),
+    val terminationDateError: Boolean = false,
+    val terminationRefundAmount: String = "",
+    val terminationRefundAmountError: Boolean = false,
+    val terminationRefundPaymentType: PaymentType = PaymentType.TRANSFER,
+    val terminationRefundReference: String = "",
+    val terminationNotes: String = "",
+    val terminating: Boolean = false,
+    val terminationResult: TenantTerminationResult? = null,
     val error: ApiFailure? = null,
 )
 
@@ -66,6 +85,8 @@ class TenantsViewModel @Inject constructor(
     private val repository: TenantRepository,
     private val leaseRepository: LeaseRepository,
     private val propertyRepository: PropertyRepository,
+    private val realmRepository: RealmRepository,
+    private val networkMonitor: NetworkMonitor,
     private val auth: AuthGateway,
     private val savedStateHandle: SavedStateHandle,
     private val json: Json,
@@ -82,6 +103,15 @@ class TenantsViewModel @Inject constructor(
             editingLocalId = savedStateHandle[EDITING_KEY],
             form = restoreForm(),
             detailLocalId = savedStateHandle[DETAIL_KEY],
+            isOnline = networkMonitor.currentOnline(),
+            terminateDialogVisible = savedStateHandle.get<Boolean>(TERMINATE_DIALOG_KEY) == true,
+            terminationDate = savedStateHandle.get<String>(TERMINATE_DATE_KEY) ?: LocalDate.now().toString(),
+            terminationRefundAmount = savedStateHandle.get<String>(TERMINATE_REFUND_AMOUNT_KEY) ?: "",
+            terminationRefundPaymentType = savedStateHandle.get<String>(TERMINATE_REFUND_TYPE_KEY)
+                ?.let(PaymentType::fromWire)
+                ?: PaymentType.TRANSFER,
+            terminationRefundReference = savedStateHandle.get<String>(TERMINATE_REFUND_REF_KEY) ?: "",
+            terminationNotes = savedStateHandle.get<String>(TERMINATE_NOTES_KEY) ?: "",
         ),
     )
     val uiState: StateFlow<TenantsUiState> = _uiState.asStateFlow()
@@ -109,6 +139,18 @@ class TenantsViewModel @Inject constructor(
         viewModelScope.launch {
             propertyRepository.observeProperties().collect { properties ->
                 _uiState.update { it.copy(properties = properties) }
+            }
+        }
+        viewModelScope.launch {
+            networkMonitor.isOnline.collect { online ->
+                _uiState.update { it.copy(isOnline = online) }
+            }
+        }
+        viewModelScope.launch {
+            realmRepository.observe().collect { org ->
+                val symbol = org?.currencySymbol?.takeIf { it.isNotBlank() }
+                    ?: Organization.DEFAULT_CURRENCY_SYMBOL
+                _uiState.update { it.copy(currencySymbol = symbol) }
             }
         }
     }
@@ -248,14 +290,24 @@ class TenantsViewModel @Inject constructor(
 
     fun openDetail(localId: String) {
         val current = _uiState.value
-        if (current.saving || current.deleting) return
+        if (current.saving || current.deleting || current.terminating) return
         val storedSignature = savedStateHandle.get<String>(DEPOSIT_SIGNATURE_KEY)
         if (storedSignature != null && !storedSignature.startsWith("$localId|")) {
             clearDepositAttempt()
         }
+        val storedTermSignature = savedStateHandle.get<String>(TERMINATE_SIGNATURE_KEY)
+        if (storedTermSignature != null && !storedTermSignature.startsWith("$localId|")) {
+            clearTerminateAttempt()
+        }
         savedStateHandle[DETAIL_KEY] = localId
         detailJob?.cancel()
-        _uiState.update { it.copy(detailLocalId = localId, detail = null) }
+        _uiState.update {
+            it.copy(
+                detailLocalId = localId,
+                detail = null,
+                terminationResult = null,
+            )
+        }
         detailJob = viewModelScope.launch {
             repository.observeTenant(localId).collect { tenant ->
                 _uiState.update { it.copy(detail = tenant) }
@@ -265,11 +317,24 @@ class TenantsViewModel @Inject constructor(
 
     fun closeDetail() {
         val current = _uiState.value
-        if (current.saving || current.deleting || current.renewing) return
+        if (current.saving || current.deleting || current.renewing || current.terminating) return
         clearDepositAttempt()
+        clearTerminateAttempt()
         detailJob?.cancel()
         savedStateHandle[DETAIL_KEY] = null
-        _uiState.update { it.copy(detailLocalId = null, detail = null, pendingRenewLocalId = null, depositSaved = false) }
+        savedStateHandle[TERMINATE_DIALOG_KEY] = false
+        _uiState.update {
+            it.copy(
+                detailLocalId = null,
+                detail = null,
+                pendingRenewLocalId = null,
+                depositSaved = false,
+                terminateDialogVisible = false,
+                terminationDateError = false,
+                terminationRefundAmountError = false,
+                terminationResult = null,
+            )
+        }
     }
 
     fun deleteTenant(localId: String) {
@@ -382,6 +447,199 @@ class TenantsViewModel @Inject constructor(
         _uiState.update { it.copy(depositSaved = false) }
     }
 
+    fun openTerminateDialog() {
+        val current = _uiState.value
+        val tenant = current.detail ?: return
+        if (!current.canWrite || current.terminating || current.deleting || current.renewing || current.saving) return
+        if (tenant.status != TenantStatus.ACTIVE) return
+        val defaultDate = LocalDate.now().toString()
+        savedStateHandle[TERMINATE_DIALOG_KEY] = true
+        savedStateHandle[TERMINATE_DATE_KEY] = defaultDate
+        savedStateHandle[TERMINATE_REFUND_AMOUNT_KEY] = ""
+        savedStateHandle[TERMINATE_REFUND_TYPE_KEY] = PaymentType.TRANSFER.wire
+        savedStateHandle[TERMINATE_REFUND_REF_KEY] = ""
+        savedStateHandle[TERMINATE_NOTES_KEY] = ""
+        _uiState.update {
+            it.copy(
+                terminateDialogVisible = true,
+                terminationDate = defaultDate,
+                terminationDateError = false,
+                terminationRefundAmount = "",
+                terminationRefundAmountError = false,
+                terminationRefundPaymentType = PaymentType.TRANSFER,
+                terminationRefundReference = "",
+                terminationNotes = "",
+                terminationResult = null,
+                error = null,
+            )
+        }
+    }
+
+    fun closeTerminateDialog() {
+        if (_uiState.value.terminating) return
+        savedStateHandle[TERMINATE_DIALOG_KEY] = false
+        _uiState.update {
+            it.copy(
+                terminateDialogVisible = false,
+                terminationDateError = false,
+                terminationRefundAmountError = false,
+            )
+        }
+    }
+
+    fun onTerminationDateChange(value: String) {
+        savedStateHandle[TERMINATE_DATE_KEY] = value
+        _uiState.update { it.copy(terminationDate = value, terminationDateError = false, error = null) }
+    }
+
+    fun onTerminationRefundAmountChange(value: String) {
+        savedStateHandle[TERMINATE_REFUND_AMOUNT_KEY] = value
+        _uiState.update {
+            it.copy(terminationRefundAmount = value, terminationRefundAmountError = false, error = null)
+        }
+    }
+
+    fun fillFullDepositRefund() {
+        val balance = _uiState.value.detail?.depositBalance?.trim()?.toBigDecimalOrNull() ?: return
+        if (balance <= BigDecimal.ZERO) return
+        onTerminationRefundAmountChange(balance.setScale(2, RoundingMode.HALF_UP).toPlainString())
+    }
+
+    fun onTerminationRefundPaymentTypeChange(type: PaymentType) {
+        savedStateHandle[TERMINATE_REFUND_TYPE_KEY] = type.wire
+        _uiState.update { it.copy(terminationRefundPaymentType = type, error = null) }
+    }
+
+    fun onTerminationRefundReferenceChange(value: String) {
+        val trimmed = value.take(MAX_REFUND_REFERENCE_LENGTH)
+        savedStateHandle[TERMINATE_REFUND_REF_KEY] = trimmed
+        _uiState.update { it.copy(terminationRefundReference = trimmed, error = null) }
+    }
+
+    fun onTerminationNotesChange(value: String) {
+        val trimmed = value.take(MAX_TERMINATION_NOTES_LENGTH)
+        savedStateHandle[TERMINATE_NOTES_KEY] = trimmed
+        _uiState.update { it.copy(terminationNotes = trimmed, error = null) }
+    }
+
+    fun submitTermination() {
+        val current = _uiState.value
+        val tenant = current.detail ?: return
+        if (!current.canWrite || current.terminating || current.deleting || current.saving || current.renewing) return
+        if (tenant.status != TenantStatus.ACTIVE) return
+
+        val dateTrimmed = current.terminationDate.trim()
+        val parsedTermination = if (DATE_REGEX.matches(dateTrimmed)) {
+            runCatching { LocalDate.parse(dateTrimmed) }.getOrNull()
+        } else {
+            null
+        }
+        val parsedBegin = runCatching { LocalDate.parse(tenant.beginDate) }.getOrNull()
+        val dateValid = parsedTermination != null &&
+            (parsedBegin == null || !parsedTermination.isBefore(parsedBegin))
+
+        val refundTrimmed = current.terminationRefundAmount.trim()
+        val parsedRefund = if (refundTrimmed.isEmpty()) {
+            null
+        } else {
+            refundTrimmed.toBigDecimalOrNull()
+        }
+        val refundValid = refundTrimmed.isEmpty() || (parsedRefund != null && parsedRefund >= BigDecimal.ZERO)
+
+        if (!dateValid || !refundValid) {
+            _uiState.update {
+                it.copy(
+                    terminationDateError = !dateValid,
+                    terminationRefundAmountError = !refundValid,
+                )
+            }
+            return
+        }
+
+        if (!networkMonitor.currentOnline()) {
+            _uiState.update {
+                it.copy(
+                    isOnline = false,
+                    error = ApiFailure.Validation(
+                        DefaultTenantRepository.OFFLINE_TERMINATE_MESSAGE,
+                        DefaultTenantRepository.OFFLINE_TERMINATE_CODE,
+                    ),
+                )
+            }
+            return
+        }
+
+        val scaledRefund = parsedRefund?.setScale(2, RoundingMode.HALF_UP)?.toPlainString()
+        val hasPositiveRefund = parsedRefund != null && parsedRefund > BigDecimal.ZERO
+        val refundType = if (hasPositiveRefund) current.terminationRefundPaymentType else null
+        val refundRef = if (hasPositiveRefund) {
+            current.terminationRefundReference.trim().takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
+        val notes = current.terminationNotes.trim().takeIf { it.isNotEmpty() }
+
+        val signature = listOf(
+            tenant.localId,
+            dateTrimmed,
+            scaledRefund.orEmpty(),
+            refundType?.wire.orEmpty(),
+            refundRef.orEmpty(),
+            notes.orEmpty(),
+        ).joinToString("|")
+        val storedSignature = savedStateHandle.get<String>(TERMINATE_SIGNATURE_KEY)
+        val storedKey = savedStateHandle.get<String>(TERMINATE_KEY_KEY)
+        val key = if (storedSignature == signature && !storedKey.isNullOrBlank()) {
+            storedKey
+        } else {
+            UUID.randomUUID().toString()
+        }
+        savedStateHandle[TERMINATE_SIGNATURE_KEY] = signature
+        savedStateHandle[TERMINATE_KEY_KEY] = key
+
+        _uiState.update { it.copy(terminating = true, error = null) }
+        viewModelScope.launch {
+            repository.terminate(
+                tenantLocalId = tenant.localId,
+                draft = TenantTerminationDraft(
+                    terminationDate = dateTrimmed,
+                    refundDepositAmount = scaledRefund,
+                    refundPaymentType = refundType,
+                    refundReference = refundRef,
+                    notes = notes,
+                ),
+                idempotencyKey = key,
+            )
+                .onSuccess { result ->
+                    clearTerminateAttempt()
+                    savedStateHandle[TERMINATE_DIALOG_KEY] = false
+                    _uiState.update {
+                        it.copy(
+                            terminating = false,
+                            terminateDialogVisible = false,
+                            terminationDateError = false,
+                            terminationRefundAmountError = false,
+                            terminationResult = result,
+                            error = null,
+                        )
+                    }
+                }
+                .onFailure { failure ->
+                    _uiState.update {
+                        it.copy(
+                            terminating = false,
+                            isOnline = networkMonitor.currentOnline(),
+                            error = failure as? ApiFailure,
+                        )
+                    }
+                }
+        }
+    }
+
+    fun consumeTerminationResult() {
+        _uiState.update { it.copy(terminationResult = null) }
+    }
+
     fun clearError() {
         _uiState.update { it.copy(error = null) }
     }
@@ -467,6 +725,11 @@ class TenantsViewModel @Inject constructor(
         savedStateHandle[DEPOSIT_SIGNATURE_KEY] = null
     }
 
+    private fun clearTerminateAttempt() {
+        savedStateHandle[TERMINATE_KEY_KEY] = null
+        savedStateHandle[TERMINATE_SIGNATURE_KEY] = null
+    }
+
     private fun TenantsUiState.clearedErrors(): TenantsUiState = copy(
         nameError = false,
         leaseError = false,
@@ -507,6 +770,16 @@ class TenantsViewModel @Inject constructor(
         const val OPEN_LOCAL_ID_KEY = "openLocalId"
         const val DEPOSIT_KEY_KEY = "tenant_deposit_idempotency_key"
         const val DEPOSIT_SIGNATURE_KEY = "tenant_deposit_idempotency_signature"
+        const val TERMINATE_DIALOG_KEY = "tenant_terminate_dialog"
+        const val TERMINATE_DATE_KEY = "tenant_terminate_date"
+        const val TERMINATE_REFUND_AMOUNT_KEY = "tenant_terminate_refund_amount"
+        const val TERMINATE_REFUND_TYPE_KEY = "tenant_terminate_refund_type"
+        const val TERMINATE_REFUND_REF_KEY = "tenant_terminate_refund_reference"
+        const val TERMINATE_NOTES_KEY = "tenant_terminate_notes"
+        const val TERMINATE_KEY_KEY = "tenant_terminate_idempotency_key"
+        const val TERMINATE_SIGNATURE_KEY = "tenant_terminate_idempotency_signature"
+        const val MAX_REFUND_REFERENCE_LENGTH = 120
+        const val MAX_TERMINATION_NOTES_LENGTH = 1000
         val DATE_REGEX = Regex("^\\d{4}-\\d{2}-\\d{2}$")
         val MAX_VAT_RATIO = BigDecimal("9999.99")
     }

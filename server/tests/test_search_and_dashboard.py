@@ -527,3 +527,28 @@ def test_contracts_near_renewal_orders_by_end_date_then_id(client, db_session: S
     other_body = _dashboard(client, other_headers)
     assert [item["tenant_name"] for item in other_body] == ["Contrato Ajeno"]
     assert other_body[0]["property_names"] == ["Depto Ajeno"]
+
+
+def test_search_returns_dynamic_property_occupancy_status(client) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+    lease = create_lease(client, headers)
+    occupied = create_property(client, headers, name="Aurora Ocupado")
+    vacant = create_property(client, headers, name="Aurora Libre")
+    today = datetime.now(UTC).date()
+    create_contract(
+        client,
+        headers,
+        lease["id"],
+        [occupied["id"]],
+        name="Inquilino Aurora",
+        begin_date=today - timedelta(days=5),
+        end_date=today + timedelta(days=25),
+    )
+
+    result = _search(client, headers, q="aurora")
+    statuses = {item["id"]: item["status"] for item in result["properties"]}
+    assert statuses == {
+        occupied["id"]: "occupied",
+        vacant["id"]: "vacant",
+    }
