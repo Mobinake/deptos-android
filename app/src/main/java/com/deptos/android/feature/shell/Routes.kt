@@ -37,3 +37,6 @@ data object AccessRoute
 
 @Serializable
 data object SettingsRoute
+
+@Serializable
+data object HelpRoute

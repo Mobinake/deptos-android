@@ -22,6 +22,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -36,6 +38,8 @@ import com.deptos.android.domain.navigation.NavSection
 import com.deptos.android.domain.navigation.visibleSections
 import com.deptos.android.feature.access.AccessScreen
 import com.deptos.android.feature.dashboard.DashboardScreen
+import com.deptos.android.feature.help.HelpScreen
+import com.deptos.android.feature.help.HelpStep
 import com.deptos.android.feature.leases.LeasesScreen
 import com.deptos.android.feature.organization.OrganizationScreen
 import com.deptos.android.feature.properties.PropertiesScreen
@@ -55,6 +59,8 @@ fun MainShell(user: UserAccount) {
     val sections = remember(user) { visibleSections(user) }
     val currentEntry by navController.currentBackStackEntryAsState()
     val selected = currentEntry.currentSection()
+    val onHelp = currentEntry?.destination?.hasRoute<HelpRoute>() == true
+    val titleRes = if (onHelp) R.string.nav_help else selected.labelRes
 
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -68,7 +74,7 @@ fun MainShell(user: UserAccount) {
                 sections.forEach { section ->
                     NavigationDrawerItem(
                         label = { Text(stringResource(section.labelRes)) },
-                        selected = section == selected,
+                        selected = !onHelp && section == selected,
                         onClick = {
                             scope.launch { drawerState.close() }
                             navController.navigate(section.route()) {
@@ -81,13 +87,24 @@ fun MainShell(user: UserAccount) {
                         modifier = Modifier.padding(horizontal = 12.dp),
                     )
                 }
+                NavigationDrawerItem(
+                    label = { Text(stringResource(R.string.nav_help)) },
+                    selected = onHelp,
+                    onClick = {
+                        scope.launch { drawerState.close() }
+                        navController.navigate(HelpRoute) {
+                            launchSingleTop = true
+                        }
+                    },
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                )
             }
         },
     ) {
         Scaffold(
             topBar = {
                 TopAppBar(
-                    title = { Text(stringResource(selected.labelRes)) },
+                    title = { Text(stringResource(titleRes)) },
                     navigationIcon = {
                         IconButton(onClick = { scope.launch { drawerState.open() } }) {
                             Icon(
@@ -97,6 +114,18 @@ fun MainShell(user: UserAccount) {
                         }
                     },
                     actions = {
+                        val helpLabel = stringResource(R.string.nav_help)
+                        IconButton(
+                            onClick = {
+                                navController.navigate(HelpRoute) { launchSingleTop = true }
+                            },
+                        ) {
+                            Text(
+                                text = "?",
+                                style = MaterialTheme.typography.titleLarge,
+                                modifier = Modifier.semantics { contentDescription = helpLabel },
+                            )
+                        }
                         if (user.hasPermission(Permissions.REALM_VIEW)) {
                             IconButton(
                                 onClick = {
@@ -164,6 +193,20 @@ fun MainShell(user: UserAccount) {
                                     launchSingleTop = true
                                 }
                             },
+                            onOpenHelpStep = { step ->
+                                val route: Any = when (step) {
+                                    HelpStep.ORGANIZATION -> if (user.hasPermission(Permissions.REALM_MANAGE)) {
+                                        OrganizationRoute
+                                    } else {
+                                        SettingsRoute
+                                    }
+                                    HelpStep.LEASE_TEMPLATE -> LeasesRoute
+                                    HelpStep.PROPERTY -> PropertiesRoute
+                                    HelpStep.TENANT -> TenantsRoute()
+                                    HelpStep.RENTS -> RentsRoute()
+                                }
+                                navController.navigate(route) { launchSingleTop = true }
+                            },
                         )
                     } else {
                         ForbiddenScreen()
@@ -198,7 +241,11 @@ fun MainShell(user: UserAccount) {
                     SettingsScreen(
                         onOpenOrganization = { navController.navigate(OrganizationRoute) { launchSingleTop = true } },
                         onOpenAccess = { navController.navigate(AccessRoute) { launchSingleTop = true } },
+                        onOpenHelp = { navController.navigate(HelpRoute) { launchSingleTop = true } },
                     )
+                }
+                composable<HelpRoute> {
+                    HelpScreen()
                 }
             }
         }
