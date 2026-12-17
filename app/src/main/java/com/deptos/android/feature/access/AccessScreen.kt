@@ -22,15 +22,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.deptos.android.R
 import com.deptos.android.domain.model.RealmRole
+import com.deptos.android.ui.PasswordField
 import com.deptos.android.ui.messageText
 
 @Composable
@@ -79,11 +83,18 @@ fun AccessContent(
         )
 
         if (state.loading) {
-            CircularProgressIndicator()
+            val loadingDescription = stringResource(R.string.loading_content_description)
+            CircularProgressIndicator(
+                modifier = Modifier.semantics { contentDescription = loadingDescription },
+            )
         }
 
         state.error?.let { error ->
-            Text(text = error.messageText(), color = MaterialTheme.colorScheme.error)
+            Text(
+                text = error.messageText(),
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
             TextButton(onClick = onRetry, enabled = !state.loading) {
                 Text(stringResource(R.string.sync_retry))
             }
@@ -145,6 +156,7 @@ fun AccessContent(
             Text(
                 text = stringResource(R.string.placeholder_forbidden),
                 color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )
             return@Column
         }
@@ -182,19 +194,21 @@ fun AccessContent(
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
             modifier = Modifier.fillMaxWidth(),
         )
-        OutlinedTextField(
+        PasswordField(
             value = state.password,
             onValueChange = onPasswordChange,
-            label = { Text(stringResource(R.string.login_password)) },
+            label = stringResource(R.string.login_password),
             enabled = !state.adding,
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
             isError = state.addMissingFields && state.password.isBlank(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             modifier = Modifier.fillMaxWidth(),
         )
         state.addError?.let { error ->
-            Text(text = error.messageText(), color = MaterialTheme.colorScheme.error)
+            Text(
+                text = error.messageText(),
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
         }
         Button(onClick = onAdd, enabled = !state.adding, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.members_add_submit))
