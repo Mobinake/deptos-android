@@ -16,8 +16,10 @@ import com.deptos.android.domain.model.RentStatus
 import com.deptos.android.domain.model.UserAccount
 import com.deptos.android.testing.FakeAuthGateway
 import com.deptos.android.testing.FakeNetworkMonitor
+import com.deptos.android.testing.FakePdfRepository
 import com.deptos.android.testing.FakeRealmRepository
 import com.deptos.android.testing.FakeRentRepository
+import com.deptos.android.testing.FakeTenantRepository
 import com.deptos.android.testing.MemoryRentFilterStorage
 import com.deptos.android.testing.collaboratorUser
 import com.deptos.android.testing.ownerUser
@@ -25,6 +27,7 @@ import com.deptos.android.testing.sampleOrganization
 import com.deptos.android.testing.sampleRentDetail
 import com.deptos.android.testing.sampleRentSummary
 import java.math.BigDecimal
+import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -65,6 +68,8 @@ class RentsViewModelTest {
     ): RentsViewModel = RentsViewModel(
         repository = repository,
         realmRepository = realmRepository,
+        pdfRepository = FakePdfRepository(),
+        tenantRepository = FakeTenantRepository(),
         rentFilterStorage = filterStorage,
         networkMonitor = networkMonitor,
         auth = FakeAuthGateway(initialState = sessionState),
@@ -229,6 +234,8 @@ class RentsViewModelTest {
         assertEquals(firstKey, repository.recordedPaymentKeys[1])
         assertFalse(vm.uiState.value.paymentDialogVisible)
         assertTrue(vm.uiState.value.paymentSaved)
+        vm.consumePaymentSaved()
+        assertFalse(vm.uiState.value.paymentSaved)
         assertEquals(RentStatus.PARTIALLY_PAID, vm.uiState.value.detail?.status)
         assertEquals(BigDecimal("1000000.00"), vm.uiState.value.detail?.total?.remaining)
         assertTrue(repository.tenantRefreshes.contains(21))
@@ -242,6 +249,190 @@ class RentsViewModelTest {
         assertNotEquals(firstKey, repository.recordedPaymentKeys[2])
         assertEquals(RentStatus.PAID, vm.uiState.value.detail?.status)
         assertEquals(BigDecimal("0.00"), vm.uiState.value.detail?.total?.remaining)
+    }
+
+    @Test
+    fun `cobro rapido abre detalle con saldo pendiente prellenado y bloquea pagos ya cubiertos`() = runTest {
+        val summary = sampleRentSummary(
+            id = 201,
+            tenantId = 31,
+            term = 2026120100L,
+            grandTotal = BigDecimal("1600000.00"),
+            payment = BigDecimal("400000.00"),
+            remaining = BigDecimal("1200000.00"),
+            status = RentStatus.PARTIALLY_PAID,
+        )
+        val detail = sampleRentDetail(
+            id = 201,
+            tenantId = 31,
+            term = 2026120100L,
+            grandTotal = BigDecimal("1600000.00"),
+            payment = BigDecimal("400000.00"),
+            remaining = BigDecimal("1200000.00"),
+            status = RentStatus.PARTIALLY_PAID,
+        )
+        val repository = FakeRentRepository(
+            initialSummaries = listOf(summary),
+            initialDetails = listOf(detail),
+        )
+        val vm = createViewModel(
+            repository = repository,
+            filterStorage = MemoryRentFilterStorage(RentPeriodFilter(2026, 12)),
+        )
+
+        vm.quickCharge(31, 2026120100L, BigDecimal("1200000.00"))
+
+        val state = vm.uiState.value
+        assertEquals(31, state.selectedTenantId)
+        assertEquals(2026120100L, state.selectedTerm)
+        assertTrue(state.paymentDialogVisible)
+        assertEquals("1200000.00", state.paymentAmount)
+        assertEquals(PaymentType.TRANSFER, state.paymentType)
+
+        repository.recordPayment(
+            tenantId = 31,
+            term = 2026120100L,
+            draft = com.deptos.android.domain.model.RentPaymentDraft(
+                amount = "1200000.00",
+                date = "2026-12-05",
+                paymentType = PaymentType.CASH,
+            ),
+            idempotencyKey = "k-201",
+        )
+        vm.closePaymentDialog()
+        vm.openPaymentDialog()
+        assertFalse(vm.uiState.value.paymentDialogVisible)
+
+        vm.closeDetail()
+        val readOnly = createViewModel(
+            repository = repository,
+            sessionState = SessionState.LoggedIn(collaboratorUser()),
+        )
+        readOnly.quickCharge(31, 2026120100L, BigDecimal("100.00"))
+        assertNull(readOnly.uiState.value.selectedTenantId)
+        assertFalse(readOnly.uiState.value.paymentDialogVisible)
+    }
+
+    @Test
+    fun `registrar pago con saldo cero no abre el dialogo`() = runTest {
+        val detail = sampleRentDetail(
+            id = 202,
+            tenantId = 32,
+            term = 2026120100L,
+            grandTotal = BigDecimal("1600000.00"),
+            payment = BigDecimal("1600000.00"),
+            remaining = BigDecimal("0.00"),
+            status = RentStatus.PAID,
+        )
+        val repository = FakeRentRepository(
+            initialSummaries = listOf(
+                sampleRentSummary(
+                    id = 202,
+                    tenantId = 32,
+                    term = 2026120100L,
+                    grandTotal = BigDecimal("1600000.00"),
+                    payment = BigDecimal("1600000.00"),
+                    remaining = BigDecimal("0.00"),
+                    status = RentStatus.PAID,
+                ),
+            ),
+            initialDetails = listOf(detail),
+        )
+        val vm = createViewModel(
+            repository = repository,
+            filterStorage = MemoryRentFilterStorage(RentPeriodFilter(2026, 12)),
+        )
+
+        vm.openDetail(32, 2026120100L)
+        vm.openPaymentDialog()
+
+        assertFalse(vm.uiState.value.paymentDialogVisible)
+        assertTrue(vm.uiState.value.paymentAmount.isEmpty())
+    }
+
+    @Test
+    fun `navegar al periodo anterior conserva inquilino y sufijo del term`() = runTest {
+        val repository = FakeRentRepository(
+            initialDetails = listOf(sampleRentDetail(id = 203, tenantId = 33, term = 2026010100L)),
+        )
+        val vm = createViewModel(
+            repository = repository,
+            filterStorage = MemoryRentFilterStorage(RentPeriodFilter(2026, 1)),
+        )
+
+        vm.openDetail(33, 2026010100L)
+        vm.openPreviousPeriod()
+
+        assertEquals(33, vm.uiState.value.selectedTenantId)
+        assertEquals(2025120100L, vm.uiState.value.selectedTerm)
+    }
+
+    @Test
+    fun `preview de ajustes recalcula total y pendiente en vivo`() = runTest {
+        val detail = sampleRentDetail(
+            id = 204,
+            tenantId = 34,
+            term = 2026120100L,
+            grandTotal = BigDecimal("1550000.00"),
+            remaining = BigDecimal("1550000.00"),
+            debts = listOf(
+                RentLineItem(
+                    id = 20,
+                    kind = RentLineKind.DEBT,
+                    source = RentLineSource.CONTRACT,
+                    description = "Arrastre",
+                    amount = BigDecimal("50000.00"),
+                ),
+                RentLineItem(
+                    id = 21,
+                    kind = RentLineKind.DEBT,
+                    source = RentLineSource.MANUAL,
+                    description = "Cargo previo",
+                    amount = BigDecimal("20000.00"),
+                ),
+            ),
+            discounts = listOf(
+                RentLineItem(
+                    id = 22,
+                    kind = RentLineKind.DISCOUNT,
+                    source = RentLineSource.CONTRACT,
+                    description = "Descuento contrato",
+                    amount = BigDecimal("100000.00"),
+                ),
+                RentLineItem(
+                    id = 23,
+                    kind = RentLineKind.DISCOUNT,
+                    source = RentLineSource.MANUAL,
+                    description = "Bonificación previa",
+                    amount = BigDecimal("20000.00"),
+                ),
+            ),
+        )
+        val repository = FakeRentRepository(
+            initialSummaries = listOf(sampleRentSummary(id = 204, tenantId = 34, term = 2026120100L)),
+            initialDetails = listOf(detail),
+        )
+        val vm = createViewModel(
+            repository = repository,
+            filterStorage = MemoryRentFilterStorage(RentPeriodFilter(2026, 12)),
+        )
+
+        vm.openDetail(34, 2026120100L)
+        vm.openAdjustmentsDialog()
+
+        val initialPreview = vm.uiState.value.adjustmentPreview
+        assertNotNull(initialPreview)
+        assertEquals(BigDecimal("1550000.00"), initialPreview?.currentGrandTotal)
+        assertEquals(BigDecimal("1550000.00"), initialPreview?.newGrandTotal)
+        assertEquals(BigDecimal("0.00"), initialPreview?.delta)
+
+        vm.onAdjustmentDebtAmountChange(0, "150000.00")
+
+        val preview = vm.uiState.value.adjustmentPreview
+        assertEquals(BigDecimal("1680000.00"), preview?.newGrandTotal)
+        assertEquals(BigDecimal("130000.00"), preview?.delta)
+        assertEquals(BigDecimal("1680000.00"), preview?.newRemaining)
+        assertEquals(BigDecimal("1550000.00"), preview?.currentRemaining)
     }
 
     @Test
@@ -364,6 +555,8 @@ class RentsViewModelTest {
         assertEquals(firstKey, repository.adjustedRentKeys[1])
         assertFalse(vm.uiState.value.adjustmentsDialogVisible)
         assertTrue(vm.uiState.value.adjustmentsSaved)
+        vm.consumeAdjustmentsSaved()
+        assertFalse(vm.uiState.value.adjustmentsSaved)
         assertEquals(BigDecimal("220000.00"), vm.uiState.value.detail?.total?.debts)
         assertEquals(BigDecimal("120000.00"), vm.uiState.value.detail?.total?.discount)
         assertTrue(repository.tenantRefreshes.contains(21))
@@ -381,5 +574,41 @@ class RentsViewModelTest {
         vm.openAdjustmentsDialog()
         assertFalse(vm.uiState.value.adjustmentsDialogVisible)
         assertTrue(repository.adjustedRents.isEmpty())
+    }
+
+    @Test
+    fun `meses del selector usan abreviaturas de enero a diciembre`() {
+        val expected = listOf(
+            "Ene", "Feb", "Mar", "Abr", "May", "Jun",
+            "Jul", "Ago", "Sep", "Oct", "Nov", "Dic",
+        )
+
+        assertEquals(expected, (1..12).map(::shortMonthLabel))
+        assertEquals("13", shortMonthLabel(13))
+    }
+
+    @Test
+    fun `el dialogo de pago prellena la fecha actual`() = runTest {
+        val detail = sampleRentDetail(
+            id = 205,
+            tenantId = 35,
+            term = 2026120100L,
+            grandTotal = BigDecimal("1600000.00"),
+            payment = BigDecimal("0.00"),
+            remaining = BigDecimal("1600000.00"),
+            status = RentStatus.UNPAID,
+        )
+        val repository = FakeRentRepository(initialDetails = listOf(detail))
+        val vm = createViewModel(
+            repository = repository,
+            filterStorage = MemoryRentFilterStorage(RentPeriodFilter(2026, 12)),
+        )
+
+        assertEquals(LocalDate.now().toString(), vm.uiState.value.paymentDate)
+        vm.openDetail(35, 2026120100L)
+        vm.openPaymentDialog()
+
+        assertTrue(vm.uiState.value.paymentDialogVisible)
+        assertEquals(LocalDate.now().toString(), vm.uiState.value.paymentDate)
     }
 }

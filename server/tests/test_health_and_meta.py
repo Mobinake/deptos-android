@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from jwt import InvalidTokenError
 from pydantic import ValidationError
 from sqlalchemy import create_engine, inspect
@@ -87,6 +88,76 @@ def test_production_requires_non_default_secret_key() -> None:
     assert prod.environment == "production"
 
 
+def _assert_content_tables_and_columns(inspector) -> None:
+    tables = set(inspector.get_table_names())
+    assert {"templates", "documents", "email_logs"}.issubset(tables)
+
+    template_columns = {column["name"] for column in inspector.get_columns("templates")}
+    assert {
+        "id",
+        "realm_id",
+        "name",
+        "description",
+        "kind",
+        "text",
+        "created_at",
+        "updated_at",
+        "deleted_at",
+    }.issubset(template_columns)
+
+    document_columns = {column["name"] for column in inspector.get_columns("documents")}
+    assert {
+        "id",
+        "realm_id",
+        "tenant_id",
+        "name",
+        "kind",
+        "text",
+        "mime_type",
+        "file_size",
+        "storage_name",
+        "expiry_date",
+        "created_at",
+        "updated_at",
+        "deleted_at",
+    }.issubset(document_columns)
+
+    email_log_columns = {column["name"] for column in inspector.get_columns("email_logs")}
+    assert {
+        "id",
+        "realm_id",
+        "tenant_id",
+        "template_id",
+        "document_id",
+        "to_email",
+        "subject",
+        "body",
+        "kind",
+        "status",
+        "error",
+        "sent_at",
+        "created_at",
+        "updated_at",
+    }.issubset(email_log_columns)
+
+
+def test_alembic_revision_ids_fit_version_num() -> None:
+    server_dir = Path(__file__).resolve().parents[1]
+    alembic_cfg = Config(str(server_dir / "alembic.ini"))
+    alembic_cfg.set_main_option("script_location", str(server_dir / "alembic"))
+    script = ScriptDirectory.from_config(alembic_cfg)
+    revisions = list(script.walk_revisions())
+    assert revisions
+    for revision in revisions:
+        assert len(revision.revision) <= 32, revision.revision
+        down_revision = revision.down_revision
+        if isinstance(down_revision, str):
+            assert len(down_revision) <= 32, down_revision
+        elif down_revision is not None:
+            for item in down_revision:
+                assert len(item) <= 32, item
+
+
 def test_alembic_upgrade_downgrade_roundtrip(tmp_path: Path, monkeypatch) -> None:
     db_file = tmp_path / "alembic_check.db"
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_file}")
@@ -115,8 +186,12 @@ def test_alembic_upgrade_downgrade_roundtrip(tmp_path: Path, monkeypatch) -> Non
                 "tenant_properties",
                 "security_deposit_entries",
                 "sync_tombstones",
+                "templates",
+                "documents",
+                "email_logs",
                 "alembic_version",
             }.issubset(tables)
+            _assert_content_tables_and_columns(inspector)
             realm_columns = {column["name"] for column in inspector.get_columns("realms")}
             assert {
                 "company_info",
@@ -189,6 +264,9 @@ def test_alembic_upgrade_downgrade_roundtrip(tmp_path: Path, monkeypatch) -> Non
             assert "tenant_properties" not in tables_after_downgrade
             assert "security_deposit_entries" not in tables_after_downgrade
             assert "sync_tombstones" not in tables_after_downgrade
+            assert "templates" not in tables_after_downgrade
+            assert "documents" not in tables_after_downgrade
+            assert "email_logs" not in tables_after_downgrade
             assert "properties" not in tables_after_downgrade
             assert "leases" not in tables_after_downgrade
             assert "idempotency_keys" not in tables_after_downgrade
@@ -208,7 +286,11 @@ def test_alembic_upgrade_downgrade_roundtrip(tmp_path: Path, monkeypatch) -> Non
                 "tenant_properties",
                 "security_deposit_entries",
                 "sync_tombstones",
+                "templates",
+                "documents",
+                "email_logs",
             }.issubset(tables_after_reupgrade)
+            _assert_content_tables_and_columns(inspect(engine))
         finally:
             engine.dispose()
     finally:

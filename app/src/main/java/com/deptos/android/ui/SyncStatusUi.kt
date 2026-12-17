@@ -1,10 +1,31 @@
 package com.deptos.android.ui
 
+import androidx.annotation.StringRes
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Warning
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.graphics.Color
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import com.deptos.android.R
 import com.deptos.android.domain.model.LeaseTimeRange
 import com.deptos.android.domain.model.PaymentType
@@ -14,27 +35,173 @@ import com.deptos.android.domain.model.SecurityDepositKind
 import com.deptos.android.domain.model.SyncStatus
 import com.deptos.android.domain.model.TenantStatus
 
-@Composable
-fun syncStatusLabel(status: SyncStatus): String? = when (status) {
+enum class SyncStatusIcon {
+    PENDING,
+    CONFLICT,
+}
+
+data class SyncStatusInfo(
+    @StringRes val labelRes: Int,
+    @StringRes val explanationRes: Int,
+    val icon: SyncStatusIcon,
+    val isConflict: Boolean,
+)
+
+fun syncStatusInfo(status: SyncStatus): SyncStatusInfo? = when (status) {
     SyncStatus.SYNCED -> null
-    SyncStatus.PENDING_CREATE -> stringResource(R.string.sync_pending_create)
-    SyncStatus.PENDING_UPDATE -> stringResource(R.string.sync_pending_update)
-    SyncStatus.FAILED_CONFLICT -> stringResource(R.string.sync_failed_conflict)
+    SyncStatus.PENDING_CREATE -> SyncStatusInfo(
+        labelRes = R.string.sync_pending_create,
+        explanationRes = R.string.sync_pending_create_explanation,
+        icon = SyncStatusIcon.PENDING,
+        isConflict = false,
+    )
+    SyncStatus.PENDING_UPDATE -> SyncStatusInfo(
+        labelRes = R.string.sync_pending_update,
+        explanationRes = R.string.sync_pending_update_explanation,
+        icon = SyncStatusIcon.PENDING,
+        isConflict = false,
+    )
+    SyncStatus.FAILED_CONFLICT -> SyncStatusInfo(
+        labelRes = R.string.sync_failed_conflict,
+        explanationRes = R.string.sync_failed_conflict_explanation,
+        icon = SyncStatusIcon.CONFLICT,
+        isConflict = true,
+    )
 }
 
 @Composable
-fun SyncStatusBadge(status: SyncStatus) {
-    val label = syncStatusLabel(status) ?: return
-    val color: Color = if (status == SyncStatus.FAILED_CONFLICT) {
-        MaterialTheme.colorScheme.error
+fun syncStatusLabel(status: SyncStatus): String? =
+    syncStatusInfo(status)?.let { stringResource(it.labelRes) }
+
+@Composable
+fun SyncStatusBadge(
+    status: SyncStatus,
+    canWrite: Boolean = false,
+    onRetry: (() -> Unit)? = null,
+    onDiscard: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    val info = syncStatusInfo(status) ?: return
+    var dialogVisible by remember { mutableStateOf(false) }
+    var confirmDiscard by remember { mutableStateOf(false) }
+    val label = stringResource(info.labelRes)
+    val containerColor = if (info.isConflict) {
+        MaterialTheme.colorScheme.errorContainer
     } else {
-        MaterialTheme.colorScheme.tertiary
+        MaterialTheme.colorScheme.tertiaryContainer
     }
-    Text(
-        text = label,
-        color = color,
-        style = MaterialTheme.typography.labelMedium,
-    )
+    val contentColor = if (info.isConflict) {
+        MaterialTheme.colorScheme.onErrorContainer
+    } else {
+        MaterialTheme.colorScheme.onTertiaryContainer
+    }
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = containerColor,
+        contentColor = contentColor,
+        modifier = modifier.clickable { dialogVisible = true },
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                imageVector = if (info.icon == SyncStatusIcon.CONFLICT) {
+                    Icons.Outlined.Warning
+                } else {
+                    Icons.Outlined.Refresh
+                },
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(text = label, style = MaterialTheme.typography.labelSmall)
+        }
+    }
+    if (dialogVisible) {
+        AlertDialog(
+            onDismissRequest = {
+                dialogVisible = false
+                confirmDiscard = false
+            },
+            title = { Text(stringResource(R.string.sync_dialog_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = stringResource(info.explanationRes),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    if (confirmDiscard) {
+                        Text(
+                            text = stringResource(R.string.sync_discard_confirm_message),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Row {
+                    if (info.isConflict && canWrite) {
+                        if (onRetry != null && !confirmDiscard) {
+                            TextButton(
+                                onClick = {
+                                    dialogVisible = false
+                                    confirmDiscard = false
+                                    onRetry()
+                                },
+                            ) {
+                                Text(stringResource(R.string.sync_retry))
+                            }
+                        }
+                        if (onDiscard != null) {
+                            TextButton(
+                                onClick = {
+                                    if (confirmDiscard) {
+                                        dialogVisible = false
+                                        confirmDiscard = false
+                                        onDiscard()
+                                    } else {
+                                        confirmDiscard = true
+                                    }
+                                },
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        if (confirmDiscard) {
+                                            R.string.sync_discard_confirm_button
+                                        } else {
+                                            R.string.sync_discard_local
+                                        },
+                                    ),
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
+                    }
+                    if (!confirmDiscard) {
+                        TextButton(onClick = { dialogVisible = false }) {
+                            Text(stringResource(R.string.sync_close))
+                        }
+                    }
+                }
+            },
+            dismissButton = if (confirmDiscard) {
+                {
+                    TextButton(onClick = { confirmDiscard = false }) {
+                        Text(stringResource(R.string.sync_discard_cancel))
+                    }
+                }
+            } else {
+                null
+            },
+        )
+    }
 }
 
 @Composable

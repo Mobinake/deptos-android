@@ -10,7 +10,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -18,19 +20,25 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.deptos.android.R
 import com.deptos.android.domain.model.RealmRole
+import com.deptos.android.ui.LocalAppSnackbar
+import com.deptos.android.ui.PasswordField
 import com.deptos.android.ui.messageText
 
 @Composable
@@ -43,8 +51,12 @@ fun AccessScreen(viewModel: AccessViewModel = hiltViewModel()) {
         onLastnameChange = viewModel::onLastnameChange,
         onPasswordChange = viewModel::onPasswordChange,
         onAdd = viewModel::addMember,
-        onRemove = viewModel::removeMember,
+        onRequestRemove = viewModel::requestRemoveMember,
+        onConfirmRemove = viewModel::confirmRemoveMember,
+        onCancelRemove = viewModel::cancelRemoveMember,
         onRetry = viewModel::load,
+        onConsumeAdded = viewModel::consumeAdded,
+        onConsumeRemoved = viewModel::consumeRemoved,
     )
 }
 
@@ -56,9 +68,28 @@ fun AccessContent(
     onLastnameChange: (String) -> Unit,
     onPasswordChange: (String) -> Unit,
     onAdd: () -> Unit,
-    onRemove: (Int) -> Unit,
+    onRequestRemove: (Int) -> Unit,
+    onConfirmRemove: () -> Unit,
+    onCancelRemove: () -> Unit,
     onRetry: () -> Unit,
+    onConsumeAdded: () -> Unit = {},
+    onConsumeRemoved: () -> Unit = {},
 ) {
+    val snackbar = LocalAppSnackbar.current
+    val addedMessage = stringResource(R.string.members_added)
+    val removedMessage = stringResource(R.string.members_removed)
+    LaunchedEffect(state.added) {
+        if (state.added) {
+            snackbar?.showSnackbar(addedMessage)
+            onConsumeAdded()
+        }
+    }
+    LaunchedEffect(state.removed) {
+        if (state.removed) {
+            snackbar?.showSnackbar(removedMessage)
+            onConsumeRemoved()
+        }
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -79,11 +110,18 @@ fun AccessContent(
         )
 
         if (state.loading) {
-            CircularProgressIndicator()
+            val loadingDescription = stringResource(R.string.loading_content_description)
+            CircularProgressIndicator(
+                modifier = Modifier.semantics { contentDescription = loadingDescription },
+            )
         }
 
         state.error?.let { error ->
-            Text(text = error.messageText(), color = MaterialTheme.colorScheme.error)
+            Text(
+                text = error.messageText(),
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
             TextButton(onClick = onRetry, enabled = !state.loading) {
                 Text(stringResource(R.string.sync_retry))
             }
@@ -119,7 +157,7 @@ fun AccessContent(
                 }
                 if (state.canManage && member.role != RealmRole.OWNER) {
                     TextButton(
-                        onClick = { onRemove(member.id) },
+                        onClick = { onRequestRemove(member.id) },
                         enabled = state.removingId == null,
                     ) {
                         Text(stringResource(R.string.members_remove))
@@ -137,14 +175,11 @@ fun AccessContent(
             )
         }
 
-        if (state.removed) {
-            Text(text = stringResource(R.string.members_removed), color = MaterialTheme.colorScheme.primary)
-        }
-
         if (!state.canManage) {
             Text(
                 text = stringResource(R.string.placeholder_forbidden),
                 color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )
             return@Column
         }
@@ -182,22 +217,51 @@ fun AccessContent(
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
             modifier = Modifier.fillMaxWidth(),
         )
-        OutlinedTextField(
+        PasswordField(
             value = state.password,
             onValueChange = onPasswordChange,
-            label = { Text(stringResource(R.string.login_password)) },
+            label = stringResource(R.string.login_password),
             enabled = !state.adding,
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
             isError = state.addMissingFields && state.password.isBlank(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             modifier = Modifier.fillMaxWidth(),
         )
         state.addError?.let { error ->
-            Text(text = error.messageText(), color = MaterialTheme.colorScheme.error)
+            Text(
+                text = error.messageText(),
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
         }
         Button(onClick = onAdd, enabled = !state.adding, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.members_add_submit))
         }
+    }
+    if (state.pendingRemoveId != null) {
+        val pendingMember = state.members.firstOrNull { it.id == state.pendingRemoveId }
+        val pendingName = pendingMember?.fullName?.takeIf { it.isNotBlank() } ?: pendingMember?.email.orEmpty()
+        AlertDialog(
+            onDismissRequest = onCancelRemove,
+            title = { Text(stringResource(R.string.members_remove_confirm_title)) },
+            text = {
+                Text(
+                    if (pendingName.isNotBlank()) {
+                        stringResource(R.string.members_remove_confirm, pendingName)
+                    } else {
+                        stringResource(R.string.members_remove_confirm_generic)
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = onConfirmRemove) {
+                    Text(stringResource(R.string.members_remove_confirm_button))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onCancelRemove) {
+                    Text(stringResource(R.string.members_remove_cancel))
+                }
+            },
+        )
     }
 }

@@ -9,13 +9,22 @@ data object LoginRoute
 data object SignupRoute
 
 @Serializable
-data object PropertiesRoute
+data class PropertiesRoute(
+    val openLocalId: String? = null,
+    val openServerId: Int? = null,
+)
 
 @Serializable
-data object LeasesRoute
+data class LeasesRoute(
+    val openLocalId: String? = null,
+    val openServerId: Int? = null,
+)
 
 @Serializable
-data class TenantsRoute(val openLocalId: String? = null)
+data class TenantsRoute(
+    val openLocalId: String? = null,
+    val openServerId: Int? = null,
+)
 
 @Serializable
 data class RentsRoute(
@@ -25,6 +34,9 @@ data class RentsRoute(
 
 @Serializable
 data object DashboardRoute
+
+@Serializable
+data object ActivityRoute
 
 @Serializable
 data object SearchRoute
@@ -37,3 +49,21 @@ data object AccessRoute
 
 @Serializable
 data object SettingsRoute
+
+@Serializable
+data object HelpRoute
+
+@Serializable
+data class DocumentsRoute(
+    val tenantServerId: Int? = null,
+    val tenantName: String? = null,
+)
+
+@Serializable
+data object TemplatesRoute
+
+@Serializable
+data class EmailsRoute(
+    val tenantId: Int? = null,
+    val tenantName: String? = null,
+)

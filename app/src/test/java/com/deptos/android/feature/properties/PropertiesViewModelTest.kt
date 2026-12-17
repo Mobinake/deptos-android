@@ -4,12 +4,15 @@ import androidx.lifecycle.SavedStateHandle
 import app.cash.turbine.test
 import com.deptos.android.core.network.ApiFailure
 import com.deptos.android.core.session.SessionState
+import com.deptos.android.domain.model.Property
 import com.deptos.android.domain.model.PropertyKind
 import com.deptos.android.domain.model.SyncStatus
 import com.deptos.android.testing.FakeAuthGateway
 import com.deptos.android.testing.FakePropertyRepository
+import com.deptos.android.testing.FakeRealmRepository
 import com.deptos.android.testing.collaboratorUser
 import com.deptos.android.testing.ownerUser
+import com.deptos.android.testing.sampleOrganization
 import com.deptos.android.testing.sampleProperty
 import com.deptos.android.testing.testJson
 import kotlinx.coroutines.CompletableDeferred
@@ -45,7 +48,14 @@ class PropertiesViewModelTest {
         repository: FakePropertyRepository = FakePropertyRepository(),
         state: SessionState = SessionState.LoggedIn(ownerUser()),
         handle: SavedStateHandle = SavedStateHandle(),
-    ) = PropertiesViewModel(repository, FakeAuthGateway(initialState = state), handle, testJson)
+        realmRepository: FakeRealmRepository = FakeRealmRepository(),
+    ) = PropertiesViewModel(
+        repository,
+        realmRepository,
+        FakeAuthGateway(initialState = state),
+        handle,
+        testJson,
+    )
 
     @Test
     fun `observa propiedades y filtra por busqueda y tipo con Turbine`() = runTest {
@@ -78,6 +88,64 @@ class PropertiesViewModelTest {
             assertEquals(PropertyKind.APARTMENT, state.kindFilter)
             assertEquals(listOf("p1"), state.properties.map { it.localId })
         }
+    }
+
+    @Test
+    fun `filtra por estado ordena y distingue lista vacia de filtros`() = runTest {
+        val repository = FakePropertyRepository(
+            listOf(
+                sampleProperty(
+                    localId = "p1",
+                    name = "Zeta",
+                    price = "2000.00",
+                    status = Property.STATUS_OCCUPIED,
+                ),
+                sampleProperty(
+                    localId = "p2",
+                    name = "Alfa",
+                    price = "1000.00",
+                    status = Property.STATUS_VACANT,
+                ),
+                sampleProperty(
+                    localId = "p3",
+                    name = "Beta",
+                    price = "3000.00",
+                    status = Property.STATUS_VACANT,
+                ),
+            ),
+        )
+        val viewModel = viewModel(repository)
+
+        assertTrue(viewModel.uiState.value.hasAnyData)
+        assertEquals(listOf("p2", "p3", "p1"), viewModel.uiState.value.properties.map { it.localId })
+
+        viewModel.onStatusFilterChange(PropertyStatusFilter.VACANT)
+        assertEquals(listOf("p2", "p3"), viewModel.uiState.value.properties.map { it.localId })
+
+        viewModel.onSortOrderChange(PropertySortOrder.PRICE_DESC)
+        assertEquals(listOf("p3", "p2"), viewModel.uiState.value.properties.map { it.localId })
+
+        viewModel.onStatusFilterChange(PropertyStatusFilter.OCCUPIED)
+        assertEquals(listOf("p1"), viewModel.uiState.value.properties.map { it.localId })
+
+        viewModel.onQueryChange("no existe")
+        assertTrue(viewModel.uiState.value.properties.isEmpty())
+        assertTrue(viewModel.uiState.value.hasAnyData)
+        assertTrue(viewModel.uiState.value.hasActiveFilters)
+
+        viewModel.clearFilters()
+        assertEquals("", viewModel.uiState.value.query)
+        assertEquals(PropertyStatusFilter.ALL, viewModel.uiState.value.statusFilter)
+        assertNull(viewModel.uiState.value.kindFilter)
+        assertEquals(3, viewModel.uiState.value.properties.size)
+    }
+
+    @Test
+    fun `sin datos hasAnyData es falso`() = runTest {
+        val viewModel = viewModel(FakePropertyRepository())
+
+        assertFalse(viewModel.uiState.value.hasAnyData)
+        assertTrue(viewModel.uiState.value.properties.isEmpty())
     }
 
     @Test
@@ -227,6 +295,32 @@ class PropertiesViewModelTest {
     }
 
     @Test
+    fun `abre el detalle cuando la ruta trae openLocalId`() = runTest {
+        val property = sampleProperty(localId = "p1", serverId = 5, name = "Depto Centro")
+        val repository = FakePropertyRepository(listOf(property))
+        val handle = SavedStateHandle(mapOf("openLocalId" to "p1"))
+
+        val viewModel = viewModel(repository, handle = handle)
+
+        assertEquals("p1", viewModel.uiState.value.detailLocalId)
+        assertEquals("Depto Centro", viewModel.uiState.value.detail?.name)
+        assertNull(handle.get<String>("openLocalId"))
+    }
+
+    @Test
+    fun `resuelve openServerId contra el cache local para abrir el detalle`() = runTest {
+        val property = sampleProperty(localId = "p1", serverId = 5, name = "Depto Centro")
+        val repository = FakePropertyRepository(listOf(property))
+        val handle = SavedStateHandle(mapOf("openLocalId" to "remote-5", "openServerId" to 5))
+
+        val viewModel = viewModel(repository, handle = handle)
+
+        assertEquals("p1", viewModel.uiState.value.detailLocalId)
+        assertEquals("Depto Centro", viewModel.uiState.value.detail?.name)
+        assertNull(handle.get<Int>("openServerId"))
+    }
+
+    @Test
     fun `un borrado en curso bloquea abrir o cerrar otro detalle`() = runTest {
         val p1 = sampleProperty(localId = "p1", serverId = 1, name = "Uno")
         val p2 = sampleProperty(localId = "p2", serverId = 2, name = "Dos")
@@ -248,5 +342,78 @@ class PropertiesViewModelTest {
 
         assertFalse(viewModel.uiState.value.deleting)
         assertNull(viewModel.uiState.value.detailLocalId)
+    }
+
+    @Test
+    fun `expone el simbolo de moneda de la organizacion`() = runTest {
+        val realm = FakeRealmRepository(
+            organization = sampleOrganization().copy(currency = "USD", currencySymbol = "\$"),
+        )
+        val viewModel = viewModel(realmRepository = realm)
+
+        assertEquals("\$", viewModel.uiState.value.currencySymbol)
+    }
+
+    @Test
+    fun `guardar y eliminar propiedades emiten confirmaciones consumibles`() = runTest {
+        val property = sampleProperty(localId = "p1", serverId = 5, name = "Original")
+        val repository = FakePropertyRepository(listOf(property))
+        val viewModel = viewModel(repository)
+
+        viewModel.openEditForm(property)
+        viewModel.onFormChange(viewModel.uiState.value.form.copy(name = "Renombrada"))
+        viewModel.submit()
+
+        assertTrue(viewModel.uiState.value.saved)
+        viewModel.consumeSaved()
+        assertFalse(viewModel.uiState.value.saved)
+
+        viewModel.openDetail("p1")
+        viewModel.deleteProperty("p1")
+
+        assertTrue(viewModel.uiState.value.deleted)
+        viewModel.consumeDeleted()
+        assertFalse(viewModel.uiState.value.deleted)
+    }
+
+    @Test
+    fun `descartar cambio local lo delega al repositorio y refresca el estado`() = runTest {
+        val conflicted = sampleProperty(
+            localId = "p1",
+            serverId = 5,
+            syncStatus = SyncStatus.FAILED_CONFLICT,
+        )
+        val repository = FakePropertyRepository(listOf(conflicted))
+        val viewModel = viewModel(repository)
+        viewModel.openDetail("p1")
+
+        viewModel.discardLocalChange("p1")
+
+        assertEquals(listOf("p1"), repository.discarded)
+        assertEquals(SyncStatus.SYNCED, viewModel.uiState.value.detail?.syncStatus)
+    }
+
+    @Test
+    fun `descartar sin permiso de escritura no llama al repositorio`() = runTest {
+        val conflicted = sampleProperty(localId = "p1", serverId = 5, syncStatus = SyncStatus.FAILED_CONFLICT)
+        val repository = FakePropertyRepository(listOf(conflicted))
+        val viewModel = viewModel(repository, state = SessionState.LoggedIn(collaboratorUser()))
+
+        viewModel.discardLocalChange("p1")
+
+        assertTrue(repository.discarded.isEmpty())
+    }
+
+    @Test
+    fun `fallo al descartar cambio local queda en el estado`() = runTest {
+        val conflicted = sampleProperty(localId = "p1", serverId = 5, syncStatus = SyncStatus.FAILED_CONFLICT)
+        val repository = FakePropertyRepository(listOf(conflicted))
+        repository.discardResult = Result.failure(ApiFailure.Server(503, "Temporal"))
+        val viewModel = viewModel(repository)
+        viewModel.openDetail("p1")
+
+        viewModel.discardLocalChange("p1")
+
+        assertTrue(viewModel.uiState.value.error is ApiFailure.Server)
     }
 }

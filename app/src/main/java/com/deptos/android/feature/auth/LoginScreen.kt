@@ -22,14 +22,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.deptos.android.R
+import com.deptos.android.ui.PasswordField
 import com.deptos.android.ui.messageText
 
 @Composable
@@ -88,12 +92,10 @@ fun LoginContent(
             modifier = Modifier.fillMaxWidth(),
         )
 
-        OutlinedTextField(
+        PasswordField(
             value = state.password,
             onValueChange = onPasswordChange,
-            label = { Text(stringResource(R.string.login_password)) },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
+            label = stringResource(R.string.login_password),
             isError = state.missingFields && state.password.isBlank(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { onSubmit() }),
@@ -105,6 +107,7 @@ fun LoginContent(
                 text = error.messageText(),
                 color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
         if (state.missingFields) {
@@ -112,6 +115,7 @@ fun LoginContent(
                 text = stringResource(R.string.error_required),
                 color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
 
@@ -121,8 +125,11 @@ fun LoginContent(
             modifier = Modifier.fillMaxWidth(),
         ) {
             if (state.submitting) {
+                val loadingDescription = stringResource(R.string.loading_content_description)
                 CircularProgressIndicator(
-                    modifier = Modifier.padding(end = 12.dp),
+                    modifier = Modifier
+                        .padding(end = 12.dp)
+                        .semantics { contentDescription = loadingDescription },
                     strokeWidth = 2.dp,
                 )
                 Text(stringResource(R.string.login_in_progress))
@@ -140,6 +147,7 @@ fun LoginContent(
                 text = stringResource(R.string.signup_check_failed),
                 color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )
             TextButton(onClick = onRetrySignup) {
                 Text(stringResource(R.string.signup_retry))

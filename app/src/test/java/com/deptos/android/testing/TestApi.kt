@@ -167,15 +167,21 @@ fun syncPullJson(
     leasesJson: String = "",
     tenantsJson: String = "",
     rentsJson: String = "",
+    templatesJson: String = "",
+    documentsJson: String = "",
     removedPropertyIds: List<Int> = emptyList(),
     removedLeaseIds: List<Int> = emptyList(),
     removedTenantIds: List<Int> = emptyList(),
     removedRentIds: List<Int> = emptyList(),
+    removedTemplateIds: List<Int> = emptyList(),
+    removedDocumentIds: List<Int> = emptyList(),
 ): String {
     val removedProperties = removedPropertyIds.joinToString(",")
     val removedLeases = removedLeaseIds.joinToString(",")
     val removedTenants = removedTenantIds.joinToString(",")
     val removedRents = removedRentIds.joinToString(",")
+    val removedTemplates = removedTemplateIds.joinToString(",")
+    val removedDocuments = removedDocumentIds.joinToString(",")
     return """
     {
       "server_time": "$serverTime",
@@ -183,12 +189,52 @@ fun syncPullJson(
       "leases": [$leasesJson],
       "tenants": [$tenantsJson],
       "rents": [$rentsJson],
+      "templates": [$templatesJson],
+      "documents": [$documentsJson],
       "removed_property_ids": [$removedProperties],
       "removed_lease_ids": [$removedLeases],
       "removed_tenant_ids": [$removedTenants],
-      "removed_rent_ids": [$removedRents]
+      "removed_rent_ids": [$removedRents],
+      "removed_template_ids": [$removedTemplates],
+      "removed_document_ids": [$removedDocuments]
     }
     """.trimIndent()
+}
+
+fun templateJson(
+    id: Int = 3,
+    realmId: Int = 10,
+    name: String = "Contrato base",
+    description: String? = "Plantilla de contrato",
+    kind: String = "text",
+    text: String? = "Cuerpo del contrato",
+    createdAt: String = "2026-12-01T10:00:00Z",
+    updatedAt: String = "2026-12-01T10:00:00Z",
+): String {
+    val descriptionJson = if (description == null) "null" else "\"$description\""
+    val textJson = if (text == null) "null" else "\"$text\""
+    return """{"id":$id,"realm_id":$realmId,"name":"$name","description":$descriptionJson,"kind":"$kind","text":$textJson,"created_at":"$createdAt","updated_at":"$updatedAt"}"""
+}
+
+fun documentJson(
+    id: Int = 4,
+    realmId: Int = 10,
+    tenantId: Int? = 1,
+    name: String = "Recibo enero",
+    kind: String = "file",
+    text: String? = null,
+    mimeType: String? = "application/pdf",
+    fileSize: Int? = 2048,
+    expiryDate: String? = "2027-01-01",
+    createdAt: String = "2026-12-01T10:00:00Z",
+    updatedAt: String = "2026-12-01T10:00:00Z",
+): String {
+    val tenantJson = tenantId?.toString() ?: "null"
+    val textJson = if (text == null) "null" else "\"$text\""
+    val mimeJson = if (mimeType == null) "null" else "\"$mimeType\""
+    val sizeJson = fileSize?.toString() ?: "null"
+    val expiryJson = if (expiryDate == null) "null" else "\"$expiryDate\""
+    return """{"id":$id,"realm_id":$realmId,"tenant_id":$tenantJson,"name":"$name","kind":"$kind","text":$textJson,"mime_type":$mimeJson,"file_size":$sizeJson,"expiry_date":$expiryJson,"created_at":"$createdAt","updated_at":"$updatedAt"}"""
 }
 
 fun propertyJson(
@@ -434,3 +480,66 @@ fun tenantTerminationJson(
     }
     """.trimIndent()
 }
+
+fun topDebtorJson(
+    tenantId: Int = 1,
+    tenantName: String = "Ana",
+    totalDebt: String = "500000.00",
+    monthsOwed: Int = 2,
+    propertyNames: List<String> = listOf("Depto A"),
+): String {
+    val names = propertyNames.joinToString(",") { "\"$it\"" }
+    return """{"tenant_id":$tenantId,"tenant_name":"$tenantName","total_debt":"$totalDebt","months_owed":$monthsOwed,"property_names":[$names]}"""
+}
+
+fun dashboardSummaryJson(
+    year: Int = 2026,
+    month: Int = 12,
+    total: Int = 3,
+    occupied: Int = 2,
+    vacant: Int = 1,
+    occupancyRate: String = "66.67",
+    expected: String = "1500000.00",
+    collected: String = "1000000.00",
+    pending: String = "500000.00",
+    nearRenewalJson: String = "",
+    topDebtorsJson: String = topDebtorJson(),
+): String = """
+    {
+      "period": {"year": $year, "month": $month},
+      "properties": {"total": $total, "occupied": $occupied, "vacant": $vacant, "occupancy_rate": "$occupancyRate"},
+      "month": {"expected": "$expected", "collected": "$collected", "pending": "$pending"},
+      "near_renewal": [$nearRenewalJson],
+      "top_debtors": [$topDebtorsJson]
+    }
+""".trimIndent()
+
+fun todoJson(
+    key: String,
+    label: String,
+    completed: Boolean,
+    blocked: Boolean = false,
+    optional: Boolean = false,
+): String = """{"key":"$key","label":"$label","completed":$completed,"blocked":$blocked,"optional":$optional}"""
+
+fun todosJson(itemsJson: String): String = """{"items":[$itemsJson]}"""
+
+fun activityMonthJson(
+    month: Int,
+    total: String = "0.00",
+    paid: String = "0.00",
+    balance: String = "0.00",
+): String = """{"month":$month,"total":"$total","paid":"$paid","balance":"$balance"}"""
+
+fun activityTenantJson(
+    tenantId: Int = 1,
+    tenantName: String = "Ana",
+    reference: String? = "C-1",
+    monthsJson: String = "",
+): String {
+    val referenceJson = if (reference == null) "null" else "\"$reference\""
+    return """{"tenant_id":$tenantId,"tenant_name":"$tenantName","reference":$referenceJson,"months":[$monthsJson]}"""
+}
+
+fun dashboardActivityJson(year: Int = 2026, tenantsJson: String = ""): String =
+    """{"year":$year,"tenants":[$tenantsJson]}"""

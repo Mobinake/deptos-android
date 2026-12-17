@@ -4,7 +4,10 @@ import com.deptos.android.domain.model.Permissions
 import com.deptos.android.domain.model.RealmRole
 import com.deptos.android.domain.model.UserAccount
 import com.deptos.android.domain.navigation.NavSection
+import com.deptos.android.domain.navigation.startSection
 import com.deptos.android.domain.navigation.visibleSections
+import com.deptos.android.feature.shell.LeasesRoute
+import com.deptos.android.feature.shell.PropertiesRoute
 import com.deptos.android.feature.shell.RentsRoute
 import com.deptos.android.feature.shell.TenantsRoute
 import com.deptos.android.testing.collaboratorUser
@@ -128,5 +131,53 @@ class NavSectionTest {
         assertEquals(21, route.tenantId)
         assertEquals(2026120100L, route.term)
         assertNull(RentsRoute().tenantId)
+    }
+
+    @Test
+    fun `las rutas de detalle transportan local id y server id opcionales`() {
+        val property = PropertiesRoute(openLocalId = "p1", openServerId = 5)
+        val lease = LeasesRoute(openLocalId = "l1", openServerId = 3)
+        val tenant = TenantsRoute(openLocalId = "t1", openServerId = 21)
+
+        assertEquals("p1", property.openLocalId)
+        assertEquals(5, property.openServerId)
+        assertEquals("l1", lease.openLocalId)
+        assertEquals(3, lease.openServerId)
+        assertEquals("t1", tenant.openLocalId)
+        assertEquals(21, tenant.openServerId)
+        assertNull(PropertiesRoute().openLocalId)
+        assertNull(LeasesRoute().openServerId)
+        assertNull(TenantsRoute().openServerId)
+    }
+
+    @Test
+    fun `el inicio prioriza dashboard y luego alquileres`() {
+        assertEquals(NavSection.DASHBOARD, startSection(ownerUser()))
+        assertEquals(NavSection.DASHBOARD, startSection(collaboratorUser()))
+
+        val soloAlquileres = UserAccount(
+            id = 9,
+            email = "alquileres@deptos.test",
+            role = RealmRole.COLLABORATOR,
+            permissions = setOf(Permissions.RENT_VIEW),
+        )
+        val soloPropiedades = UserAccount(
+            id = 10,
+            email = "propiedades@deptos.test",
+            role = RealmRole.COLLABORATOR,
+            permissions = setOf(Permissions.PROPERTY_VIEW),
+        )
+        val sinPermisos = UserAccount(id = 11, email = "ajustes@deptos.test", role = RealmRole.COLLABORATOR)
+
+        assertEquals(NavSection.RENTS, startSection(soloAlquileres))
+        assertEquals(NavSection.PROPERTIES, startSection(soloPropiedades))
+        assertEquals(NavSection.SETTINGS, startSection(sinPermisos))
+    }
+
+    @Test
+    fun `solo organizacion acceso y ajustes son administracion`() {
+        val admin = NavSection.entries.filter { it.isAdministration }
+
+        assertEquals(listOf(NavSection.ORGANIZATION, NavSection.ACCESS, NavSection.SETTINGS), admin)
     }
 }

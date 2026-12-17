@@ -91,6 +91,8 @@ class AccessViewModelTest {
         assertEquals("", viewModel.uiState.value.email)
         assertEquals("", viewModel.uiState.value.password)
         assertTrue(viewModel.uiState.value.added)
+        viewModel.consumeAdded()
+        assertFalse(viewModel.uiState.value.added)
     }
 
     @Test
@@ -134,6 +136,71 @@ class AccessViewModelTest {
 
         assertEquals(listOf(7), repository.removedIds)
         assertTrue(viewModel.uiState.value.removed)
+        viewModel.consumeRemoved()
+        assertFalse(viewModel.uiState.value.removed)
+    }
+
+    @Test
+    fun `revocar acceso pide confirmacion antes de llamar al repositorio`() = runTest(dispatcher) {
+        val repository = FakeRealmRepository()
+        val viewModel = viewModel(repository)
+        advanceUntilIdle()
+
+        viewModel.requestRemoveMember(7)
+        advanceUntilIdle()
+
+        assertEquals(7, viewModel.uiState.value.pendingRemoveId)
+        assertTrue(repository.removedIds.isEmpty())
+        assertFalse(viewModel.uiState.value.removed)
+
+        viewModel.cancelRemoveMember()
+
+        assertNull(viewModel.uiState.value.pendingRemoveId)
+        assertTrue(repository.removedIds.isEmpty())
+    }
+
+    @Test
+    fun `confirmar revocacion elimina al colaborador`() = runTest(dispatcher) {
+        val repository = FakeRealmRepository()
+        val viewModel = viewModel(repository)
+        advanceUntilIdle()
+
+        viewModel.requestRemoveMember(7)
+        viewModel.confirmRemoveMember()
+        advanceUntilIdle()
+
+        assertNull(viewModel.uiState.value.pendingRemoveId)
+        assertEquals(listOf(7), repository.removedIds)
+        assertTrue(viewModel.uiState.value.removed)
+    }
+
+    @Test
+    fun `el colaborador no puede pedir revocaciones`() = runTest(dispatcher) {
+        val repository = FakeRealmRepository()
+        val viewModel = viewModel(repository, SessionState.LoggedIn(collaboratorUser()))
+        advanceUntilIdle()
+
+        viewModel.requestRemoveMember(7)
+
+        assertNull(viewModel.uiState.value.pendingRemoveId)
+    }
+
+    @Test
+    fun `editar el formulario limpia la confirmacion de colaborador agregado`() = runTest(dispatcher) {
+        val repository = FakeRealmRepository()
+        val viewModel = viewModel(repository)
+        advanceUntilIdle()
+        viewModel.onFirstnameChange("Ana")
+        viewModel.onLastnameChange("Pérez")
+        viewModel.onEmailChange(TestData.email)
+        viewModel.onPasswordChange(TestData.password)
+        viewModel.addMember()
+        advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.added)
+
+        viewModel.onFirstnameChange("Otra")
+
+        assertFalse(viewModel.uiState.value.added)
     }
 
     @Test

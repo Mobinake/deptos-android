@@ -45,4 +45,6 @@ object Permissions {
     const val RENT_VIEW = "rent.view"
     const val RENT_WRITE = "rent.write"
     const val DASHBOARD_VIEW = "dashboard.view"
+    const val DOCUMENT_VIEW = "document.view"
+    const val DOCUMENT_WRITE = "document.write"
 }

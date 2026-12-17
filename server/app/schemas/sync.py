@@ -3,12 +3,14 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.schemas.document import DocumentOut
 from app.schemas.lease import LeaseOut
 from app.schemas.property import PropertyOut
 from app.schemas.rent import RentSummaryOut
+from app.schemas.template import TemplateOut
 from app.schemas.tenant import TenantOut
 
-EntityType = Literal["property", "lease", "tenant"]
+EntityType = Literal["property", "lease", "tenant", "template", "document"]
 OperationType = Literal["create", "update", "delete"]
 
 
@@ -22,10 +24,14 @@ class SyncPullOut(BaseModel):
     leases: list[LeaseOut]
     tenants: list[TenantOut]
     rents: list[RentSummaryOut] = Field(default_factory=list)
+    templates: list[TemplateOut] = Field(default_factory=list)
+    documents: list[DocumentOut] = Field(default_factory=list)
     removed_property_ids: list[int] = Field(default_factory=list)
     removed_lease_ids: list[int] = Field(default_factory=list)
     removed_tenant_ids: list[int] = Field(default_factory=list)
     removed_rent_ids: list[int] = Field(default_factory=list)
+    removed_template_ids: list[int] = Field(default_factory=list)
+    removed_document_ids: list[int] = Field(default_factory=list)
 
 
 class SyncPushOpIn(BaseModel):

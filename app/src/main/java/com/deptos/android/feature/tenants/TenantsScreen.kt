@@ -4,7 +4,10 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,20 +16,26 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -36,18 +45,28 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.deptos.android.R
+import com.deptos.android.core.pdf.PdfExportFiles
 import com.deptos.android.domain.model.MoneyFormat
 import com.deptos.android.domain.model.PaymentType
 import com.deptos.android.domain.model.Property
@@ -57,27 +76,80 @@ import com.deptos.android.domain.model.SyncStatus
 import com.deptos.android.domain.model.Tenant
 import com.deptos.android.domain.model.TenantStatus
 import com.deptos.android.domain.model.TenantTerminationResult
+import com.deptos.android.ui.CollapsibleSection
+import com.deptos.android.ui.ContactAction
+import com.deptos.android.ui.ContactActionsRow
+import com.deptos.android.ui.DatePickerField
+import com.deptos.android.ui.FormErrorScroller
+import com.deptos.android.feature.emails.SendEmailDialog
+import com.deptos.android.ui.LocalAppSnackbar
+import com.deptos.android.ui.OfflineNoticeBanner
 import com.deptos.android.ui.SyncStatusBadge
+import com.deptos.android.ui.copyActions
+import com.deptos.android.ui.emailActions
 import com.deptos.android.ui.label
+import com.deptos.android.ui.phoneActions
 import com.deptos.android.ui.messageText
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.time.LocalDate
 
 @Composable
 fun TenantsScreen(
     viewModel: TenantsViewModel = hiltViewModel(),
     onOpenRents: ((Int) -> Unit)? = null,
+    onOpenDocuments: ((Int?, String?) -> Unit)? = null,
+    onOpenEmails: ((Int?, String?) -> Unit)? = null,
+    onOpenLeases: (() -> Unit)? = null,
+    onOpenProperties: (() -> Unit)? = null,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val snackbar = LocalAppSnackbar.current
+    val savedMessage = stringResource(R.string.tenant_saved)
+    val deletedMessage = stringResource(R.string.tenant_deleted)
+    val renewedMessage = stringResource(R.string.tenant_renewed)
+    val depositSavedMessage = stringResource(R.string.tenant_deposit_saved)
+    val terminatedMessage = stringResource(R.string.tenant_terminated_ok)
+    LaunchedEffect(state.saved) {
+        if (state.saved) {
+            snackbar?.showSnackbar(savedMessage)
+            viewModel.consumeSaved()
+        }
+    }
+    LaunchedEffect(state.deleted) {
+        if (state.deleted) {
+            snackbar?.showSnackbar(deletedMessage)
+            viewModel.consumeDeleted()
+        }
+    }
+    LaunchedEffect(state.renewed) {
+        if (state.renewed) {
+            snackbar?.showSnackbar(renewedMessage)
+            viewModel.consumeRenewed()
+        }
+    }
+    LaunchedEffect(state.depositSaved) {
+        if (state.depositSaved) {
+            snackbar?.showSnackbar(depositSavedMessage)
+            viewModel.consumeDepositSaved()
+        }
+    }
+    LaunchedEffect(state.terminated) {
+        if (state.terminated) {
+            snackbar?.showSnackbar(terminatedMessage)
+            viewModel.consumeTerminated()
+        }
+    }
     when {
         state.formVisible -> {
-            BackHandler(enabled = true) { viewModel.closeForm() }
             TenantFormScreen(
                 state = state,
                 onFormChange = viewModel::onFormChange,
                 onSubmit = viewModel::submit,
                 onBack = viewModel::closeForm,
                 onClearError = viewModel::clearError,
+                onOpenLeases = onOpenLeases,
+                onOpenProperties = onOpenProperties,
             )
         }
         state.detailLocalId != null -> {
@@ -90,11 +162,11 @@ fun TenantsScreen(
                 onEdit = viewModel::openEditForm,
                 onDelete = viewModel::deleteTenant,
                 onRetry = viewModel::retryConflict,
+                onDiscard = viewModel::discardLocalChange,
                 onRequestRenew = viewModel::requestRenew,
                 onConfirmRenew = viewModel::confirmRenew,
                 onCancelRenew = viewModel::cancelRenew,
                 onAddDeposit = viewModel::addDeposit,
-                onDepositSaved = viewModel::consumeDepositSaved,
                 onOpenTerminateDialog = viewModel::openTerminateDialog,
                 onCloseTerminateDialog = viewModel::closeTerminateDialog,
                 onTerminationDateChange = viewModel::onTerminationDateChange,
@@ -106,6 +178,20 @@ fun TenantsScreen(
                 onSubmitTermination = viewModel::submitTermination,
                 onConsumeTerminationResult = viewModel::consumeTerminationResult,
                 onOpenRents = onOpenRents,
+                onOpenDocuments = onOpenDocuments,
+                onOpenEmails = onOpenEmails,
+                onOpenEmailDialog = viewModel::openEmailDialog,
+                onCloseEmailDialog = viewModel::closeEmailDialog,
+                onEmailToChange = viewModel::onEmailToChange,
+                onEmailSubjectChange = viewModel::onEmailSubjectChange,
+                onEmailBodyChange = viewModel::onEmailBodyChange,
+                onEmailKindChange = viewModel::onEmailKindChange,
+                onEmailTemplateSelect = viewModel::onEmailTemplateSelect,
+                onEmailDocumentSelect = viewModel::onEmailDocumentSelect,
+                onSubmitEmail = viewModel::submitEmail,
+                onConsumeEmailSent = viewModel::consumeEmailSent,
+                onGenerateContractSummary = viewModel::generateContractSummary,
+                onConsumeGeneratedPdf = viewModel::consumeGeneratedPdf,
                 onClearError = viewModel::clearError,
             )
         }
@@ -113,9 +199,12 @@ fun TenantsScreen(
             state = state,
             onQueryChange = viewModel::onQueryChange,
             onStatusChange = viewModel::onStatusFilterChange,
+            onSortChange = viewModel::onSortOrderChange,
+            onClearFilters = viewModel::clearFilters,
             onCreate = viewModel::openCreateForm,
             onOpen = viewModel::openDetail,
             onRetry = viewModel::retryConflict,
+            onDiscard = viewModel::discardLocalChange,
             onClearError = viewModel::clearError,
         )
     }
@@ -127,9 +216,12 @@ private fun TenantListScreen(
     state: TenantsUiState,
     onQueryChange: (String) -> Unit,
     onStatusChange: (TenantStatus?) -> Unit,
+    onSortChange: (TenantSortOrder) -> Unit,
+    onClearFilters: () -> Unit,
     onCreate: () -> Unit,
     onOpen: (String) -> Unit,
     onRetry: (String) -> Unit,
+    onDiscard: (String) -> Unit,
     onClearError: () -> Unit,
 ) {
     Column(
@@ -164,6 +256,20 @@ private fun TenantListScreen(
                 )
             }
         }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            TenantSortOrder.entries.forEach { order ->
+                FilterChip(
+                    selected = state.sortOrder == order,
+                    onClick = { onSortChange(order) },
+                    label = { Text(tenantSortLabel(order)) },
+                )
+            }
+        }
         if (state.canWrite) {
             Button(onClick = onCreate, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.tenant_new))
@@ -174,18 +280,40 @@ private fun TenantListScreen(
                 Text(
                     text = error.messageText(),
                     color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
                 )
                 TextButton(onClick = onClearError) { Text(stringResource(R.string.tenant_cancel)) }
             }
         }
         if (state.loading) {
-            CircularProgressIndicator(modifier = Modifier.padding(16.dp))
-        } else if (state.tenants.isEmpty()) {
-            Text(
-                text = stringResource(R.string.tenants_empty),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            val loadingDescription = stringResource(R.string.loading_content_description)
+            CircularProgressIndicator(
+                modifier = Modifier
+                    .padding(16.dp)
+                    .semantics { contentDescription = loadingDescription },
             )
+        } else if (state.tenants.isEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(
+                        if (state.hasAnyData) R.string.tenants_empty else R.string.tenants_empty_no_data,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (state.hasAnyData) {
+                    if (state.hasActiveFilters) {
+                        TextButton(onClick = onClearFilters) {
+                            Text(stringResource(R.string.tenants_clear_filters))
+                        }
+                    }
+                } else if (state.canWrite) {
+                    Button(onClick = onCreate) {
+                        Text(stringResource(R.string.tenant_new))
+                    }
+                }
+            }
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -198,6 +326,7 @@ private fun TenantListScreen(
                         canWrite = state.canWrite,
                         onClick = { onOpen(tenant.localId) },
                         onRetry = { onRetry(tenant.localId) },
+                        onDiscard = { onDiscard(tenant.localId) },
                     )
                 }
             }
@@ -206,11 +335,21 @@ private fun TenantListScreen(
 }
 
 @Composable
+private fun tenantSortLabel(order: TenantSortOrder): String = stringResource(
+    when (order) {
+        TenantSortOrder.NAME_ASC -> R.string.sort_name_asc
+        TenantSortOrder.NAME_DESC -> R.string.sort_name_desc
+        TenantSortOrder.END_DATE_ASC -> R.string.sort_end_date_asc
+    },
+)
+
+@Composable
 private fun TenantCard(
     tenant: Tenant,
     canWrite: Boolean,
     onClick: () -> Unit,
     onRetry: () -> Unit,
+    onDiscard: () -> Unit,
 ) {
     Card(modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
         Column(
@@ -232,17 +371,18 @@ private fun TenantCard(
                 style = MaterialTheme.typography.bodySmall,
             )
             if (tenant.syncStatus != SyncStatus.SYNCED) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    SyncStatusBadge(tenant.syncStatus)
-                    if (tenant.syncStatus == SyncStatus.FAILED_CONFLICT && canWrite) {
-                        TextButton(onClick = onRetry) { Text(stringResource(R.string.sync_retry)) }
-                    }
-                }
+                SyncStatusBadge(
+                    status = tenant.syncStatus,
+                    canWrite = canWrite,
+                    onRetry = onRetry,
+                    onDiscard = onDiscard,
+                )
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TenantDetailScreen(
     state: TenantsUiState,
@@ -250,11 +390,11 @@ private fun TenantDetailScreen(
     onEdit: (Tenant) -> Unit,
     onDelete: (String) -> Unit,
     onRetry: (String) -> Unit,
+    onDiscard: (String) -> Unit,
     onRequestRenew: (String) -> Unit,
     onConfirmRenew: () -> Unit,
     onCancelRenew: () -> Unit,
     onAddDeposit: (String, SecurityDepositDraft) -> Unit,
-    onDepositSaved: () -> Unit,
     onOpenTerminateDialog: () -> Unit,
     onCloseTerminateDialog: () -> Unit,
     onTerminationDateChange: (String) -> Unit,
@@ -266,15 +406,45 @@ private fun TenantDetailScreen(
     onSubmitTermination: () -> Unit,
     onConsumeTerminationResult: () -> Unit,
     onOpenRents: ((Int) -> Unit)? = null,
+    onOpenDocuments: ((Int?, String?) -> Unit)? = null,
+    onOpenEmails: ((Int?, String?) -> Unit)? = null,
+    onOpenEmailDialog: (Tenant) -> Unit,
+    onCloseEmailDialog: () -> Unit,
+    onEmailToChange: (String) -> Unit,
+    onEmailSubjectChange: (String) -> Unit,
+    onEmailBodyChange: (String) -> Unit,
+    onEmailKindChange: (com.deptos.android.domain.model.EmailKind) -> Unit,
+    onEmailTemplateSelect: (Int?) -> Unit,
+    onEmailDocumentSelect: (Int?) -> Unit,
+    onSubmitEmail: (Tenant) -> Unit,
+    onConsumeEmailSent: () -> Unit,
+    onGenerateContractSummary: () -> Unit,
+    onConsumeGeneratedPdf: () -> Unit,
     onClearError: () -> Unit,
 ) {
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     var depositDialogVisible by rememberSaveable { mutableStateOf(false) }
+    var moreActionsExpanded by rememberSaveable { mutableStateOf(false) }
     val tenant = state.detail
+    val context = LocalContext.current
+    val snackbar = LocalAppSnackbar.current
+    val shareFailedMessage = stringResource(R.string.pdf_share_failed)
+    val emailSentMessage = stringResource(R.string.emails_sent_ok)
+    LaunchedEffect(state.generatedPdf) {
+        state.generatedPdf?.let { file ->
+            if (!PdfExportFiles.share(context, file)) snackbar?.showSnackbar(shareFailedMessage)
+            onConsumeGeneratedPdf()
+        }
+    }
+    LaunchedEffect(state.emailSent) {
+        if (state.emailSent) {
+            snackbar?.showSnackbar(emailSentMessage)
+            onConsumeEmailSent()
+        }
+    }
     LaunchedEffect(state.depositSaved) {
         if (state.depositSaved) {
             depositDialogVisible = false
-            onDepositSaved()
         }
     }
     Column(
@@ -295,17 +465,7 @@ private fun TenantDetailScreen(
             )
         }
         if (!state.isOnline && state.canWrite && tenant?.status == TenantStatus.ACTIVE) {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-            ) {
-                Text(
-                    text = stringResource(R.string.tenant_terminate_online_required),
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(12.dp),
-                )
-            }
+            OfflineNoticeBanner(stringResource(R.string.tenant_offline_banner))
         }
         state.error?.let { error ->
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -325,13 +485,31 @@ private fun TenantDetailScreen(
         } else {
             Text(text = tenant.name, style = MaterialTheme.typography.headlineSmall)
             DetailRow(stringResource(R.string.tenant_status), tenant.status.label())
-            DetailRow(stringResource(R.string.tenant_reference), tenant.reference.orEmpty())
-            DetailRow(stringResource(R.string.tenant_lease), tenant.leaseId.toString())
+            DetailRow(
+                stringResource(R.string.tenant_reference),
+                tenant.reference.orEmpty(),
+                actions = copyActions(tenant.reference.orEmpty()),
+            )
+            DetailRow(
+                stringResource(R.string.tenant_lease),
+                leaseNameForId(tenant.leaseId.toString(), state.leases)
+                    ?: stringResource(R.string.tenant_lease_unknown),
+            )
             DetailRow(stringResource(R.string.tenant_company), tenant.company.orEmpty())
             DetailRow(stringResource(R.string.tenant_manager), tenant.manager.orEmpty())
             DetailRow(stringResource(R.string.tenant_legal_form), tenant.legalForm.orEmpty())
-            DetailRow(stringResource(R.string.tenant_tax_id), tenant.taxId.orEmpty())
-            DetailRow(stringResource(R.string.tenant_capital), tenant.capital.orEmpty())
+            DetailRow(
+                stringResource(R.string.tenant_tax_id),
+                tenant.taxId.orEmpty(),
+                actions = copyActions(tenant.taxId.orEmpty()),
+            )
+            DetailRow(
+                stringResource(R.string.tenant_capital),
+                tenant.capital
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { MoneyFormat.format(MoneyFormat.parse(it), state.currencySymbol) }
+                    .orEmpty(),
+            )
             DetailRow(
                 stringResource(R.string.tenant_section_address),
                 listOfNotNull(
@@ -352,21 +530,59 @@ private fun TenantDetailScreen(
                 stringResource(R.string.tenant_is_vat),
                 if (tenant.isVat) tenant.vatRatio else "—",
             )
-            DetailRow(stringResource(R.string.tenant_discount), tenant.discount)
-            DetailRow(stringResource(R.string.tenant_expected_deposit), tenant.expectedSecurityDeposit.orEmpty())
-            DetailRow(stringResource(R.string.tenant_deposit_balance), tenant.depositBalance)
+            DetailRow(
+                stringResource(R.string.tenant_discount),
+                MoneyFormat.format(MoneyFormat.parse(tenant.discount), state.currencySymbol),
+            )
+            DetailRow(
+                stringResource(R.string.tenant_expected_deposit),
+                tenant.expectedSecurityDeposit
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { MoneyFormat.format(MoneyFormat.parse(it), state.currencySymbol) }
+                    .orEmpty(),
+            )
+            DetailRow(
+                stringResource(R.string.tenant_deposit_balance),
+                MoneyFormat.format(MoneyFormat.parse(tenant.depositBalance), state.currencySymbol),
+            )
             DetailRow(stringResource(R.string.tenant_renewal_count), tenant.renewalCount.toString())
             DetailRow(stringResource(R.string.tenant_last_renewed), tenant.lastRenewedAt.orEmpty())
-            SyncStatusBadge(tenant.syncStatus)
-            if (tenant.syncStatus == SyncStatus.FAILED_CONFLICT && state.canWrite) {
-                Button(onClick = { onRetry(tenant.localId) }) {
-                    Text(stringResource(R.string.sync_retry))
-                }
-            }
+            SyncStatusBadge(
+                status = tenant.syncStatus,
+                canWrite = state.canWrite,
+                onRetry = if (state.canWrite) {
+                    { onRetry(tenant.localId) }
+                } else {
+                    null
+                },
+                onDiscard = if (state.canWrite) {
+                    { onDiscard(tenant.localId) }
+                } else {
+                    null
+                },
+            )
             val tenantServerId = tenant.serverId
             if (tenantServerId != null && onOpenRents != null) {
                 OutlinedButton(onClick = { onOpenRents(tenantServerId) }) {
                     Text(stringResource(R.string.tenant_view_rents))
+                }
+            }
+            if (tenantServerId != null && onOpenDocuments != null) {
+                OutlinedButton(onClick = { onOpenDocuments(tenantServerId, tenant.name) }) {
+                    Text(stringResource(R.string.tenant_open_documents))
+                }
+            }
+            if (tenantServerId != null && onOpenEmails != null) {
+                OutlinedButton(onClick = { onOpenEmails(tenantServerId, tenant.name) }) {
+                    Text(stringResource(R.string.tenant_open_emails))
+                }
+            }
+            OutlinedButton(onClick = onGenerateContractSummary) {
+                Text(stringResource(R.string.tenant_generate_contract_summary))
+            }
+            if (state.canWriteDocuments) {
+                OutlinedButton(onClick = { onOpenEmailDialog(tenant) }) {
+                    Text(stringResource(R.string.tenant_send_email))
                 }
             }
             SectionTitle(stringResource(R.string.tenant_section_contacts))
@@ -380,9 +596,16 @@ private fun TenantDetailScreen(
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             Text(contact.name, fontWeight = FontWeight.SemiBold)
-                            listOfNotNull(contact.email, contact.phone1, contact.phone2)
+                            contact.email?.takeIf { it.isNotBlank() }?.let { email ->
+                                Text(email, style = MaterialTheme.typography.bodySmall)
+                                ContactActionsRow(actions = emailActions(email), value = email)
+                            }
+                            listOfNotNull(contact.phone1, contact.phone2)
                                 .filter { it.isNotBlank() }
-                                .forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+                                .forEach { phone ->
+                                    Text(phone, style = MaterialTheme.typography.bodySmall)
+                                    ContactActionsRow(actions = phoneActions(phone), value = phone)
+                                }
                         }
                     }
                 }
@@ -402,7 +625,11 @@ private fun TenantDetailScreen(
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                text = "${stringResource(R.string.tenant_property_rent)}: ${property.rent}",
+                                text = "${stringResource(R.string.tenant_property_rent)}: " +
+                                    MoneyFormat.format(
+                                        MoneyFormat.parse(property.rent),
+                                        state.currencySymbol,
+                                    ),
                                 style = MaterialTheme.typography.bodySmall,
                             )
                             property.entryDate?.let {
@@ -420,7 +647,11 @@ private fun TenantDetailScreen(
                             property.expenses.forEach { expense ->
                                 val dates = listOfNotNull(expense.beginDate, expense.endDate).joinToString(" → ")
                                 Text(
-                                    text = "${expense.title}: ${expense.amount}" +
+                                    text = "${expense.title}: " +
+                                        MoneyFormat.format(
+                                            MoneyFormat.parse(expense.amount),
+                                            state.currencySymbol,
+                                        ) +
                                         if (dates.isNotBlank()) " ($dates)" else "",
                                     style = MaterialTheme.typography.bodySmall,
                                 )
@@ -440,7 +671,11 @@ private fun TenantDetailScreen(
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             Text(
-                                text = "${deposit.kind.label()} · ${deposit.amount}",
+                                text = "${deposit.kind.label()} · " +
+                                    MoneyFormat.format(
+                                        MoneyFormat.parse(deposit.amount),
+                                        state.currencySymbol,
+                                    ),
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
@@ -449,49 +684,54 @@ private fun TenantDetailScreen(
                             )
                             deposit.reference?.takeIf { it.isNotBlank() }?.let {
                                 Text(it, style = MaterialTheme.typography.bodySmall)
+                                ContactActionsRow(actions = copyActions(it), value = it)
                             }
                         }
                     }
                 }
             }
             if (state.canWrite) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                val actions = tenantDetailActions(
+                    canWrite = state.canWrite,
+                    status = tenant.status,
+                    online = state.isOnline,
+                    hasServerId = tenant.serverId != null,
+                    busy = state.deleting || state.renewing || state.terminating ||
+                        state.depositSaving || state.saving,
+                )
+                if (tenant.status == TenantStatus.TERMINATED) {
+                    MutedText(stringResource(R.string.tenant_terminated_actions_hint))
+                }
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Button(
                         onClick = { onEdit(tenant) },
-                        enabled = !state.deleting && !state.renewing && !state.terminating,
+                        enabled = actions.canEdit,
                     ) {
                         Text(stringResource(R.string.tenant_edit))
                     }
-                    Button(
-                        onClick = { onRequestRenew(tenant.localId) },
-                        enabled = !state.deleting && !state.renewing && !state.terminating,
-                    ) {
-                        Text(
-                            stringResource(
-                                if (state.renewing) R.string.tenant_renewing else R.string.tenant_renew,
-                            ),
-                        )
-                    }
-                    TextButton(
-                        onClick = { depositDialogVisible = true },
-                        enabled = !state.deleting && !state.renewing && !state.depositSaving && !state.terminating,
-                    ) {
-                        Text(stringResource(R.string.tenant_deposit_add))
-                    }
                     if (tenant.status == TenantStatus.ACTIVE) {
+                        Button(
+                            onClick = { onRequestRenew(tenant.localId) },
+                            enabled = actions.canRenew,
+                        ) {
+                            Text(
+                                stringResource(
+                                    if (state.renewing) R.string.tenant_renewing else R.string.tenant_renew,
+                                ),
+                            )
+                        }
                         OutlinedButton(
                             onClick = onOpenTerminateDialog,
-                            enabled = state.isOnline && tenant.serverId != null &&
-                                !state.deleting && !state.renewing && !state.terminating,
+                            enabled = actions.canTerminate,
                         ) {
                             Text(
                                 text = stringResource(
                                     if (state.terminating) R.string.tenant_terminating else R.string.tenant_terminate,
                                 ),
-                                color = if (state.isOnline && tenant.serverId != null) {
+                                color = if (actions.canTerminate) {
                                     MaterialTheme.colorScheme.error
                                 } else {
                                     MaterialTheme.colorScheme.onSurfaceVariant
@@ -499,16 +739,52 @@ private fun TenantDetailScreen(
                             )
                         }
                     }
-                    TextButton(
-                        onClick = { confirmDelete = true },
-                        enabled = !state.deleting && !state.renewing && !state.terminating,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.tenant_delete),
-                            color = MaterialTheme.colorScheme.error,
-                        )
+                    Box {
+                        OutlinedButton(
+                            onClick = { moreActionsExpanded = true },
+                            enabled = !state.deleting && !state.renewing && !state.terminating,
+                        ) {
+                            Text(stringResource(R.string.tenant_more_actions))
+                        }
+                        DropdownMenu(
+                            expanded = moreActionsExpanded,
+                            onDismissRequest = { moreActionsExpanded = false },
+                        ) {
+                            if (tenant.status == TenantStatus.ACTIVE) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.tenant_deposit_add)) },
+                                    onClick = {
+                                        moreActionsExpanded = false
+                                        depositDialogVisible = true
+                                    },
+                                    enabled = actions.canAddMovement,
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = stringResource(R.string.tenant_delete),
+                                        color = if (actions.canDelete) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                    )
+                                },
+                                onClick = {
+                                    moreActionsExpanded = false
+                                    confirmDelete = true
+                                },
+                                enabled = actions.canDelete,
+                            )
+                        }
                     }
                 }
+                if (!state.isOnline && tenant.status == TenantStatus.ACTIVE) {
+                    MutedText(stringResource(R.string.tenant_terminate_offline_hint))
+                }
+            } else {
+                MutedText(stringResource(R.string.tenant_actions_owner_only))
             }
         }
     }
@@ -538,7 +814,40 @@ private fun TenantDetailScreen(
         AlertDialog(
             onDismissRequest = onCancelRenew,
             title = { Text(stringResource(R.string.tenant_renew)) },
-            text = { Text(stringResource(R.string.tenant_renew_confirm)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.tenant_renew_confirm))
+                    val preview = state.renewPreview
+                    if (preview != null) {
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.tenant_renew_preview_title),
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                                SettlementRow(
+                                    label = stringResource(R.string.tenant_renew_current_end_label),
+                                    value = preview.currentEndDate,
+                                )
+                                SettlementRow(
+                                    label = stringResource(R.string.tenant_renew_new_end_label),
+                                    value = preview.newEndDate,
+                                    bold = true,
+                                )
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = stringResource(R.string.tenant_renew_preview_unavailable),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            },
             confirmButton = {
                 TextButton(onClick = onConfirmRenew) {
                     Text(stringResource(R.string.tenant_renew_confirm_button))
@@ -580,6 +889,28 @@ private fun TenantDetailScreen(
             onDismiss = onConsumeTerminationResult,
         )
     }
+    if (state.emailDialogVisible && tenant != null) {
+        SendEmailDialog(
+            toEmail = state.emailTo,
+            subject = state.emailSubject,
+            body = state.emailBody,
+            kind = state.emailKind,
+            templates = state.templates,
+            documents = state.documents.filter { it.tenantId == null || it.tenantId == tenant.serverId },
+            selectedTemplateId = state.emailTemplateId,
+            selectedDocumentId = state.emailDocumentId,
+            sending = state.emailSending,
+            error = state.error?.messageText(),
+            onToChange = onEmailToChange,
+            onSubjectChange = onEmailSubjectChange,
+            onBodyChange = onEmailBodyChange,
+            onKindChange = onEmailKindChange,
+            onTemplateSelect = onEmailTemplateSelect,
+            onDocumentSelect = onEmailDocumentSelect,
+            onSubmit = { onSubmitEmail(tenant) },
+            onDismiss = onCloseEmailDialog,
+        )
+    }
 }
 
 @Composable
@@ -619,17 +950,7 @@ private fun TerminateTenantDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (!state.isOnline) {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.tenant_terminate_online_required),
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(10.dp),
-                        )
-                    }
+                    OfflineNoticeBanner(stringResource(R.string.tenant_terminate_online_required))
                 }
                 Text(
                     text = stringResource(R.string.tenant_terminate_warning),
@@ -660,19 +981,16 @@ private fun TerminateTenantDialog(
                         )
                     }
                 }
-                OutlinedTextField(
+                DatePickerField(
                     value = state.terminationDate,
-                    onValueChange = onDateChange,
-                    label = { Text(stringResource(R.string.tenant_terminate_date)) },
+                    label = stringResource(R.string.tenant_terminate_date),
                     enabled = enabled,
-                    singleLine = true,
-                    isError = state.terminationDateError,
-                    supportingText = if (state.terminationDateError) {
-                        { Text(stringResource(R.string.tenant_terminate_date_error)) }
+                    error = if (state.terminationDateError) {
+                        stringResource(R.string.tenant_terminate_date_error)
                     } else {
                         null
                     },
-                    modifier = Modifier.fillMaxWidth(),
+                    onChange = onDateChange,
                 )
                 OutlinedTextField(
                     value = state.terminationRefundAmount,
@@ -695,6 +1013,50 @@ private fun TerminateTenantDialog(
                         enabled = enabled,
                     ) {
                         Text(stringResource(R.string.tenant_terminate_refund_full))
+                    }
+                }
+                state.terminationPreview?.let { preview ->
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.tenant_terminate_preview_title),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                            SettlementRow(
+                                label = stringResource(R.string.tenant_terminate_preview_deposit_balance),
+                                value = MoneyFormat.format(preview.depositBalance, state.currencySymbol),
+                            )
+                            SettlementRow(
+                                label = stringResource(R.string.tenant_terminate_preview_refund),
+                                value = MoneyFormat.format(preview.refundAmount, state.currencySymbol),
+                            )
+                            SettlementRow(
+                                label = stringResource(R.string.tenant_terminate_preview_deposit_after),
+                                value = MoneyFormat.format(preview.resultingDepositBalance, state.currencySymbol),
+                                bold = true,
+                            )
+                            val futurePeriods = preview.futurePeriods
+                            if (futurePeriods != null) {
+                                SettlementRow(
+                                    label = stringResource(R.string.tenant_terminate_preview_future_periods),
+                                    value = futurePeriods.toString(),
+                                )
+                            } else {
+                                Text(
+                                    text = stringResource(R.string.tenant_terminate_preview_invalid_date),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                            Text(
+                                text = stringResource(R.string.tenant_terminate_preview_rent_note),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
                 if (hasPositiveRefund) {
@@ -930,7 +1292,7 @@ private fun DepositDialog(
 ) {
     var kind by rememberSaveable { mutableStateOf(SecurityDepositKind.ENTRY.wire) }
     var amount by rememberSaveable { mutableStateOf("") }
-    var date by rememberSaveable { mutableStateOf("") }
+    var date by rememberSaveable { mutableStateOf(LocalDate.now().toString()) }
     var paymentType by rememberSaveable { mutableStateOf(PaymentType.TRANSFER.wire) }
     var reference by rememberSaveable { mutableStateOf("") }
     AlertDialog(
@@ -959,7 +1321,13 @@ private fun DepositDialog(
                 TenantField(amount, stringResource(R.string.tenant_deposit_amount), true, KeyboardType.Decimal) {
                     amount = it
                 }
-                TenantField(date, stringResource(R.string.tenant_deposit_date), true) { date = it }
+                DatePickerField(
+                    value = date,
+                    label = stringResource(R.string.tenant_deposit_date),
+                    enabled = !saving,
+                    modifier = Modifier.fillMaxWidth(),
+                    onChange = { date = it },
+                )
                 Text(stringResource(R.string.tenant_deposit_payment_type), style = MaterialTheme.typography.labelLarge)
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -1005,6 +1373,48 @@ private fun DepositDialog(
     )
 }
 
+private enum class TenantFormSection(val titleRes: Int, val defaultExpanded: Boolean) {
+    PERSONAL(R.string.tenant_section_personal, true),
+    ADDRESS(R.string.tenant_section_address, false),
+    DATES(R.string.tenant_section_dates, true),
+    LEASE(R.string.tenant_section_lease, true),
+    BILLING(R.string.tenant_section_billing, true),
+    CONTACTS(R.string.tenant_section_contacts, false),
+    PROPERTIES(R.string.tenant_section_properties, true),
+}
+
+private const val KEY_TENANT_NAME = "tenant_name"
+private const val KEY_TENANT_CAPITAL = "tenant_capital"
+private const val KEY_TENANT_BEGIN_DATE = "tenant_begin_date"
+private const val KEY_TENANT_LEASE_ID = "tenant_lease_id"
+private const val KEY_TENANT_VAT_RATIO = "tenant_vat_ratio"
+private const val KEY_TENANT_DISCOUNT = "tenant_discount"
+private const val KEY_TENANT_DEPOSIT = "tenant_deposit"
+private const val KEY_TENANT_CONTACT_ADD = "tenant_contact_add"
+private const val KEY_TENANT_PROPERTY_ADD = "tenant_property_add"
+
+private fun tenantContactKey(index: Int, field: String): String = "tenant_contact_${index}_$field"
+
+private fun tenantPropertyKey(index: Int, field: String): String = "tenant_property_${index}_$field"
+
+private fun tenantExpenseKey(propertyIndex: Int, expenseIndex: Int, field: String): String =
+    "tenant_property_${propertyIndex}_expense_${expenseIndex}_$field"
+
+private fun firstPropertyRentError(form: TenantForm): String? {
+    form.properties.forEachIndexed { index, property ->
+        if (property.hasRentValueError()) return tenantPropertyKey(index, "rent")
+        if (property.hasEntryDateError()) return tenantPropertyKey(index, "entry")
+        if (property.hasExitDateError()) return tenantPropertyKey(index, "exit")
+        property.expenses.forEachIndexed { expenseIndex, expense ->
+            if (expense.hasAmountError()) return tenantExpenseKey(index, expenseIndex, "amount")
+            if (expense.hasBeginDateError()) return tenantExpenseKey(index, expenseIndex, "begin")
+            if (expense.hasEndDateError()) return tenantExpenseKey(index, expenseIndex, "end")
+        }
+    }
+    return null
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TenantFormScreen(
     state: TenantsUiState,
@@ -1012,9 +1422,83 @@ private fun TenantFormScreen(
     onSubmit: () -> Unit,
     onBack: () -> Unit,
     onClearError: () -> Unit,
+    onOpenLeases: (() -> Unit)?,
+    onOpenProperties: (() -> Unit)?,
 ) {
     val form = state.form
     val enabled = state.canWrite && !state.saving && !state.deleting
+    val leaseOptions = state.leases.filter { it.serverId != null }
+    val propertyOptions = state.properties.filter { it.serverId != null }
+    val occupiedLabel = stringResource(R.string.property_status_occupied)
+    val vacantLabel = stringResource(R.string.property_status_vacant)
+    val leaseDropdownOptions = leaseOptions.map { lease ->
+        TenantDropdownOption(
+            id = lease.serverId.toString(),
+            label = lease.name,
+        )
+    }
+    val propertyDropdownOptions = propertyOptions.map { property ->
+        TenantDropdownOption(
+            id = property.serverId.toString(),
+            label = property.name,
+            supporting = if (property.status == Property.STATUS_OCCUPIED) occupiedLabel else vacantLabel,
+        )
+    }
+    val initialForm = remember(state.editingLocalId) { state.form }
+    var showDiscardDialog by rememberSaveable { mutableStateOf(false) }
+    val hasChanges = form != initialForm
+    val defaultMask = TenantFormSection.entries.fold(0) { mask, section ->
+        if (section.defaultExpanded) mask or (1 shl section.ordinal) else mask
+    }
+    var expandedMask by rememberSaveable(state.editingLocalId) { mutableStateOf(defaultMask) }
+    val errorScroller = remember { FormErrorScroller() }
+    fun sectionExpanded(section: TenantFormSection): Boolean = expandedMask and (1 shl section.ordinal) != 0
+    fun toggleSection(section: TenantFormSection) {
+        expandedMask = expandedMask xor (1 shl section.ordinal)
+    }
+    fun expandSection(section: TenantFormSection) {
+        expandedMask = expandedMask or (1 shl section.ordinal)
+    }
+    val requestBack = {
+        if (hasChanges) showDiscardDialog = true else onBack()
+    }
+    BackHandler(enabled = true) {
+        if (!state.saving && !state.deleting) requestBack()
+    }
+    val contactErrorIndices = if (state.contactsError) form.contactNameErrorIndices() else emptySet()
+    val propertyIdErrorIndices = if (state.propertiesError) form.propertyIdErrorIndices() else emptySet()
+    val firstError: Pair<TenantFormSection, String>? = when {
+        state.nameError -> TenantFormSection.PERSONAL to KEY_TENANT_NAME
+        state.capitalError -> TenantFormSection.PERSONAL to KEY_TENANT_CAPITAL
+        state.datesError -> TenantFormSection.DATES to KEY_TENANT_BEGIN_DATE
+        state.leaseError -> TenantFormSection.LEASE to KEY_TENANT_LEASE_ID
+        state.vatRatioError -> TenantFormSection.BILLING to KEY_TENANT_VAT_RATIO
+        state.discountError -> TenantFormSection.BILLING to KEY_TENANT_DISCOUNT
+        state.expectedDepositError -> TenantFormSection.BILLING to KEY_TENANT_DEPOSIT
+        state.contactsError -> {
+            val index = contactErrorIndices.minOrNull()
+            TenantFormSection.CONTACTS to
+                (index?.let { tenantContactKey(it, "name") } ?: KEY_TENANT_CONTACT_ADD)
+        }
+        state.propertiesError -> {
+            val index = propertyIdErrorIndices.minOrNull()
+            if (index != null) {
+                TenantFormSection.PROPERTIES to tenantPropertyKey(index, "id")
+            } else {
+                TenantFormSection.PROPERTIES to KEY_TENANT_PROPERTY_ADD
+            }
+        }
+        state.propertyRentError -> {
+            val key = firstPropertyRentError(form)
+            TenantFormSection.PROPERTIES to (key ?: KEY_TENANT_PROPERTY_ADD)
+        }
+        else -> null
+    }
+    LaunchedEffect(firstError) {
+        val target = firstError ?: return@LaunchedEffect
+        expandSection(target.first)
+        errorScroller.scrollTo(target.second)
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1024,420 +1508,491 @@ private fun TenantFormScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack, enabled = !state.saving) { Text(stringResource(R.string.tenant_back)) }
+            TextButton(onClick = requestBack, enabled = !state.saving) {
+                Text(stringResource(R.string.tenant_back))
+            }
             Text(
                 text = stringResource(if (state.editingLocalId == null) R.string.tenant_new else R.string.tenant_edit),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
             )
         }
-        SectionTitle(stringResource(R.string.tenant_section_personal))
-        TenantField(
-            value = form.name,
-            label = stringResource(R.string.tenant_name),
-            enabled = enabled,
-            error = if (state.nameError) stringResource(R.string.tenant_error_name) else null,
-        ) { onFormChange(form.copy(name = it)) }
-        TenantField(
-            value = form.reference,
-            label = stringResource(R.string.tenant_reference),
-            enabled = enabled,
-        ) { onFormChange(form.copy(reference = it)) }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.toggleable(
-                value = form.isCompany,
-                enabled = enabled,
-                role = Role.Checkbox,
-                onValueChange = { onFormChange(form.copy(isCompany = it)) },
-            ),
+        CollapsibleSection(
+            title = stringResource(R.string.tenant_section_personal),
+            expanded = sectionExpanded(TenantFormSection.PERSONAL),
+            onToggle = { toggleSection(TenantFormSection.PERSONAL) },
+            hasError = state.nameError || (form.isCompany && state.capitalError),
         ) {
-            Checkbox(
-                checked = form.isCompany,
-                onCheckedChange = null,
+            TenantField(
+                value = form.name,
+                label = stringResource(R.string.tenant_name),
                 enabled = enabled,
-            )
-            Text(stringResource(R.string.tenant_is_company))
-        }
-        TenantField(form.company, stringResource(R.string.tenant_company), enabled) {
-            onFormChange(form.copy(company = it))
-        }
-        TenantField(form.manager, stringResource(R.string.tenant_manager), enabled) {
-            onFormChange(form.copy(manager = it))
-        }
-        TenantField(form.legalForm, stringResource(R.string.tenant_legal_form), enabled) {
-            onFormChange(form.copy(legalForm = it))
-        }
-        TenantField(form.taxId, stringResource(R.string.tenant_tax_id), enabled) {
-            onFormChange(form.copy(taxId = it))
-        }
-        TenantField(
-            value = form.capital,
-            label = stringResource(R.string.tenant_capital),
-            enabled = enabled,
-            keyboardType = KeyboardType.Decimal,
-            error = if (state.capitalError) stringResource(R.string.tenant_error_capital) else null,
-        ) { onFormChange(form.copy(capital = it)) }
-
-        SectionTitle(stringResource(R.string.tenant_section_address))
-        TenantField(form.street1, stringResource(R.string.tenant_street1), enabled) {
-            onFormChange(form.copy(street1 = it))
-        }
-        TenantField(form.street2, stringResource(R.string.tenant_street2), enabled) {
-            onFormChange(form.copy(street2 = it))
-        }
-        TenantField(form.zipCode, stringResource(R.string.tenant_zip), enabled) {
-            onFormChange(form.copy(zipCode = it))
-        }
-        TenantField(form.city, stringResource(R.string.tenant_city), enabled) {
-            onFormChange(form.copy(city = it))
-        }
-        TenantField(form.state, stringResource(R.string.tenant_state), enabled) {
-            onFormChange(form.copy(state = it))
-        }
-        TenantField(form.country, stringResource(R.string.tenant_country), enabled) {
-            onFormChange(form.copy(country = it))
-        }
-
-        SectionTitle(stringResource(R.string.tenant_section_dates))
-        TenantField(
-            value = form.beginDate,
-            label = stringResource(R.string.tenant_begin_date),
-            enabled = enabled,
-            error = if (state.datesError) stringResource(R.string.tenant_error_dates) else null,
-        ) { onFormChange(form.copy(beginDate = it)) }
-        TenantField(
-            value = form.endDate,
-            label = stringResource(R.string.tenant_end_date),
-            enabled = enabled,
-            error = if (state.datesError) stringResource(R.string.tenant_error_dates) else null,
-        ) { onFormChange(form.copy(endDate = it)) }
-
-        SectionTitle(stringResource(R.string.tenant_section_lease))
-        TenantField(
-            value = form.leaseId,
-            label = stringResource(R.string.tenant_lease),
-            enabled = enabled,
-            keyboardType = KeyboardType.Number,
-            error = if (state.leaseError) stringResource(R.string.tenant_error_lease) else null,
-        ) { onFormChange(form.copy(leaseId = it)) }
-        if (state.leases.isNotEmpty()) {
+                imeAction = ImeAction.Next,
+                error = if (state.nameError) stringResource(R.string.tenant_error_name) else null,
+                modifier = Modifier.bringIntoViewRequester(errorScroller.requester(KEY_TENANT_NAME)),
+            ) { onFormChange(form.copy(name = it)) }
+            TenantField(
+                value = form.reference,
+                label = stringResource(R.string.tenant_reference),
+                enabled = enabled,
+                imeAction = if (form.isCompany) ImeAction.Next else ImeAction.Done,
+            ) { onFormChange(form.copy(reference = it)) }
             Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.toggleable(
+                    value = form.isCompany,
+                    enabled = enabled,
+                    role = Role.Checkbox,
+                    onValueChange = { onFormChange(form.withCompany(it)) },
+                ),
             ) {
-                state.leases.filter { it.serverId != null }.forEach { lease ->
-                    val leaseServerId = lease.serverId?.toString().orEmpty()
-                    FilterChip(
-                        selected = form.leaseId == leaseServerId,
-                        onClick = { onFormChange(form.copy(leaseId = leaseServerId)) },
-                        label = { Text(lease.name) },
-                        enabled = enabled,
-                    )
-                }
+                Checkbox(
+                    checked = form.isCompany,
+                    onCheckedChange = null,
+                    enabled = enabled,
+                )
+                Text(stringResource(R.string.tenant_is_company))
+            }
+            if (form.isCompany) {
+                TenantField(
+                    value = form.company,
+                    label = stringResource(R.string.tenant_company),
+                    enabled = enabled,
+                    imeAction = ImeAction.Next,
+                ) { onFormChange(form.copy(company = it)) }
+                TenantField(
+                    value = form.manager,
+                    label = stringResource(R.string.tenant_manager),
+                    enabled = enabled,
+                    imeAction = ImeAction.Next,
+                ) { onFormChange(form.copy(manager = it)) }
+                TenantField(
+                    value = form.legalForm,
+                    label = stringResource(R.string.tenant_legal_form),
+                    enabled = enabled,
+                    imeAction = ImeAction.Next,
+                ) { onFormChange(form.copy(legalForm = it)) }
+                TenantField(
+                    value = form.taxId,
+                    label = stringResource(R.string.tenant_tax_id),
+                    enabled = enabled,
+                    imeAction = ImeAction.Next,
+                ) { onFormChange(form.copy(taxId = it)) }
+                TenantField(
+                    value = form.capital,
+                    label = stringResource(R.string.tenant_capital),
+                    enabled = enabled,
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Done,
+                    error = if (state.capitalError) stringResource(R.string.tenant_error_capital) else null,
+                    modifier = Modifier.bringIntoViewRequester(errorScroller.requester(KEY_TENANT_CAPITAL)),
+                ) { onFormChange(form.copy(capital = it)) }
             }
         }
-
-        SectionTitle(stringResource(R.string.tenant_section_billing))
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.toggleable(
-                value = form.isVat,
-                enabled = enabled,
-                role = Role.Checkbox,
-                onValueChange = { onFormChange(form.copy(isVat = it)) },
-            ),
+        CollapsibleSection(
+            title = stringResource(R.string.tenant_section_address),
+            expanded = sectionExpanded(TenantFormSection.ADDRESS),
+            onToggle = { toggleSection(TenantFormSection.ADDRESS) },
         ) {
-            Checkbox(
-                checked = form.isVat,
-                onCheckedChange = null,
+            TenantField(
+                value = form.street1,
+                label = stringResource(R.string.tenant_street1),
                 enabled = enabled,
+                imeAction = ImeAction.Next,
+            ) { onFormChange(form.copy(street1 = it)) }
+            TenantField(
+                value = form.street2,
+                label = stringResource(R.string.tenant_street2),
+                enabled = enabled,
+                imeAction = ImeAction.Next,
+            ) { onFormChange(form.copy(street2 = it)) }
+            TenantField(
+                value = form.zipCode,
+                label = stringResource(R.string.tenant_zip),
+                enabled = enabled,
+                keyboardType = KeyboardType.Number,
+                imeAction = ImeAction.Next,
+            ) { onFormChange(form.copy(zipCode = it)) }
+            TenantField(
+                value = form.city,
+                label = stringResource(R.string.tenant_city),
+                enabled = enabled,
+                imeAction = ImeAction.Next,
+            ) { onFormChange(form.copy(city = it)) }
+            TenantField(
+                value = form.state,
+                label = stringResource(R.string.tenant_state),
+                enabled = enabled,
+                imeAction = ImeAction.Next,
+            ) { onFormChange(form.copy(state = it)) }
+            TenantField(
+                value = form.country,
+                label = stringResource(R.string.tenant_country),
+                enabled = enabled,
+                imeAction = ImeAction.Done,
+            ) { onFormChange(form.copy(country = it)) }
+        }
+        CollapsibleSection(
+            title = stringResource(R.string.tenant_section_dates),
+            expanded = sectionExpanded(TenantFormSection.DATES),
+            onToggle = { toggleSection(TenantFormSection.DATES) },
+            hasError = state.datesError,
+        ) {
+            DatePickerField(
+                value = form.beginDate,
+                label = stringResource(R.string.tenant_begin_date),
+                enabled = enabled,
+                error = if (state.datesError) stringResource(R.string.tenant_error_dates) else null,
+                modifier = Modifier.bringIntoViewRequester(errorScroller.requester(KEY_TENANT_BEGIN_DATE)),
+                onChange = { onFormChange(form.copy(beginDate = it)) },
             )
-            Text(stringResource(R.string.tenant_is_vat))
+            DatePickerField(
+                value = form.endDate,
+                label = stringResource(R.string.tenant_end_date),
+                enabled = enabled,
+                error = if (state.datesError) stringResource(R.string.tenant_error_dates) else null,
+                onChange = { onFormChange(form.copy(endDate = it)) },
+            )
         }
-        TenantField(
-            value = form.vatRatio,
-            label = stringResource(R.string.tenant_vat_ratio),
-            enabled = enabled,
-            keyboardType = KeyboardType.Decimal,
-            error = if (state.vatRatioError) stringResource(R.string.tenant_error_vat) else null,
-        ) { onFormChange(form.copy(vatRatio = it)) }
-        TenantField(
-            value = form.discount,
-            label = stringResource(R.string.tenant_discount),
-            enabled = enabled,
-            keyboardType = KeyboardType.Decimal,
-            error = if (state.discountError) stringResource(R.string.tenant_error_discount) else null,
-        ) { onFormChange(form.copy(discount = it)) }
-        TenantField(
-            value = form.expectedSecurityDeposit,
-            label = stringResource(R.string.tenant_expected_deposit),
-            enabled = enabled,
-            keyboardType = KeyboardType.Decimal,
-            error = if (state.expectedDepositError) {
-                stringResource(R.string.tenant_error_deposit)
-            } else {
-                null
-            },
-        ) { onFormChange(form.copy(expectedSecurityDeposit = it)) }
-
-        SectionTitle(stringResource(R.string.tenant_section_contacts))
-        if (state.contactsError) {
-            ErrorText(stringResource(R.string.tenant_error_contacts))
-        }
-        form.contacts.forEachIndexed { index, contact ->
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    TenantField(contact.name, stringResource(R.string.tenant_contact_name), enabled) { value ->
-                        onFormChange(
-                            form.copy(
-                                contacts = form.contacts.mapIndexed { i, item ->
-                                    if (i == index) item.copy(name = value) else item
-                                },
-                            ),
-                        )
-                    }
-                    TenantField(contact.email, stringResource(R.string.tenant_contact_email), enabled) { value ->
-                        onFormChange(
-                            form.copy(
-                                contacts = form.contacts.mapIndexed { i, item ->
-                                    if (i == index) item.copy(email = value) else item
-                                },
-                            ),
-                        )
-                    }
-                    TenantField(contact.phone1, stringResource(R.string.tenant_contact_phone1), enabled) { value ->
-                        onFormChange(
-                            form.copy(
-                                contacts = form.contacts.mapIndexed { i, item ->
-                                    if (i == index) item.copy(phone1 = value) else item
-                                },
-                            ),
-                        )
-                    }
-                    TenantField(contact.phone2, stringResource(R.string.tenant_contact_phone2), enabled) { value ->
-                        onFormChange(
-                            form.copy(
-                                contacts = form.contacts.mapIndexed { i, item ->
-                                    if (i == index) item.copy(phone2 = value) else item
-                                },
-                            ),
-                        )
-                    }
-                    TextButton(
-                        enabled = enabled,
-                        onClick = {
-                            onFormChange(
-                                form.copy(contacts = form.contacts.filterIndexed { i, _ -> i != index }),
-                            )
-                        },
-                    ) {
-                        Text(stringResource(R.string.tenant_contact_remove), color = MaterialTheme.colorScheme.error)
-                    }
-                }
-            }
-        }
-        TextButton(
-            enabled = enabled,
-            onClick = { onFormChange(form.copy(contacts = form.contacts + TenantContactForm())) },
+        CollapsibleSection(
+            title = stringResource(R.string.tenant_section_lease),
+            expanded = sectionExpanded(TenantFormSection.LEASE),
+            onToggle = { toggleSection(TenantFormSection.LEASE) },
+            hasError = state.leaseError,
         ) {
-            Text(stringResource(R.string.tenant_contact_add))
-        }
-
-        SectionTitle(stringResource(R.string.tenant_section_properties))
-        if (state.propertiesError) {
-            ErrorText(stringResource(R.string.tenant_error_properties))
-        }
-        if (state.propertyRentError) {
-            ErrorText(stringResource(R.string.tenant_error_property_rent))
-        }
-        form.properties.forEachIndexed { index, property ->
-            Card(modifier = Modifier.fillMaxWidth()) {
+            if (leaseOptions.isEmpty()) {
                 Column(
-                    modifier = Modifier.padding(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewRequester(errorScroller.requester(KEY_TENANT_LEASE_ID)),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    TenantField(
-                        value = property.propertyId,
-                        label = stringResource(R.string.tenant_property_select),
-                        enabled = enabled,
-                        keyboardType = KeyboardType.Number,
-                    ) { value ->
-                        onFormChange(
-                            form.copy(
-                                properties = form.properties.mapIndexed { i, item ->
-                                    if (i == index) item.copy(propertyId = value) else item
-                                },
-                            ),
-                        )
+                    if (state.leaseError) {
+                        ErrorText(stringResource(R.string.tenant_error_lease))
                     }
-                    val available = state.properties.filter { it.serverId != null }
-                    if (available.isEmpty()) {
-                        MutedText(stringResource(R.string.tenant_property_unavailable))
-                    } else {
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            available.forEach { option ->
-                                val serverId = option.serverId.toString()
-                                FilterChip(
-                                    selected = property.propertyId == serverId,
-                                    onClick = {
-                                        onFormChange(
-                                            form.copy(
-                                                properties = form.properties.mapIndexed { i, item ->
-                                                    if (i == index) item.copy(propertyId = serverId) else item
-                                                },
-                                            ),
-                                        )
-                                    },
-                                    label = { Text(option.name) },
-                                    enabled = enabled,
-                                )
-                            }
+                    MutedText(stringResource(R.string.leases_empty_no_data))
+                    if (onOpenLeases != null) {
+                        OutlinedButton(onClick = onOpenLeases, enabled = enabled) {
+                            Text(stringResource(R.string.tenant_go_to_leases))
                         }
                     }
-                    TenantField(
-                        value = property.rent,
-                        label = stringResource(R.string.tenant_property_rent),
-                        enabled = enabled,
-                        keyboardType = KeyboardType.Decimal,
-                    ) { value ->
-                        onFormChange(
-                            form.copy(
-                                properties = form.properties.mapIndexed { i, item ->
-                                    if (i == index) item.copy(rent = value) else item
-                                },
+                }
+            } else {
+                TenantDropdownField(
+                    label = stringResource(R.string.tenant_lease),
+                    selectedId = form.leaseId,
+                    selectedFallback = if (form.leaseId.isBlank()) {
+                        ""
+                    } else {
+                        stringResource(R.string.tenant_lease_unknown)
+                    },
+                    options = leaseDropdownOptions,
+                    enabled = enabled,
+                    error = if (state.leaseError) stringResource(R.string.tenant_error_lease) else null,
+                    modifier = Modifier.bringIntoViewRequester(errorScroller.requester(KEY_TENANT_LEASE_ID)),
+                    onSelect = { id ->
+                        leaseOptions.firstOrNull { it.serverId.toString() == id }?.let { lease ->
+                            onFormChange(form.withLeaseSelection(lease))
+                        }
+                    },
+                )
+            }
+        }
+        CollapsibleSection(
+            title = stringResource(R.string.tenant_section_billing),
+            expanded = sectionExpanded(TenantFormSection.BILLING),
+            onToggle = { toggleSection(TenantFormSection.BILLING) },
+            hasError = state.vatRatioError || state.discountError || state.expectedDepositError,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.toggleable(
+                    value = form.isVat,
+                    enabled = enabled,
+                    role = Role.Checkbox,
+                    onValueChange = { onFormChange(form.withVat(it)) },
+                ),
+            ) {
+                Checkbox(
+                    checked = form.isVat,
+                    onCheckedChange = null,
+                    enabled = enabled,
+                )
+                Text(stringResource(R.string.tenant_is_vat))
+            }
+            if (form.isVat) {
+                TenantField(
+                    value = form.vatRatio,
+                    label = stringResource(R.string.tenant_vat_ratio),
+                    enabled = enabled,
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Next,
+                    error = if (state.vatRatioError) stringResource(R.string.tenant_error_vat) else null,
+                    modifier = Modifier.bringIntoViewRequester(errorScroller.requester(KEY_TENANT_VAT_RATIO)),
+                ) { onFormChange(form.copy(vatRatio = it)) }
+            }
+            TenantField(
+                value = form.discount,
+                label = stringResource(R.string.tenant_discount),
+                enabled = enabled,
+                keyboardType = KeyboardType.Decimal,
+                imeAction = ImeAction.Next,
+                error = if (state.discountError) stringResource(R.string.tenant_error_discount) else null,
+                modifier = Modifier.bringIntoViewRequester(errorScroller.requester(KEY_TENANT_DISCOUNT)),
+            ) { onFormChange(form.copy(discount = it)) }
+            TenantField(
+                value = form.expectedSecurityDeposit,
+                label = stringResource(R.string.tenant_expected_deposit),
+                enabled = enabled,
+                keyboardType = KeyboardType.Decimal,
+                imeAction = ImeAction.Done,
+                error = if (state.expectedDepositError) {
+                    stringResource(R.string.tenant_error_deposit)
+                } else {
+                    null
+                },
+                modifier = Modifier.bringIntoViewRequester(errorScroller.requester(KEY_TENANT_DEPOSIT)),
+            ) { onFormChange(form.copy(expectedSecurityDeposit = it)) }
+        }
+        CollapsibleSection(
+            title = stringResource(R.string.tenant_section_contacts),
+            expanded = sectionExpanded(TenantFormSection.CONTACTS),
+            onToggle = { toggleSection(TenantFormSection.CONTACTS) },
+            hasError = state.contactsError,
+        ) {
+            if (state.contactsError) {
+                ErrorText(stringResource(R.string.tenant_error_contacts))
+            }
+            form.contacts.forEachIndexed { index, contact ->
+                val nameError = state.contactsError && contact.hasNameError()
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        TenantField(
+                            value = contact.name,
+                            label = stringResource(R.string.tenant_contact_name),
+                            enabled = enabled,
+                            imeAction = ImeAction.Next,
+                            error = if (nameError) stringResource(R.string.tenant_error_contact_name) else null,
+                            modifier = Modifier.bringIntoViewRequester(
+                                errorScroller.requester(tenantContactKey(index, "name")),
                             ),
-                        )
+                        ) { value ->
+                            onFormChange(
+                                form.copy(
+                                    contacts = form.contacts.mapIndexed { i, item ->
+                                        if (i == index) item.copy(name = value) else item
+                                    },
+                                ),
+                            )
+                        }
+                        TenantField(
+                            value = contact.email,
+                            label = stringResource(R.string.tenant_contact_email),
+                            enabled = enabled,
+                            keyboardType = KeyboardType.Email,
+                            imeAction = ImeAction.Next,
+                        ) { value ->
+                            onFormChange(
+                                form.copy(
+                                    contacts = form.contacts.mapIndexed { i, item ->
+                                        if (i == index) item.copy(email = value) else item
+                                    },
+                                ),
+                            )
+                        }
+                        TenantField(
+                            value = contact.phone1,
+                            label = stringResource(R.string.tenant_contact_phone1),
+                            enabled = enabled,
+                            keyboardType = KeyboardType.Phone,
+                            imeAction = ImeAction.Next,
+                        ) { value ->
+                            onFormChange(
+                                form.copy(
+                                    contacts = form.contacts.mapIndexed { i, item ->
+                                        if (i == index) item.copy(phone1 = value) else item
+                                    },
+                                ),
+                            )
+                        }
+                        TenantField(
+                            value = contact.phone2,
+                            label = stringResource(R.string.tenant_contact_phone2),
+                            enabled = enabled,
+                            keyboardType = KeyboardType.Phone,
+                            imeAction = ImeAction.Done,
+                        ) { value ->
+                            onFormChange(
+                                form.copy(
+                                    contacts = form.contacts.mapIndexed { i, item ->
+                                        if (i == index) item.copy(phone2 = value) else item
+                                    },
+                                ),
+                            )
+                        }
+                        TextButton(
+                            enabled = enabled,
+                            onClick = {
+                                onFormChange(
+                                    form.copy(contacts = form.contacts.filterIndexed { i, _ -> i != index }),
+                                )
+                            },
+                        ) {
+                            Text(stringResource(R.string.tenant_contact_remove), color = MaterialTheme.colorScheme.error)
+                        }
                     }
-                    TenantField(
-                        value = property.entryDate,
-                        label = stringResource(R.string.tenant_property_entry_date),
-                        enabled = enabled,
-                    ) { value ->
-                        onFormChange(
-                            form.copy(
-                                properties = form.properties.mapIndexed { i, item ->
-                                    if (i == index) item.copy(entryDate = value) else item
-                                },
+                }
+            }
+            TextButton(
+                enabled = enabled,
+                modifier = Modifier.bringIntoViewRequester(errorScroller.requester(KEY_TENANT_CONTACT_ADD)),
+                onClick = { onFormChange(form.copy(contacts = form.contacts + TenantContactForm())) },
+            ) {
+                Text(stringResource(R.string.tenant_contact_add))
+            }
+        }
+        CollapsibleSection(
+            title = stringResource(R.string.tenant_section_properties),
+            expanded = sectionExpanded(TenantFormSection.PROPERTIES),
+            onToggle = { toggleSection(TenantFormSection.PROPERTIES) },
+            hasError = state.propertiesError || state.propertyRentError,
+        ) {
+            if (state.propertiesError) {
+                ErrorText(stringResource(R.string.tenant_error_properties))
+            }
+            if (state.propertyRentError) {
+                ErrorText(stringResource(R.string.tenant_error_property_rent))
+            }
+            if (propertyOptions.isEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewRequester(errorScroller.requester(KEY_TENANT_PROPERTY_ADD)),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    MutedText(stringResource(R.string.tenant_property_unavailable))
+                    if (onOpenProperties != null) {
+                        OutlinedButton(onClick = onOpenProperties, enabled = enabled) {
+                            Text(stringResource(R.string.tenant_go_to_properties))
+                        }
+                    }
+                }
+            }
+            form.properties.forEachIndexed { index, property ->
+                val idError = state.propertiesError && property.hasIdError()
+                val rentError = state.propertyRentError && property.hasRentValueError()
+                val entryError = state.propertyRentError && property.hasEntryDateError()
+                val exitError = state.propertyRentError && property.hasExitDateError()
+                val selectedPropertyName = property.propertyId.toIntOrNull()?.let { id ->
+                    state.properties.firstOrNull { it.serverId == id }?.name
+                } ?: if (property.propertyId.isBlank()) {
+                    ""
+                } else {
+                    stringResource(R.string.tenant_property_label, property.propertyId.toIntOrNull() ?: 0)
+                }
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        TenantDropdownField(
+                            label = stringResource(R.string.tenant_property_select),
+                            selectedId = property.propertyId,
+                            selectedFallback = selectedPropertyName,
+                            options = propertyDropdownOptions,
+                            enabled = enabled && propertyOptions.isNotEmpty(),
+                            error = if (idError) stringResource(R.string.tenant_error_property_select) else null,
+                            modifier = Modifier.bringIntoViewRequester(
+                                errorScroller.requester(tenantPropertyKey(index, "id")),
                             ),
+                            onSelect = { id ->
+                                propertyOptions.firstOrNull { it.serverId.toString() == id }?.let { option ->
+                                    onFormChange(form.withPropertySelection(index, option))
+                                }
+                            },
                         )
-                    }
-                    TenantField(
-                        value = property.exitDate,
-                        label = stringResource(R.string.tenant_property_exit_date),
-                        enabled = enabled,
-                    ) { value ->
-                        onFormChange(
-                            form.copy(
-                                properties = form.properties.mapIndexed { i, item ->
-                                    if (i == index) item.copy(exitDate = value) else item
-                                },
+                        TenantField(
+                            value = property.rent,
+                            label = stringResource(R.string.tenant_property_rent),
+                            enabled = enabled,
+                            keyboardType = KeyboardType.Decimal,
+                            imeAction = ImeAction.Next,
+                            error = if (rentError) stringResource(R.string.tenant_error_property_rent) else null,
+                            modifier = Modifier.bringIntoViewRequester(
+                                errorScroller.requester(tenantPropertyKey(index, "rent")),
                             ),
+                        ) { value ->
+                            onFormChange(
+                                form.copy(
+                                    properties = form.properties.mapIndexed { i, item ->
+                                        if (i == index) item.copy(rent = value) else item
+                                    },
+                                ),
+                            )
+                        }
+                        DatePickerField(
+                            value = property.entryDate,
+                            label = stringResource(R.string.tenant_property_entry_date),
+                            enabled = enabled,
+                            clearable = true,
+                            error = if (entryError) stringResource(R.string.tenant_error_date) else null,
+                            modifier = Modifier.bringIntoViewRequester(
+                                errorScroller.requester(tenantPropertyKey(index, "entry")),
+                            ),
+                            onChange = { value ->
+                                onFormChange(
+                                    form.copy(
+                                        properties = form.properties.mapIndexed { i, item ->
+                                            if (i == index) item.copy(entryDate = value) else item
+                                        },
+                                    ),
+                                )
+                            },
                         )
-                    }
-                    Text(
-                        stringResource(R.string.tenant_property_expenses),
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                    property.expenses.forEachIndexed { expenseIndex, expense ->
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            TenantField(expense.title, stringResource(R.string.tenant_expense_title), enabled) { v ->
+                        DatePickerField(
+                            value = property.exitDate,
+                            label = stringResource(R.string.tenant_property_exit_date),
+                            enabled = enabled,
+                            clearable = true,
+                            error = if (exitError) stringResource(R.string.tenant_error_date) else null,
+                            modifier = Modifier.bringIntoViewRequester(
+                                errorScroller.requester(tenantPropertyKey(index, "exit")),
+                            ),
+                            onChange = { value ->
                                 onFormChange(
                                     form.copy(
                                         properties = form.properties.mapIndexed { i, item ->
-                                            if (i == index) {
-                                                item.copy(
-                                                    expenses = item.expenses.mapIndexed { j, row ->
-                                                        if (j == expenseIndex) row.copy(title = v) else row
-                                                    },
-                                                )
-                                            } else {
-                                                item
-                                            }
+                                            if (i == index) item.copy(exitDate = value) else item
                                         },
                                     ),
                                 )
-                            }
-                            TenantField(
-                                value = expense.amount,
-                                label = stringResource(R.string.tenant_expense_amount),
-                                enabled = enabled,
-                                keyboardType = KeyboardType.Decimal,
-                            ) { v ->
-                                onFormChange(
-                                    form.copy(
-                                        properties = form.properties.mapIndexed { i, item ->
-                                            if (i == index) {
-                                                item.copy(
-                                                    expenses = item.expenses.mapIndexed { j, row ->
-                                                        if (j == expenseIndex) row.copy(amount = v) else row
-                                                    },
-                                                )
-                                            } else {
-                                                item
-                                            }
-                                        },
-                                    ),
-                                )
-                            }
-                            TenantField(
-                                value = expense.beginDate,
-                                label = stringResource(R.string.tenant_expense_begin_date),
-                                enabled = enabled,
-                            ) { v ->
-                                onFormChange(
-                                    form.copy(
-                                        properties = form.properties.mapIndexed { i, item ->
-                                            if (i == index) {
-                                                item.copy(
-                                                    expenses = item.expenses.mapIndexed { j, row ->
-                                                        if (j == expenseIndex) row.copy(beginDate = v) else row
-                                                    },
-                                                )
-                                            } else {
-                                                item
-                                            }
-                                        },
-                                    ),
-                                )
-                            }
-                            TenantField(
-                                value = expense.endDate,
-                                label = stringResource(R.string.tenant_expense_end_date),
-                                enabled = enabled,
-                            ) { v ->
-                                onFormChange(
-                                    form.copy(
-                                        properties = form.properties.mapIndexed { i, item ->
-                                            if (i == index) {
-                                                item.copy(
-                                                    expenses = item.expenses.mapIndexed { j, row ->
-                                                        if (j == expenseIndex) row.copy(endDate = v) else row
-                                                    },
-                                                )
-                                            } else {
-                                                item
-                                            }
-                                        },
-                                    ),
-                                )
-                            }
-                            TextButton(
-                                enabled = enabled,
-                                onClick = {
+                            },
+                        )
+                        Text(
+                            stringResource(R.string.tenant_property_expenses),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        property.expenses.forEachIndexed { expenseIndex, expense ->
+                            val amountError = state.propertyRentError && expense.hasAmountError()
+                            val beginError = state.propertyRentError && expense.hasBeginDateError()
+                            val endError = state.propertyRentError && expense.hasEndDateError()
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                TenantField(
+                                    value = expense.title,
+                                    label = stringResource(R.string.tenant_expense_title),
+                                    enabled = enabled,
+                                    imeAction = ImeAction.Next,
+                                ) { v ->
                                     onFormChange(
                                         form.copy(
                                             properties = form.properties.mapIndexed { i, item ->
                                                 if (i == index) {
                                                     item.copy(
-                                                        expenses = item.expenses.filterIndexed { j, _ ->
-                                                            j != expenseIndex
+                                                        expenses = item.expenses.mapIndexed { j, row ->
+                                                            if (j == expenseIndex) row.copy(title = v) else row
                                                         },
                                                     )
                                                 } else {
@@ -1446,54 +2001,156 @@ private fun TenantFormScreen(
                                             },
                                         ),
                                     )
-                                },
-                            ) {
-                                Text(
-                                    stringResource(R.string.tenant_expense_remove),
-                                    color = MaterialTheme.colorScheme.error,
+                                }
+                                TenantField(
+                                    value = expense.amount,
+                                    label = stringResource(R.string.tenant_expense_amount),
+                                    enabled = enabled,
+                                    keyboardType = KeyboardType.Decimal,
+                                    imeAction = ImeAction.Next,
+                                    error = if (amountError) {
+                                        stringResource(R.string.tenant_error_property_rent)
+                                    } else {
+                                        null
+                                    },
+                                    modifier = Modifier.bringIntoViewRequester(
+                                        errorScroller.requester(tenantExpenseKey(index, expenseIndex, "amount")),
+                                    ),
+                                ) { v ->
+                                    onFormChange(
+                                        form.copy(
+                                            properties = form.properties.mapIndexed { i, item ->
+                                                if (i == index) {
+                                                    item.copy(
+                                                        expenses = item.expenses.mapIndexed { j, row ->
+                                                            if (j == expenseIndex) row.copy(amount = v) else row
+                                                        },
+                                                    )
+                                                } else {
+                                                    item
+                                                }
+                                            },
+                                        ),
+                                    )
+                                }
+                                DatePickerField(
+                                    value = expense.beginDate,
+                                    label = stringResource(R.string.tenant_expense_begin_date),
+                                    enabled = enabled,
+                                    clearable = true,
+                                    error = if (beginError) stringResource(R.string.tenant_error_date) else null,
+                                    modifier = Modifier.bringIntoViewRequester(
+                                        errorScroller.requester(tenantExpenseKey(index, expenseIndex, "begin")),
+                                    ),
+                                    onChange = { v ->
+                                        onFormChange(
+                                            form.copy(
+                                                properties = form.properties.mapIndexed { i, item ->
+                                                    if (i == index) {
+                                                        item.copy(
+                                                            expenses = item.expenses.mapIndexed { j, row ->
+                                                                if (j == expenseIndex) row.copy(beginDate = v) else row
+                                                            },
+                                                        )
+                                                    } else {
+                                                        item
+                                                    }
+                                                },
+                                            ),
+                                        )
+                                    },
                                 )
+                                DatePickerField(
+                                    value = expense.endDate,
+                                    label = stringResource(R.string.tenant_expense_end_date),
+                                    enabled = enabled,
+                                    clearable = true,
+                                    error = if (endError) stringResource(R.string.tenant_error_date) else null,
+                                    modifier = Modifier.bringIntoViewRequester(
+                                        errorScroller.requester(tenantExpenseKey(index, expenseIndex, "end")),
+                                    ),
+                                    onChange = { v ->
+                                        onFormChange(
+                                            form.copy(
+                                                properties = form.properties.mapIndexed { i, item ->
+                                                    if (i == index) {
+                                                        item.copy(
+                                                            expenses = item.expenses.mapIndexed { j, row ->
+                                                                if (j == expenseIndex) row.copy(endDate = v) else row
+                                                            },
+                                                        )
+                                                    } else {
+                                                        item
+                                                    }
+                                                },
+                                            ),
+                                        )
+                                    },
+                                )
+                                TextButton(
+                                    enabled = enabled,
+                                    onClick = {
+                                        onFormChange(
+                                            form.copy(
+                                                properties = form.properties.mapIndexed { i, item ->
+                                                    if (i == index) {
+                                                        item.copy(
+                                                            expenses = item.expenses.filterIndexed { j, _ ->
+                                                                j != expenseIndex
+                                                            },
+                                                        )
+                                                    } else {
+                                                        item
+                                                    }
+                                                },
+                                            ),
+                                        )
+                                    },
+                                ) {
+                                    Text(
+                                        stringResource(R.string.tenant_expense_remove),
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                }
                             }
                         }
-                    }
-                    TextButton(
-                        enabled = enabled,
-                        onClick = {
-                            onFormChange(
-                                form.copy(
-                                    properties = form.properties.mapIndexed { i, item ->
-                                        if (i == index) item.copy(expenses = item.expenses + ExpenseForm()) else item
-                                    },
-                                ),
-                            )
-                        },
-                    ) {
-                        Text(stringResource(R.string.tenant_expense_add))
-                    }
-                    TextButton(
-                        enabled = enabled,
-                        onClick = {
-                            onFormChange(
-                                form.copy(properties = form.properties.filterIndexed { i, _ -> i != index }),
-                            )
-                        },
-                    ) {
-                        Text(stringResource(R.string.tenant_property_remove), color = MaterialTheme.colorScheme.error)
+                        TextButton(
+                            enabled = enabled,
+                            onClick = {
+                                onFormChange(
+                                    form.copy(
+                                        properties = form.properties.mapIndexed { i, item ->
+                                            if (i == index) item.copy(expenses = item.expenses + ExpenseForm()) else item
+                                        },
+                                    ),
+                                )
+                            },
+                        ) {
+                            Text(stringResource(R.string.tenant_expense_add))
+                        }
+                        TextButton(
+                            enabled = enabled,
+                            onClick = {
+                                onFormChange(
+                                    form.copy(properties = form.properties.filterIndexed { i, _ -> i != index }),
+                                )
+                            },
+                        ) {
+                            Text(stringResource(R.string.tenant_property_remove), color = MaterialTheme.colorScheme.error)
+                        }
                     }
                 }
             }
+            if (propertyOptions.isNotEmpty()) {
+                TextButton(
+                    enabled = enabled,
+                    modifier = Modifier.bringIntoViewRequester(errorScroller.requester(KEY_TENANT_PROPERTY_ADD)),
+                    onClick = { onFormChange(form.addProperty(propertyOptions.firstOrNull())) },
+                ) {
+                    Text(stringResource(R.string.tenant_property_add))
+                }
+            }
         }
-        TextButton(
-            enabled = enabled,
-            onClick = {
-                val preselect = state.properties.firstOrNull { it.serverId != null }?.serverId?.toString().orEmpty()
-                onFormChange(
-                    form.copy(properties = form.properties + TenantPropertyForm(propertyId = preselect)),
-                )
-            },
-        ) {
-            Text(stringResource(R.string.tenant_property_add))
-        }
-
         state.error?.let { error ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -1514,12 +2171,105 @@ private fun TenantFormScreen(
             }
         }
     }
+    if (showDiscardDialog) {
+        AlertDialog(
+            onDismissRequest = { showDiscardDialog = false },
+            title = { Text(stringResource(R.string.form_discard_title)) },
+            text = { Text(stringResource(R.string.form_discard_message)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDiscardDialog = false
+                        onBack()
+                    },
+                ) {
+                    Text(stringResource(R.string.form_discard_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDiscardDialog = false }) {
+                    Text(stringResource(R.string.form_discard_cancel))
+                }
+            },
+        )
+    }
 }
 
 @Composable
 private fun propertyName(propertyId: Int, properties: List<Property>): String =
     properties.firstOrNull { it.serverId == propertyId }?.name
         ?: stringResource(R.string.tenant_property_label, propertyId)
+
+private data class TenantDropdownOption(
+    val id: String,
+    val label: String,
+    val supporting: String? = null,
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TenantDropdownField(
+    label: String,
+    selectedId: String,
+    selectedFallback: String,
+    options: List<TenantDropdownOption>,
+    enabled: Boolean,
+    error: String?,
+    modifier: Modifier = Modifier,
+    onSelect: (String) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val selected = options.firstOrNull { it.id == selectedId }
+    val displayValue = selected?.let { option ->
+        listOfNotNull(option.label, option.supporting).joinToString(" · ")
+    } ?: selectedFallback
+    ExposedDropdownMenuBox(
+        expanded = expanded && enabled,
+        onExpandedChange = { if (enabled) expanded = !expanded },
+        modifier = modifier,
+    ) {
+        OutlinedTextField(
+            value = displayValue,
+            onValueChange = {},
+            readOnly = true,
+            enabled = enabled,
+            singleLine = true,
+            label = { Text(label) },
+            isError = error != null,
+            supportingText = error?.let { { Text(it) } },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+            modifier = Modifier
+                .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled)
+                .fillMaxWidth(),
+        )
+        ExposedDropdownMenu(
+            expanded = expanded && enabled,
+            onDismissRequest = { expanded = false },
+        ) {
+            options.forEach { option ->
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(option.label)
+                            option.supporting?.let { supporting ->
+                                Text(
+                                    text = supporting,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    },
+                    onClick = {
+                        expanded = false
+                        onSelect(option.id)
+                    },
+                    contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding,
+                )
+            }
+        }
+    }
+}
 
 @Composable
 private fun SectionTitle(text: String) {
@@ -1545,7 +2295,11 @@ private fun ErrorText(text: String) {
 }
 
 @Composable
-private fun DetailRow(label: String, value: String) {
+private fun DetailRow(
+    label: String,
+    value: String,
+    actions: List<ContactAction> = emptyList(),
+) {
     if (value.isBlank()) return
     Column {
         Text(
@@ -1554,6 +2308,7 @@ private fun DetailRow(label: String, value: String) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(text = value, style = MaterialTheme.typography.bodyMedium)
+        ContactActionsRow(actions = actions, value = value)
     }
 }
 
@@ -1563,9 +2318,12 @@ private fun TenantField(
     label: String,
     enabled: Boolean,
     keyboardType: KeyboardType = KeyboardType.Text,
+    imeAction: ImeAction = ImeAction.Next,
     error: String? = null,
+    modifier: Modifier = Modifier,
     onChange: (String) -> Unit,
 ) {
+    val focusManager = LocalFocusManager.current
     OutlinedTextField(
         value = value,
         onValueChange = onChange,
@@ -1574,7 +2332,11 @@ private fun TenantField(
         singleLine = true,
         isError = error != null,
         supportingText = error?.let { { Text(it) } },
-        keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
-        modifier = Modifier.fillMaxWidth(),
+        keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),
+        keyboardActions = KeyboardActions(
+            onNext = { focusManager.moveFocus(FocusDirection.Next) },
+            onDone = { focusManager.clearFocus() },
+        ),
+        modifier = modifier.fillMaxWidth(),
     )
 }

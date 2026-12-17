@@ -31,6 +31,7 @@ data class AccessUiState(
     val addError: ApiFailure? = null,
     val addMissingFields: Boolean = false,
     val removingId: Int? = null,
+    val pendingRemoveId: Int? = null,
     val added: Boolean = false,
     val removed: Boolean = false,
 )
@@ -71,24 +72,24 @@ class AccessViewModel @Inject constructor(
     fun onEmailChange(value: String) {
         if (_uiState.value.adding) return
         savedStateHandle[EMAIL_KEY] = value
-        _uiState.update { it.copy(email = value, addError = null, addMissingFields = false) }
+        _uiState.update { it.copy(email = value, addError = null, addMissingFields = false, added = false) }
     }
 
     fun onFirstnameChange(value: String) {
         if (_uiState.value.adding) return
         savedStateHandle[FIRSTNAME_KEY] = value
-        _uiState.update { it.copy(firstname = value, addError = null, addMissingFields = false) }
+        _uiState.update { it.copy(firstname = value, addError = null, addMissingFields = false, added = false) }
     }
 
     fun onLastnameChange(value: String) {
         if (_uiState.value.adding) return
         savedStateHandle[LASTNAME_KEY] = value
-        _uiState.update { it.copy(lastname = value, addError = null, addMissingFields = false) }
+        _uiState.update { it.copy(lastname = value, addError = null, addMissingFields = false, added = false) }
     }
 
     fun onPasswordChange(value: String) {
         if (_uiState.value.adding) return
-        _uiState.update { it.copy(password = value, addError = null, addMissingFields = false) }
+        _uiState.update { it.copy(password = value, addError = null, addMissingFields = false, added = false) }
     }
 
     fun addMember() {
@@ -131,6 +132,22 @@ class AccessViewModel @Inject constructor(
         }
     }
 
+    fun requestRemoveMember(userId: Int) {
+        val current = _uiState.value
+        if (!current.canManage || current.removingId != null) return
+        _uiState.update { it.copy(pendingRemoveId = userId) }
+    }
+
+    fun cancelRemoveMember() {
+        _uiState.update { it.copy(pendingRemoveId = null) }
+    }
+
+    fun confirmRemoveMember() {
+        val userId = _uiState.value.pendingRemoveId ?: return
+        _uiState.update { it.copy(pendingRemoveId = null) }
+        removeMember(userId)
+    }
+
     fun removeMember(userId: Int) {
         val current = _uiState.value
         if (!current.canManage || current.removingId != null) return
@@ -146,6 +163,14 @@ class AccessViewModel @Inject constructor(
                     _uiState.update { it.copy(removingId = null, error = failure as? ApiFailure) }
                 }
         }
+    }
+
+    fun consumeAdded() {
+        _uiState.update { it.copy(added = false) }
+    }
+
+    fun consumeRemoved() {
+        _uiState.update { it.copy(removed = false) }
     }
 
     private fun canManage(): Boolean {

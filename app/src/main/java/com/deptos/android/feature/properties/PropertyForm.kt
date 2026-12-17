@@ -53,3 +53,20 @@ fun PropertyForm.toDraft(): PropertyDraft = PropertyDraft(
     country = country.trim(),
     price = price.trim(),
 )
+
+enum class PropertyFormField {
+    NAME,
+    SURFACE,
+    PRICE,
+}
+
+fun PropertyForm.firstErrorField(
+    nameError: Boolean,
+    surfaceError: Boolean,
+    priceError: Boolean,
+): PropertyFormField? = when {
+    nameError -> PropertyFormField.NAME
+    surfaceError -> PropertyFormField.SURFACE
+    priceError -> PropertyFormField.PRICE
+    else -> null
+}

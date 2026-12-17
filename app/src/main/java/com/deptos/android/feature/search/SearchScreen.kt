@@ -1,6 +1,7 @@
 package com.deptos.android.feature.search
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -10,12 +11,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -27,6 +32,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -38,15 +47,16 @@ import com.deptos.android.domain.model.Property
 import com.deptos.android.domain.model.Tenant
 import com.deptos.android.ui.messageText
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SearchScreen(
-    onOpenProperty: () -> Unit,
-    onOpenLease: () -> Unit,
-    onOpenTenant: () -> Unit,
+    onOpenProperty: (String?, Int?) -> Unit,
+    onOpenLease: (String?, Int?) -> Unit,
+    onOpenTenant: (String?, Int?) -> Unit,
     viewModel: SearchViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val results = state.results
+    val results = state.visibleResults
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -61,18 +71,49 @@ fun SearchScreen(
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { viewModel.submitSearch() }),
             trailingIcon = {
-                IconButton(onClick = viewModel::submitSearch) {
-                    Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.search_submit))
+                Row {
+                    if (state.query.isNotEmpty()) {
+                        IconButton(onClick = viewModel::clearQuery) {
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = stringResource(R.string.search_clear_query),
+                            )
+                        }
+                    }
+                    IconButton(onClick = viewModel::submitSearch) {
+                        Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.search_submit))
+                    }
                 }
             },
             modifier = Modifier.fillMaxWidth(),
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            SearchCategory.entries.forEach { category ->
+                FilterChip(
+                    selected = state.category == category,
+                    onClick = { viewModel.onCategoryChange(category) },
+                    label = { Text(searchCategoryLabel(category)) },
+                )
+            }
+        }
+        Text(
+            text = searchModeMessage(state),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         state.error?.let { error ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = error.messageText(),
                     color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
                 )
                 TextButton(onClick = viewModel::submitSearch) {
                     Text(stringResource(R.string.search_retry))
@@ -83,14 +124,58 @@ fun SearchScreen(
             }
         }
         if (state.loadingRemote) {
-            CircularProgressIndicator(modifier = Modifier.padding(8.dp))
+            val loadingDescription = stringResource(R.string.loading_content_description)
+            CircularProgressIndicator(
+                modifier = Modifier
+                    .padding(8.dp)
+                    .semantics { contentDescription = loadingDescription },
+            )
         }
-        if (state.query.isBlank()) return@Column
-        if (results.isEmpty) {
+        if (state.query.isBlank()) {
+            if (state.recentQueries.isNotEmpty()) {
+                Text(
+                    text = stringResource(R.string.search_recent_title),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    state.recentQueries.forEach { recent ->
+                        FilterChip(
+                            selected = false,
+                            onClick = { viewModel.onQueryChange(recent) },
+                            label = { Text(recent) },
+                        )
+                    }
+                }
+            }
             Text(
-                text = stringResource(R.string.search_empty),
+                text = stringResource(R.string.search_initial_hint),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            return@Column
+        }
+        if (results.isEmpty) {
+            val categoryEmpty = state.hasCategoryFilter && !state.results.isEmpty
+            Text(
+                text = stringResource(
+                    if (categoryEmpty) R.string.search_no_results_category else R.string.search_empty,
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (categoryEmpty) {
+                TextButton(onClick = { viewModel.onCategoryChange(SearchCategory.ALL) }) {
+                    Text(stringResource(R.string.search_show_all_categories))
+                }
+            } else {
+                TextButton(onClick = viewModel::clearQuery) {
+                    Text(stringResource(R.string.search_clear_query))
+                }
+            }
             return@Column
         }
         LazyColumn(
@@ -101,24 +186,43 @@ fun SearchScreen(
             if (results.properties.isNotEmpty()) {
                 item { SectionTitle(stringResource(R.string.search_section_properties, results.properties.size)) }
                 items(results.properties, key = { "property-${it.localId}" }) { property ->
-                    PropertyResult(property, onOpenProperty)
+                    PropertyResult(property) { onOpenProperty(property.localId, property.serverId) }
                 }
             }
             if (results.leases.isNotEmpty()) {
                 item { SectionTitle(stringResource(R.string.search_section_leases, results.leases.size)) }
                 items(results.leases, key = { "lease-${it.localId}" }) { lease ->
-                    LeaseResult(lease, onOpenLease)
+                    LeaseResult(lease) { onOpenLease(lease.localId, lease.serverId) }
                 }
             }
             if (results.tenants.isNotEmpty()) {
                 item { SectionTitle(stringResource(R.string.search_section_tenants, results.tenants.size)) }
                 items(results.tenants, key = { "tenant-${it.localId}" }) { tenant ->
-                    TenantResult(tenant, onOpenTenant)
+                    TenantResult(tenant) { onOpenTenant(tenant.localId, tenant.serverId) }
                 }
             }
         }
     }
 }
+
+@Composable
+private fun searchCategoryLabel(category: SearchCategory): String = stringResource(
+    when (category) {
+        SearchCategory.ALL -> R.string.search_filter_all
+        SearchCategory.PROPERTIES -> R.string.search_filter_properties
+        SearchCategory.LEASES -> R.string.search_filter_leases
+        SearchCategory.TENANTS -> R.string.search_filter_tenants
+    },
+)
+
+@Composable
+private fun searchModeMessage(state: SearchUiState): String = stringResource(
+    when {
+        state.loadingRemote -> R.string.search_remote_loading
+        state.isRemote -> R.string.search_remote_results
+        else -> R.string.search_local_hint
+    },
+)
 
 @Composable
 private fun SectionTitle(text: String) {

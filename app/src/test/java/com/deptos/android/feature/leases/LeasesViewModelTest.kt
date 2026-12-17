@@ -72,6 +72,49 @@ class LeasesViewModelTest {
     }
 
     @Test
+    fun `filtra por estado ordena y distingue lista vacia de filtros`() = runTest {
+        val repository = FakeLeaseRepository(
+            listOf(
+                sampleLease(localId = "l1", name = "Anual", active = false, numberOfTerms = 1),
+                sampleLease(localId = "l2", name = "Mensual", active = true, numberOfTerms = 4),
+                sampleLease(localId = "l3", name = "Semanal", active = true, numberOfTerms = 12),
+            ),
+        )
+        val viewModel = viewModel(repository)
+
+        assertTrue(viewModel.uiState.value.hasAnyData)
+        assertEquals(listOf("l1", "l2", "l3"), viewModel.uiState.value.leases.map { it.localId })
+
+        viewModel.onActiveFilterChange(LeaseStatusFilter.ACTIVE)
+        assertEquals(listOf("l2", "l3"), viewModel.uiState.value.leases.map { it.localId })
+
+        viewModel.onSortOrderChange(LeaseSortOrder.TERMS_DESC)
+        assertEquals(listOf("l3", "l2"), viewModel.uiState.value.leases.map { it.localId })
+
+        viewModel.onActiveFilterChange(LeaseStatusFilter.INACTIVE)
+        assertEquals(listOf("l1"), viewModel.uiState.value.leases.map { it.localId })
+
+        viewModel.onActiveOnlyChange(false)
+        assertFalse(viewModel.uiState.value.activeOnly)
+        assertEquals(3, viewModel.uiState.value.leases.size)
+
+        viewModel.onActiveFilterChange(LeaseStatusFilter.INACTIVE)
+        viewModel.onSortOrderChange(LeaseSortOrder.NAME_DESC)
+        viewModel.onActiveFilterChange(LeaseStatusFilter.ACTIVE)
+        viewModel.clearFilters()
+        assertFalse(viewModel.uiState.value.hasActiveFilters)
+        assertEquals(3, viewModel.uiState.value.leases.size)
+    }
+
+    @Test
+    fun `sin datos hasAnyData es falso`() = runTest {
+        val viewModel = viewModel(FakeLeaseRepository())
+
+        assertFalse(viewModel.uiState.value.hasAnyData)
+        assertTrue(viewModel.uiState.value.leases.isEmpty())
+    }
+
+    @Test
     fun `validar nombre y cantidad de periodos y crear plantilla`() = runTest {
         val repository = FakeLeaseRepository()
         val viewModel = viewModel(repository)
@@ -118,6 +161,72 @@ class LeasesViewModelTest {
         assertEquals("Borrador", recreated.uiState.value.form.name)
         assertEquals("6", recreated.uiState.value.form.numberOfTerms)
         assertEquals(LeaseTimeRange.WEEKS.wire, recreated.uiState.value.form.timeRange)
+    }
+
+    @Test
+    fun `el colaborador abre detalle read-only en lugar del formulario`() = runTest {
+        val lease = sampleLease(localId = "l1", serverId = 3, name = "Mensual", numberOfTerms = 6)
+        val repository = FakeLeaseRepository(listOf(lease))
+        val viewModel = viewModel(repository, state = SessionState.LoggedIn(collaboratorUser()))
+
+        viewModel.openLease(lease)
+
+        val state = viewModel.uiState.value
+        assertFalse(state.canWrite)
+        assertTrue(state.detailVisible)
+        assertFalse(state.formVisible)
+        assertEquals("l1", state.detailLease?.localId)
+        assertNull(state.editingLocalId)
+
+        viewModel.closeDetail()
+
+        assertFalse(viewModel.uiState.value.detailVisible)
+        assertNull(viewModel.uiState.value.detailLease)
+    }
+
+    @Test
+    fun `la ruta abierta para colaborador muestra el detalle read-only`() = runTest {
+        val lease = sampleLease(localId = "l1", serverId = 3, name = "Mensual")
+        val repository = FakeLeaseRepository(listOf(lease))
+        val handle = SavedStateHandle(mapOf("openLocalId" to "l1"))
+
+        val viewModel = viewModel(repository, state = SessionState.LoggedIn(collaboratorUser()), handle = handle)
+
+        assertTrue(viewModel.uiState.value.detailVisible)
+        assertFalse(viewModel.uiState.value.formVisible)
+        assertEquals("l1", viewModel.uiState.value.detailLease?.localId)
+        assertNull(handle.get<String>("openLocalId"))
+    }
+
+    @Test
+    fun `el owner con lease_write abre el formulario al tocar una plantilla`() = runTest {
+        val lease = sampleLease(localId = "l1", serverId = 3, name = "Mensual")
+        val repository = FakeLeaseRepository(listOf(lease))
+        val viewModel = viewModel(repository)
+
+        viewModel.openLease(lease)
+
+        val state = viewModel.uiState.value
+        assertTrue(state.formVisible)
+        assertFalse(state.detailVisible)
+        assertEquals("l1", state.editingLocalId)
+        assertEquals("Mensual", state.form.name)
+    }
+
+    @Test
+    fun `el detalle read-only sobrevive a process death`() = runTest {
+        val lease = sampleLease(localId = "l1", serverId = 3, name = "Anual")
+        val repository = FakeLeaseRepository(listOf(lease))
+        val handle = SavedStateHandle()
+        val first = viewModel(repository, state = SessionState.LoggedIn(collaboratorUser()), handle = handle)
+
+        first.openLease(lease)
+
+        val recreated = viewModel(repository, state = SessionState.LoggedIn(collaboratorUser()), handle = handle)
+
+        assertTrue(recreated.uiState.value.detailVisible)
+        assertEquals("l1", recreated.uiState.value.detailLease?.localId)
+        assertFalse(recreated.uiState.value.formVisible)
     }
 
     @Test
@@ -178,6 +287,34 @@ class LeasesViewModelTest {
             assertEquals(SyncStatus.PENDING_CREATE, awaitItem().leases.single().syncStatus)
         }
         assertNull(viewModel.uiState.value.error)
+    }
+
+    @Test
+    fun `abre la plantilla cuando la ruta trae openLocalId`() = runTest {
+        val lease = sampleLease(localId = "l1", serverId = 3, name = "Mensual")
+        val repository = FakeLeaseRepository(listOf(lease))
+        val handle = SavedStateHandle(mapOf("openLocalId" to "l1"))
+
+        val viewModel = viewModel(repository, handle = handle)
+
+        assertTrue(viewModel.uiState.value.formVisible)
+        assertEquals("l1", viewModel.uiState.value.editingLocalId)
+        assertEquals("Mensual", viewModel.uiState.value.form.name)
+        assertNull(handle.get<String>("openLocalId"))
+    }
+
+    @Test
+    fun `resuelve openServerId contra el cache local para abrir la plantilla`() = runTest {
+        val lease = sampleLease(localId = "l1", serverId = 3, name = "Anual")
+        val repository = FakeLeaseRepository(listOf(lease))
+        val handle = SavedStateHandle(mapOf("openLocalId" to "remote-3", "openServerId" to 3))
+
+        val viewModel = viewModel(repository, handle = handle)
+
+        assertTrue(viewModel.uiState.value.formVisible)
+        assertEquals("l1", viewModel.uiState.value.editingLocalId)
+        assertEquals("Anual", viewModel.uiState.value.form.name)
+        assertNull(handle.get<Int>("openServerId"))
     }
 
     @Test

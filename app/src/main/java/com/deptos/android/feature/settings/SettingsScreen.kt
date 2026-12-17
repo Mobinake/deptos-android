@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.HorizontalDivider
@@ -16,24 +17,32 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.deptos.android.R
 import com.deptos.android.domain.model.RealmRole
+import com.deptos.android.ui.PasswordField
 import com.deptos.android.ui.messageText
 
 @Composable
 fun SettingsScreen(
     onOpenOrganization: () -> Unit,
     onOpenAccess: () -> Unit,
+    onOpenHelp: () -> Unit = {},
+    onOpenTemplates: () -> Unit = {},
+    onOpenEmails: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -45,9 +54,16 @@ fun SettingsScreen(
         onChangePassword = viewModel::changePassword,
         onServerUrlChange = viewModel::onServerUrlChange,
         onSaveServerUrl = viewModel::saveServerUrl,
-        onLogout = viewModel::logout,
+        onRequestLogout = viewModel::requestLogout,
+        onCancelLogout = viewModel::cancelLogout,
+        onConfirmLogout = viewModel::confirmLogout,
         onOpenOrganization = onOpenOrganization,
         onOpenAccess = onOpenAccess,
+        onOpenHelp = onOpenHelp,
+        onOpenTemplates = onOpenTemplates,
+        onOpenEmails = onOpenEmails,
+        onSmtpToEmailChange = viewModel::onSmtpToEmailChange,
+        onTestSmtp = viewModel::testSmtp,
     )
 }
 
@@ -60,9 +76,16 @@ fun SettingsContent(
     onChangePassword: () -> Unit,
     onServerUrlChange: (String) -> Unit,
     onSaveServerUrl: () -> Unit,
-    onLogout: () -> Unit,
+    onRequestLogout: () -> Unit,
+    onCancelLogout: () -> Unit,
+    onConfirmLogout: () -> Unit,
     onOpenOrganization: () -> Unit,
     onOpenAccess: () -> Unit,
+    onOpenHelp: () -> Unit = {},
+    onOpenTemplates: () -> Unit = {},
+    onOpenEmails: () -> Unit = {},
+    onSmtpToEmailChange: (String) -> Unit = {},
+    onTestSmtp: () -> Unit = {},
 ) {
     Column(
         modifier = Modifier
@@ -127,7 +150,11 @@ fun SettingsContent(
                     }
                 }
                 state.organizationError?.let { error ->
-                    Text(text = error.messageText(), color = MaterialTheme.colorScheme.error)
+                    Text(
+                        text = error.messageText(),
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
                 }
                 if (!state.canManageRealm) {
                     Text(
@@ -145,6 +172,80 @@ fun SettingsContent(
                     OutlinedButton(onClick = onOpenAccess, modifier = Modifier.fillMaxWidth()) {
                         Text(stringResource(R.string.settings_manage_access))
                     }
+                } else {
+                    Text(
+                        text = stringResource(R.string.settings_access_owner_only),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
+        if (state.canManageRealm) {
+            Card {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.settings_smtp_title),
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_smtp_body),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = state.smtpToEmail,
+                        onValueChange = onSmtpToEmailChange,
+                        label = { Text(stringResource(R.string.settings_smtp_to)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    state.smtpError?.let { error ->
+                        Text(
+                            text = error.messageText(),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                    }
+                    if (state.smtpSent) {
+                        Text(
+                            text = stringResource(R.string.settings_smtp_sent),
+                            color = MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onTestSmtp,
+                        enabled = !state.smtpTesting,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(R.string.settings_smtp_test))
+                    }
+                }
+            }
+        }
+
+        if (state.canViewDocuments) {
+            Card {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.settings_documents_title),
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_documents_body),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedButton(onClick = onOpenTemplates, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.settings_open_templates))
+                    }
+                    OutlinedButton(onClick = onOpenEmails, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.settings_open_emails))
+                    }
                 }
             }
         }
@@ -152,32 +253,26 @@ fun SettingsContent(
         Card {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(text = stringResource(R.string.settings_password), style = MaterialTheme.typography.titleSmall)
-                OutlinedTextField(
+                PasswordField(
                     value = state.currentPassword,
                     onValueChange = onCurrentPasswordChange,
-                    label = { Text(stringResource(R.string.settings_current_password)) },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
+                    label = stringResource(R.string.settings_current_password),
                     isError = state.passwordMissingFields && state.currentPassword.isBlank(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                OutlinedTextField(
+                PasswordField(
                     value = state.newPassword,
                     onValueChange = onNewPasswordChange,
-                    label = { Text(stringResource(R.string.settings_new_password)) },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
+                    label = stringResource(R.string.settings_new_password),
                     isError = state.passwordMissingFields && state.newPassword.isBlank(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                OutlinedTextField(
+                PasswordField(
                     value = state.repeatPassword,
                     onValueChange = onRepeatPasswordChange,
-                    label = { Text(stringResource(R.string.settings_repeat_password)) },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
+                    label = stringResource(R.string.settings_repeat_password),
                     isError = state.passwordMismatch,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     modifier = Modifier.fillMaxWidth(),
@@ -187,10 +282,15 @@ fun SettingsContent(
                         text = stringResource(R.string.error_password_mismatch),
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     )
                 }
                 state.passwordError?.let { error ->
-                    Text(text = error.messageText(), color = MaterialTheme.colorScheme.error)
+                    Text(
+                        text = error.messageText(),
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
                 }
                 if (state.passwordChanged) {
                     Text(
@@ -232,6 +332,7 @@ fun SettingsContent(
                             ),
                             color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         )
                     }
                     if (state.serverUrlSaved) {
@@ -248,9 +349,60 @@ fun SettingsContent(
             }
         }
 
+        Card {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(text = stringResource(R.string.settings_help_title), style = MaterialTheme.typography.titleSmall)
+                Text(
+                    text = stringResource(R.string.settings_help_body),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedButton(onClick = onOpenHelp, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.settings_open_help))
+                }
+            }
+        }
+
         HorizontalDivider()
-        OutlinedButton(onClick = onLogout, modifier = Modifier.fillMaxWidth()) {
+        if (state.pendingOps > 0) {
+            Text(
+                text = stringResource(R.string.dashboard_pending_ops, state.pendingOps),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.tertiary,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
+        OutlinedButton(onClick = onRequestLogout, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.settings_logout))
         }
+    }
+    if (state.logoutConfirmVisible) {
+        AlertDialog(
+            onDismissRequest = onCancelLogout,
+            title = { Text(stringResource(R.string.settings_logout)) },
+            text = {
+                Text(
+                    if (state.pendingOps > 0) {
+                        pluralStringResource(
+                            R.plurals.settings_logout_pending_warning,
+                            state.pendingOps,
+                            state.pendingOps,
+                        )
+                    } else {
+                        stringResource(R.string.settings_logout_confirm)
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = onConfirmLogout) {
+                    Text(stringResource(R.string.settings_logout_confirm_button))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onCancelLogout) {
+                    Text(stringResource(R.string.settings_logout_cancel))
+                }
+            },
+        )
     }
 }

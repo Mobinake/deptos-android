@@ -550,6 +550,50 @@ class PropertyRepositoryTest {
     }
 
     @Test
+    fun `descartar conflicto con servidor restaura la version remota y limpia la cola`() = runBlocking {
+        seedSynced(serverId = 5, localId = "local-5")
+        repository.update(
+            "local-5",
+            PropertyDraft(name = "Cambio local", type = PropertyKind.APARTMENT, price = "9999.00"),
+        ).getOrThrow()
+        database.propertyDao().upsert(
+            database.propertyDao().byLocalId("local-5")!!.copy(syncStatus = SyncStatus.FAILED_CONFLICT.wire),
+        )
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = propertyJson(id = 5, name = "Version servidor", price = "1500000.00"),
+            ),
+        )
+
+        repository.discardLocalChange("local-5").getOrThrow()
+
+        val request = server.takeRequest()
+        assertEquals("GET", request.method)
+        assertEquals("/api/v1/properties/5", request.target)
+        val stored = database.propertyDao().byLocalId("local-5")
+        assertNotNull(stored)
+        assertEquals("Version servidor", stored?.name)
+        assertEquals(SyncStatus.SYNCED.wire, stored?.syncStatus)
+        assertEquals("1500000.00", stored?.price)
+        assertTrue(database.pendingSyncOpDao().allFifo().isEmpty())
+    }
+
+    @Test
+    fun `descartar un alta local pendiente elimina la fila sin llamar al servidor`() = runBlocking {
+        val created = repository.create(
+            PropertyDraft(name = "Solo local", type = PropertyKind.ROOM),
+        ).getOrThrow()
+
+        repository.discardLocalChange(created.localId).getOrThrow()
+
+        assertNull(database.propertyDao().byLocalId(created.localId))
+        assertTrue(database.pendingSyncOpDao().allFifo().isEmpty())
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
     fun `applyPull con fallo al aplicar no avanza el cursor`() = runBlocking {
         val failingDao = object : PropertyDao by database.propertyDao() {
             override suspend fun byServerId(serverId: Int): PropertyEntity? =

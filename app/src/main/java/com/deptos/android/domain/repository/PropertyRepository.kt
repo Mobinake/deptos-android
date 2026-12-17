@@ -19,6 +19,8 @@ interface PropertyRepository {
 
     suspend fun retryConflict(localId: String): Result<Unit>
 
+    suspend fun discardLocalChange(localId: String): Result<Unit>
+
     suspend fun pullDelta(): Result<Unit>
 
     suspend fun applyPull(
@@ -27,4 +29,6 @@ interface PropertyRepository {
         expectedGeneration: Long? = null,
         expectedOnlineEpoch: Long? = null,
     ): Result<Unit>
+
+    suspend fun findLocalIdByServerId(serverId: Int): String?
 }

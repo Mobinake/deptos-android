@@ -18,10 +18,29 @@ import com.deptos.android.core.session.SignupRequest
 import com.deptos.android.core.session.StoredSession
 import com.deptos.android.core.sync.SyncTrigger
 import com.deptos.android.data.remote.dto.SyncPullResponseDto
+import com.deptos.android.data.remote.dto.TemplateDto
+import com.deptos.android.domain.model.ActivityMonth
+import com.deptos.android.domain.model.Document
+import com.deptos.android.domain.model.DocumentDraft
+import com.deptos.android.domain.model.EmailKind
+import com.deptos.android.domain.model.EmailLog
+import com.deptos.android.domain.model.EmailSendRequest
+import com.deptos.android.domain.model.EmailStatus
+import com.deptos.android.domain.model.Template
+import com.deptos.android.domain.model.TemplateDraft
+import com.deptos.android.domain.model.TemplateKind
+import com.deptos.android.domain.model.ActivityTenant
 import com.deptos.android.domain.model.Address
+import com.deptos.android.domain.model.AnnualActivity
 import com.deptos.android.domain.model.BankInfo
 import com.deptos.android.domain.model.CompanyInfo
 import com.deptos.android.domain.model.ContractNearRenewal
+import com.deptos.android.domain.model.CsvReport
+import com.deptos.android.domain.model.DashboardMonth
+import com.deptos.android.domain.model.DashboardPeriod
+import com.deptos.android.domain.model.DashboardProperties
+import com.deptos.android.domain.model.DashboardSummary
+import com.deptos.android.domain.model.DashboardTodo
 import com.deptos.android.domain.model.Lease
 import com.deptos.android.domain.model.LeaseDraft
 import com.deptos.android.domain.model.LeaseTimeRange
@@ -55,6 +74,7 @@ import com.deptos.android.domain.model.SecurityDepositKind
 import com.deptos.android.domain.model.SyncEntityType
 import com.deptos.android.domain.model.SyncStatus
 import com.deptos.android.domain.model.Tenant
+import com.deptos.android.domain.model.TopDebtor
 import com.deptos.android.domain.model.TenantContact
 import com.deptos.android.domain.model.TenantContactDraft
 import com.deptos.android.domain.model.TenantDraft
@@ -66,12 +86,20 @@ import com.deptos.android.domain.model.TenantTerminationResult
 import com.deptos.android.domain.model.TerminationSettlement
 import com.deptos.android.domain.model.PaymentType
 import com.deptos.android.domain.model.UserAccount
+import com.deptos.android.domain.repository.DashboardRepository
+import com.deptos.android.domain.repository.DocumentRepository
+import com.deptos.android.domain.repository.EmailRepository
+import com.deptos.android.domain.repository.ExportRepository
 import com.deptos.android.domain.repository.LeaseRepository
+import com.deptos.android.domain.repository.PdfRepository
 import com.deptos.android.domain.repository.PropertyRepository
 import com.deptos.android.domain.repository.RealmRepository
 import com.deptos.android.domain.repository.RentRepository
 import com.deptos.android.domain.repository.SearchRepository
+import com.deptos.android.domain.repository.TemplateRepository
 import com.deptos.android.domain.repository.TenantRepository
+import android.net.Uri
+import java.io.File
 import java.math.BigDecimal
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
@@ -332,8 +360,14 @@ fun sampleOrganization(
     timezone = "America/Asuncion",
 )
 
+fun freshOrganization(
+    id: Int = 10,
+    name: String = TestData.realmName,
+): Organization = Organization(id = id, name = name)
+
 class FakeRealmRepository(
     var organization: Organization = sampleOrganization(),
+    var refreshResult: Result<Organization>? = null,
     var updateResult: Result<Organization>? = null,
     var membersResult: Result<List<OrganizationMember>> = Result.success(emptyList()),
     var addMemberResult: Result<OrganizationMember>? = null,
@@ -349,6 +383,11 @@ class FakeRealmRepository(
 
     override suspend fun refresh(): Result<Organization> {
         refreshCalls += 1
+        val configuredResult = refreshResult
+        if (configuredResult != null) {
+            configuredResult.getOrNull()?.let { flow.value = it }
+            return configuredResult
+        }
         flow.value = organization
         return Result.success(organization)
     }
@@ -499,10 +538,12 @@ class FakePropertyRepository(initial: List<Property> = emptyList()) : PropertyRe
     val updated = mutableListOf<Pair<String, PropertyDraft>>()
     val deleted = mutableListOf<String>()
     val retried = mutableListOf<String>()
+    val discarded = mutableListOf<String>()
     var createResult: Result<Property>? = null
     var updateResult: Result<Property>? = null
     var deleteResult: Result<Unit>? = null
     var retryResult: Result<Unit>? = null
+    var discardResult: Result<Unit>? = null
     var createGate: CompletableDeferred<Unit>? = null
     var updateGate: CompletableDeferred<Unit>? = null
     var deleteGate: CompletableDeferred<Unit>? = null
@@ -585,6 +626,21 @@ class FakePropertyRepository(initial: List<Property> = emptyList()) : PropertyRe
         return Result.success(Unit)
     }
 
+    override suspend fun discardLocalChange(localId: String): Result<Unit> {
+        discarded += localId
+        discardResult?.let { return it }
+        items.value = items.value.mapNotNull { property ->
+            if (property.localId != localId) {
+                property
+            } else if (property.serverId == null) {
+                null
+            } else {
+                property.copy(syncStatus = SyncStatus.SYNCED)
+            }
+        }
+        return Result.success(Unit)
+    }
+
     override suspend fun pullDelta(): Result<Unit> = Result.success(Unit)
 
     override suspend fun applyPull(
@@ -593,6 +649,9 @@ class FakePropertyRepository(initial: List<Property> = emptyList()) : PropertyRe
         expectedGeneration: Long?,
         expectedOnlineEpoch: Long?,
     ): Result<Unit> = Result.success(Unit)
+
+    override suspend fun findLocalIdByServerId(serverId: Int): String? =
+        items.value.firstOrNull { it.serverId == serverId }?.localId
 }
 
 class FakeLeaseRepository(initial: List<Lease> = emptyList()) : LeaseRepository {
@@ -601,10 +660,12 @@ class FakeLeaseRepository(initial: List<Lease> = emptyList()) : LeaseRepository 
     val updated = mutableListOf<Pair<String, LeaseDraft>>()
     val deleted = mutableListOf<String>()
     val retried = mutableListOf<String>()
+    val discarded = mutableListOf<String>()
     var createResult: Result<Lease>? = null
     var updateResult: Result<Lease>? = null
     var deleteResult: Result<Unit>? = null
     var retryResult: Result<Unit>? = null
+    var discardResult: Result<Unit>? = null
     var createGate: CompletableDeferred<Unit>? = null
     var updateGate: CompletableDeferred<Unit>? = null
     var deleteGate: CompletableDeferred<Unit>? = null
@@ -679,6 +740,21 @@ class FakeLeaseRepository(initial: List<Lease> = emptyList()) : LeaseRepository 
         return Result.success(Unit)
     }
 
+    override suspend fun discardLocalChange(localId: String): Result<Unit> {
+        discarded += localId
+        discardResult?.let { return it }
+        items.value = items.value.mapNotNull { lease ->
+            if (lease.localId != localId) {
+                lease
+            } else if (lease.serverId == null) {
+                null
+            } else {
+                lease.copy(syncStatus = SyncStatus.SYNCED)
+            }
+        }
+        return Result.success(Unit)
+    }
+
     override suspend fun pullDelta(): Result<Unit> = Result.success(Unit)
 
     override suspend fun applyPull(
@@ -687,6 +763,9 @@ class FakeLeaseRepository(initial: List<Lease> = emptyList()) : LeaseRepository 
         expectedGeneration: Long?,
         expectedOnlineEpoch: Long?,
     ): Result<Unit> = Result.success(Unit)
+
+    override suspend fun findLocalIdByServerId(serverId: Int): String? =
+        items.value.firstOrNull { it.serverId == serverId }?.localId
 }
 
 fun sampleTenant(
@@ -753,6 +832,7 @@ class FakeTenantRepository(initial: List<Tenant> = emptyList()) : TenantReposito
     val updated = mutableListOf<Pair<String, TenantDraft>>()
     val deleted = mutableListOf<String>()
     val retried = mutableListOf<String>()
+    val discarded = mutableListOf<String>()
     val deposits = mutableListOf<Pair<String, SecurityDepositDraft>>()
     val depositKeys = mutableListOf<String?>()
     val renewed = mutableListOf<String>()
@@ -762,6 +842,7 @@ class FakeTenantRepository(initial: List<Tenant> = emptyList()) : TenantReposito
     var updateResult: Result<Tenant>? = null
     var deleteResult: Result<Unit>? = null
     var retryResult: Result<Unit>? = null
+    var discardResult: Result<Unit>? = null
     var addDepositResult: Result<SecurityDeposit>? = null
     var renewResult: Result<Tenant>? = null
     var terminateResult: Result<TenantTerminationResult>? = null
@@ -876,6 +957,21 @@ class FakeTenantRepository(initial: List<Tenant> = emptyList()) : TenantReposito
                 )
             } else {
                 it
+            }
+        }
+        return Result.success(Unit)
+    }
+
+    override suspend fun discardLocalChange(localId: String): Result<Unit> {
+        discarded += localId
+        discardResult?.let { return it }
+        items.value = items.value.mapNotNull { tenant ->
+            if (tenant.localId != localId) {
+                tenant
+            } else if (tenant.serverId == null) {
+                null
+            } else {
+                tenant.copy(syncStatus = SyncStatus.SYNCED)
             }
         }
         return Result.success(Unit)
@@ -1396,4 +1492,473 @@ class FakeRentRepository(
         expectedGeneration: Long?,
         expectedOnlineEpoch: Long?,
     ): Result<Unit> = Result.success(Unit)
+}
+
+fun sampleSummary(
+    year: Int = 2026,
+    month: Int = 12,
+    total: Int = 3,
+    occupied: Int = 2,
+    vacant: Int = 1,
+    occupancyRate: String = "66.67",
+    expected: String = "1500000.00",
+    collected: String = "1000000.00",
+    pending: String = "500000.00",
+    nearRenewal: List<ContractNearRenewal> = emptyList(),
+    topDebtors: List<TopDebtor> = listOf(
+        TopDebtor(
+            tenantId = 1,
+            tenantName = "Ana",
+            totalDebt = "500000.00",
+            monthsOwed = 2,
+            propertyNames = listOf("Depto A"),
+        ),
+    ),
+): DashboardSummary = DashboardSummary(
+    period = DashboardPeriod(year = year, month = month),
+    properties = DashboardProperties(
+        total = total,
+        occupied = occupied,
+        vacant = vacant,
+        occupancyRate = occupancyRate,
+    ),
+    month = DashboardMonth(expected = expected, collected = collected, pending = pending),
+    nearRenewal = nearRenewal,
+    topDebtors = topDebtors,
+)
+
+fun sampleTodos(): List<DashboardTodo> = listOf(
+    DashboardTodo(key = "setup_contract", label = "Crear una plantilla de contrato", completed = true, blocked = false, optional = false),
+    DashboardTodo(key = "setup_property", label = "Crear una propiedad", completed = false, blocked = false, optional = false),
+    DashboardTodo(key = "setup_tenant", label = "Crear un inquilino", completed = false, blocked = true, optional = false),
+    DashboardTodo(key = "setup_email", label = "Configurar el correo SMTP", completed = false, blocked = false, optional = true),
+)
+
+fun sampleActivity(
+    year: Int = 2026,
+    tenantName: String = "Ana",
+    tenantId: Int = 1,
+    reference: String? = "C-1",
+): AnnualActivity = AnnualActivity(
+    year = year,
+    tenants = listOf(
+        ActivityTenant(
+            tenantId = tenantId,
+            tenantName = tenantName,
+            reference = reference,
+            months = (1..12).map { month ->
+                ActivityMonth(
+                    month = month,
+                    total = if (month == 1) "1500000.00" else "0.00",
+                    paid = if (month == 1) "1000000.00" else "0.00",
+                    balance = if (month == 1) "500000.00" else "0.00",
+                )
+            },
+        ),
+    ),
+)
+
+class FakeDashboardRepository(
+    initialSummary: DashboardSummary? = null,
+    initialTodos: List<DashboardTodo> = emptyList(),
+    initialActivity: Map<Int, AnnualActivity> = emptyMap(),
+    initialPendingOps: Int = 0,
+) : DashboardRepository {
+    private val summaryState = MutableStateFlow(initialSummary)
+    private val todosState = MutableStateFlow(initialTodos)
+    private val activityState = MutableStateFlow(initialActivity)
+    private val pendingState = MutableStateFlow(initialPendingOps)
+
+    val summaryRefreshes = mutableListOf<Int>()
+    val todoRefreshes = mutableListOf<Unit>()
+    val activityRefreshes = mutableListOf<Int>()
+    var refreshSummaryResult: Result<DashboardSummary>? = null
+    var refreshTodosResult: Result<List<DashboardTodo>>? = null
+    var refreshActivityResult: Result<AnnualActivity>? = null
+    var refreshGate: CompletableDeferred<Unit>? = null
+
+    override fun observeSummary(): Flow<DashboardSummary?> = summaryState
+
+    override suspend fun refreshSummary(days: Int): Result<DashboardSummary> {
+        summaryRefreshes += days
+        refreshGate?.await()
+        val result = refreshSummaryResult ?: Result.success(summaryState.value ?: sampleSummary())
+        result.getOrNull()?.let { summaryState.value = it }
+        return result
+    }
+
+    override fun observeTodos(): Flow<List<DashboardTodo>> = todosState
+
+    override suspend fun refreshTodos(): Result<List<DashboardTodo>> {
+        todoRefreshes += Unit
+        refreshGate?.await()
+        val result = refreshTodosResult ?: Result.success(todosState.value)
+        result.getOrNull()?.let { todosState.value = it }
+        return result
+    }
+
+    override fun observeActivity(year: Int): Flow<AnnualActivity?> =
+        activityState.map { activityByYear -> activityByYear[year] }
+
+    override suspend fun refreshActivity(year: Int): Result<AnnualActivity> {
+        activityRefreshes += year
+        refreshGate?.await()
+        val result = refreshActivityResult ?: Result.success(
+            activityState.value[year] ?: sampleActivity(year = year),
+        )
+        result.getOrNull()?.let { activity ->
+            activityState.value = activityState.value + (year to activity)
+        }
+        return result
+    }
+
+    override fun observePendingOps(): Flow<Int> = pendingState
+
+    fun setSummary(summary: DashboardSummary?) {
+        summaryState.value = summary
+    }
+
+    fun setTodos(todos: List<DashboardTodo>) {
+        todosState.value = todos
+    }
+
+    fun setActivity(year: Int, activity: AnnualActivity?) {
+        activityState.value = if (activity == null) {
+            activityState.value - year
+        } else {
+            activityState.value + (year to activity)
+        }
+    }
+
+    fun setPendingOps(count: Int) {
+        pendingState.value = count
+    }
+}
+
+class FakeExportRepository : ExportRepository {
+    val downloads = mutableListOf<Pair<CsvReport, Int>>()
+    var result: Result<File>? = null
+    var gate: CompletableDeferred<Unit>? = null
+
+    override suspend fun downloadCsv(report: CsvReport, year: Int): Result<File> {
+        downloads += report to year
+        gate?.await()
+        return result ?: Result.success(File("/tmp/deptos-exports/${report.wire}-$year.csv"))
+    }
+}
+
+class FakeEmailRepository(
+    initial: List<EmailLog> = emptyList(),
+) : EmailRepository {
+    private val flow = MutableStateFlow(initial)
+    var refreshResult: Result<Unit> = Result.success(Unit)
+    var sendResult: Result<EmailLog>? = null
+    var testSmtpResult: Result<Unit> = Result.success(Unit)
+    var refreshCalls = 0
+    var refreshGate: CompletableDeferred<Unit>? = null
+    var sendGate: CompletableDeferred<Unit>? = null
+    val observedTenants = mutableListOf<Int?>()
+    val refreshTenants = mutableListOf<Int?>()
+    val sent = mutableListOf<EmailSendRequest>()
+    val testSmtpCalls = mutableListOf<String?>()
+
+    fun setEmails(emails: List<EmailLog>) {
+        flow.value = emails
+    }
+
+    override fun observeEmails(tenantId: Int?): Flow<List<EmailLog>> {
+        observedTenants += tenantId
+        return flow.map { list ->
+            if (tenantId == null) list else list.filter { it.tenantId == tenantId }
+        }
+    }
+
+    override suspend fun refresh(tenantId: Int?): Result<Unit> {
+        refreshCalls += 1
+        refreshTenants += tenantId
+        refreshGate?.await()
+        return refreshResult
+    }
+
+    override suspend fun send(request: EmailSendRequest): Result<EmailLog> {
+        sent += request
+        sendGate?.await()
+        val result = sendResult ?: Result.success(
+            EmailLog(
+                id = sent.size,
+                realmId = 10,
+                tenantId = request.tenantId,
+                templateId = request.templateId,
+                documentId = request.documentId,
+                toEmail = request.toEmail,
+                subject = request.subject,
+                body = request.body,
+                kind = request.kind,
+                status = EmailStatus.SENT,
+            ),
+        )
+        result.getOrNull()?.let { log -> flow.value = flow.value + log }
+        return result
+    }
+
+    override suspend fun testSmtp(toEmail: String?): Result<Unit> {
+        testSmtpCalls += toEmail
+        return testSmtpResult
+    }
+}
+
+class FakeTemplateRepository(initial: List<Template> = emptyList()) : TemplateRepository {
+    private val flow = MutableStateFlow(initial)
+    private var nextId = (initial.maxOfOrNull { it.id } ?: 0) + 1
+    var refreshResult: Result<Unit> = Result.success(Unit)
+    var createError: Throwable? = null
+    var updateResult: Result<Template>? = null
+    var deleteResult: Result<Unit>? = null
+    var refreshGate: CompletableDeferred<Unit>? = null
+    var createGate: CompletableDeferred<Unit>? = null
+    var updateGate: CompletableDeferred<Unit>? = null
+    var deleteGate: CompletableDeferred<Unit>? = null
+    val observedQueries = mutableListOf<Pair<String, TemplateKind?>>()
+    val created = mutableListOf<TemplateDraft>()
+    val updated = mutableListOf<Pair<Int, TemplateDraft>>()
+    val deleted = mutableListOf<Int>()
+    var refreshCalls = 0
+
+    fun setTemplates(templates: List<Template>) {
+        flow.value = templates
+    }
+
+    override fun observeTemplates(query: String, kind: TemplateKind?): Flow<List<Template>> {
+        observedQueries += query to kind
+        return flow.map { list ->
+            val trimmed = query.trim()
+            list.filter { kind == null || it.kind == kind }
+                .filter {
+                    trimmed.isEmpty() ||
+                        it.name.contains(trimmed, ignoreCase = true) ||
+                        it.description.orEmpty().contains(trimmed, ignoreCase = true) ||
+                        it.text.orEmpty().contains(trimmed, ignoreCase = true)
+                }
+        }
+    }
+
+    override fun observeAll(): Flow<List<Template>> = flow
+
+    override suspend fun refresh(): Result<Unit> {
+        refreshCalls += 1
+        refreshGate?.await()
+        return refreshResult
+    }
+
+    override suspend fun create(draft: TemplateDraft): Result<Template> {
+        created += draft
+        createGate?.await()
+        createError?.let { return Result.failure(it) }
+        val template = Template(
+            id = nextId++,
+            realmId = 10,
+            name = draft.name,
+            description = draft.description,
+            kind = draft.kind,
+            text = draft.text,
+        )
+        flow.value = flow.value + template
+        return Result.success(template)
+    }
+
+    override suspend fun update(id: Int, draft: TemplateDraft): Result<Template> {
+        updated += id to draft
+        updateGate?.await()
+        updateResult?.let { return it }
+        val existing = flow.value.firstOrNull { it.id == id }
+        val template = (existing ?: Template(id = id, realmId = 10, name = draft.name, kind = draft.kind))
+            .copy(
+                name = draft.name,
+                description = draft.description,
+                kind = draft.kind,
+                text = draft.text,
+            )
+        flow.value = flow.value.filterNot { it.id == id } + template
+        return Result.success(template)
+    }
+
+    override suspend fun delete(id: Int): Result<Unit> {
+        deleted += id
+        deleteGate?.await()
+        deleteResult?.let { return it }
+        flow.value = flow.value.filterNot { it.id == id }
+        return Result.success(Unit)
+    }
+
+    override suspend fun applyPull(templates: List<TemplateDto>, removedIds: List<Int>) {
+        flow.value = flow.value.filterNot { it.id in removedIds }
+    }
+}
+
+data class FakeDocumentUpload(
+    val uri: Uri,
+    val name: String,
+    val tenantId: Int?,
+    val expiryDate: String?,
+)
+
+class FakeDocumentRepository(initial: List<Document> = emptyList()) : DocumentRepository {
+    private val flow = MutableStateFlow(initial)
+    private var nextId = (initial.maxOfOrNull { it.id } ?: 0) + 1
+    var refreshResult: Result<Unit> = Result.success(Unit)
+    var createResult: Result<Document>? = null
+    var uploadResult: Result<Document>? = null
+    var deleteResult: Result<Unit>? = null
+    var downloadResult: Result<File>? = null
+    var createGate: CompletableDeferred<Unit>? = null
+    var uploadGate: CompletableDeferred<Unit>? = null
+    var deleteGate: CompletableDeferred<Unit>? = null
+    var localFiles: MutableMap<Int, File> = mutableMapOf()
+    var refreshCalls = mutableListOf<Int?>()
+    val observedQueries = mutableListOf<Triple<Int?, com.deptos.android.domain.model.DocumentKind?, String>>()
+    val createdText = mutableListOf<DocumentDraft>()
+    val uploads = mutableListOf<FakeDocumentUpload>()
+    val deleted = mutableListOf<Int>()
+    val downloads = mutableListOf<Int>()
+
+    override fun observeDocuments(
+        tenantId: Int?,
+        kind: com.deptos.android.domain.model.DocumentKind?,
+        query: String,
+    ): Flow<List<Document>> {
+        observedQueries += Triple(tenantId, kind, query)
+        return flow.map { list ->
+            val trimmed = query.trim()
+            list.filter { tenantId == null || it.tenantId == tenantId }
+                .filter { kind == null || it.kind == kind }
+                .filter {
+                    trimmed.isEmpty() ||
+                        it.name.contains(trimmed, ignoreCase = true) ||
+                        it.text.orEmpty().contains(trimmed, ignoreCase = true)
+                }
+        }
+    }
+
+    override fun observeAll(): Flow<List<Document>> = flow
+
+    override suspend fun refresh(tenantId: Int?): Result<Unit> {
+        refreshCalls += tenantId
+        return refreshResult
+    }
+
+    override suspend fun createText(draft: DocumentDraft): Result<Document> {
+        createdText += draft
+        createGate?.await()
+        val explicit = createResult
+        if (explicit != null && explicit.isFailure) return explicit
+        val document = explicit?.getOrNull() ?: Document(
+            id = nextId++,
+            realmId = 10,
+            tenantId = draft.tenantId,
+            name = draft.name,
+            kind = draft.kind,
+            text = draft.text,
+            expiryDate = draft.expiryDate,
+        )
+        flow.value = flow.value.filterNot { it.id == document.id } + document
+        return Result.success(document)
+    }
+
+    override suspend fun uploadFile(
+        uri: Uri,
+        name: String,
+        tenantId: Int?,
+        expiryDate: String?,
+    ): Result<Document> {
+        uploads += FakeDocumentUpload(uri, name, tenantId, expiryDate)
+        uploadGate?.await()
+        val explicit = uploadResult
+        if (explicit != null && explicit.isFailure) return explicit
+        val document = explicit?.getOrNull() ?: Document(
+            id = nextId++,
+            realmId = 10,
+            tenantId = tenantId,
+            name = name,
+            kind = com.deptos.android.domain.model.DocumentKind.FILE,
+            mimeType = "application/pdf",
+            expiryDate = expiryDate,
+        )
+        flow.value = flow.value.filterNot { it.id == document.id } + document
+        return Result.success(document)
+    }
+
+    override suspend fun update(
+        id: Int,
+        name: String?,
+        expiryDate: String?,
+        text: String?,
+    ): Result<Document> {
+        val existing = flow.value.firstOrNull { it.id == id } ?: return Result.failure(
+            com.deptos.android.core.network.ApiFailure.NotFound(),
+        )
+        val updated = existing.copy(
+            name = name ?: existing.name,
+            expiryDate = expiryDate ?: existing.expiryDate,
+            text = text ?: existing.text,
+        )
+        flow.value = flow.value.filterNot { it.id == id } + updated
+        return Result.success(updated)
+    }
+
+    override suspend fun delete(id: Int): Result<Unit> {
+        deleted += id
+        deleteGate?.await()
+        deleteResult?.let { return it }
+        flow.value = flow.value.filterNot { it.id == id }
+        return Result.success(Unit)
+    }
+
+    override suspend fun download(document: Document): Result<File> {
+        downloads += document.id
+        return downloadResult ?: Result.success(localFile(document))
+    }
+
+    override fun localFile(document: Document): File =
+        localFiles[document.id] ?: File("/tmp/deptos-documents/${document.name}")
+
+    override suspend fun applyPull(
+        documents: List<com.deptos.android.data.remote.dto.DocumentDto>,
+        removedIds: List<Int>,
+    ) {
+        flow.value = flow.value.filterNot { it.id in removedIds }
+    }
+}
+
+class FakePdfRepository : PdfRepository {
+    val rentNotices = mutableListOf<Pair<Tenant, RentDetail>>()
+    val receipts = mutableListOf<Pair<Tenant, RentDetail>>()
+    val summaries = mutableListOf<Pair<Organization, Tenant>>()
+    var result: Result<File>? = null
+
+    override suspend fun rentNotice(
+        organization: Organization,
+        tenant: Tenant,
+        rent: RentDetail,
+    ): Result<File> {
+        rentNotices += tenant to rent
+        return result ?: Result.success(File("/tmp/deptos-pdfs/aviso-renta.pdf"))
+    }
+
+    override suspend fun paymentReceipt(
+        organization: Organization,
+        tenant: Tenant,
+        rent: RentDetail,
+        payment: RentPayment?,
+    ): Result<File> {
+        receipts += tenant to rent
+        return result ?: Result.success(File("/tmp/deptos-pdfs/recibo-pago.pdf"))
+    }
+
+    override suspend fun contractSummary(
+        organization: Organization,
+        tenant: Tenant,
+    ): Result<File> {
+        summaries += organization to tenant
+        return result ?: Result.success(File("/tmp/deptos-pdfs/resumen-contrato.pdf"))
+    }
 }

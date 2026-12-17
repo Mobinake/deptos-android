@@ -47,13 +47,20 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.deptos.android.R
+import com.deptos.android.core.pdf.PdfExportFiles
+import com.deptos.android.core.share.WhatsAppShare
 import com.deptos.android.domain.model.MoneyFormat
 import com.deptos.android.domain.model.PaymentType
 import com.deptos.android.domain.model.RentDetail
@@ -62,13 +69,21 @@ import com.deptos.android.domain.model.RentLineSource
 import com.deptos.android.domain.model.RentMonthTotals
 import com.deptos.android.domain.model.RentStatus
 import com.deptos.android.domain.model.RentSummary
+import com.deptos.android.ui.DatePickerField
+import com.deptos.android.ui.LocalAppSnackbar
+import com.deptos.android.ui.OfflineNoticeBanner
 import com.deptos.android.ui.label
 import com.deptos.android.ui.messageText
 import java.math.BigDecimal
+import java.time.YearMonth
 import java.util.Locale
 
 @Composable
-fun RentsScreen(viewModel: RentsViewModel = hiltViewModel()) {
+fun RentsScreen(
+    onOpenTenant: ((Int) -> Unit)? = null,
+    onOpenProperty: ((Int) -> Unit)? = null,
+    viewModel: RentsViewModel = hiltViewModel(),
+) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val selectedTenant = state.selectedTenantId
     val selectedTerm = state.selectedTerm
@@ -78,6 +93,7 @@ fun RentsScreen(viewModel: RentsViewModel = hiltViewModel()) {
             state = state,
             onBack = viewModel::closeDetail,
             onRefresh = viewModel::refreshCurrentDetail,
+            onOpenPreviousPeriod = viewModel::openPreviousPeriod,
             onOpenPaymentDialog = viewModel::openPaymentDialog,
             onClosePaymentDialog = viewModel::closePaymentDialog,
             onAmountChange = viewModel::onPaymentAmountChange,
@@ -99,6 +115,13 @@ fun RentsScreen(viewModel: RentsViewModel = hiltViewModel()) {
             onDiscountAmountChange = viewModel::onAdjustmentDiscountAmountChange,
             onSubmitAdjustments = viewModel::submitAdjustments,
             onConsumeAdjustmentsSaved = viewModel::consumeAdjustmentsSaved,
+            onOpenTenant = onOpenTenant,
+            onOpenProperty = onOpenProperty,
+            onGenerateRentNotice = viewModel::generateRentNotice,
+            onGeneratePaymentReceipt = viewModel::generatePaymentReceipt,
+            onConsumeGeneratedPdf = viewModel::consumeGeneratedPdf,
+            onOpenWhatsApp = viewModel::openWhatsAppReminder,
+            onConsumeWhatsAppUrl = viewModel::consumeWhatsAppUrl,
             onClearError = viewModel::clearError,
         )
     } else {
@@ -111,6 +134,7 @@ fun RentsScreen(viewModel: RentsViewModel = hiltViewModel()) {
             onClearTenantFilter = viewModel::clearTenantFilter,
             onRefresh = viewModel::refresh,
             onOpenDetail = viewModel::openDetail,
+            onQuickCharge = viewModel::quickCharge,
             onClearError = viewModel::clearError,
         )
     }
@@ -127,6 +151,7 @@ private fun RentsListScreen(
     onClearTenantFilter: () -> Unit,
     onRefresh: () -> Unit,
     onOpenDetail: (Int, Long) -> Unit,
+    onQuickCharge: (Int, Long, BigDecimal) -> Unit,
     onClearError: () -> Unit,
 ) {
     var pickerOpen by rememberSaveable { mutableStateOf(false) }
@@ -144,6 +169,12 @@ private fun RentsListScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             if (state.tenantIdFilter != null) {
+                val bannerTenantName = state.rents
+                    .firstOrNull { it.tenantId == state.tenantIdFilter }
+                    ?.tenantName
+                val bannerText = bannerTenantName?.let {
+                    stringResource(R.string.rents_tenant_history_banner, it)
+                } ?: stringResource(R.string.rents_tenant_history_banner_fallback)
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
@@ -152,7 +183,7 @@ private fun RentsListScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = stringResource(R.string.rents_tenant_history_banner, state.tenantIdFilter),
+                            text = bannerText,
                             style = MaterialTheme.typography.titleSmall,
                             modifier = Modifier.weight(1f),
                         )
@@ -204,7 +235,9 @@ private fun RentsListScreen(
                     Text(
                         text = error.messageText(),
                         color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .semantics { liveRegion = LiveRegionMode.Polite },
                     )
                     TextButton(onClick = onClearError) {
                         Text(stringResource(R.string.rent_cancel))
@@ -213,7 +246,12 @@ private fun RentsListScreen(
             }
 
             if (state.loading) {
-                CircularProgressIndicator(modifier = Modifier.padding(16.dp))
+                val loadingDescription = stringResource(R.string.loading_content_description)
+                CircularProgressIndicator(
+                    modifier = Modifier
+                        .padding(16.dp)
+                        .semantics { contentDescription = loadingDescription },
+                )
             } else if (state.rents.isEmpty()) {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
@@ -236,7 +274,10 @@ private fun RentsListScreen(
                         RentSummaryCard(
                             rent = rent,
                             currencySymbol = state.currencySymbol,
+                            canWrite = state.canWrite,
+                            isOnline = state.isOnline,
                             onClick = { onOpenDetail(rent.tenantId, rent.term) },
+                            onQuickCharge = { onQuickCharge(rent.tenantId, rent.term, rent.remaining) },
                         )
                     }
                 }
@@ -317,7 +358,10 @@ private fun PeriodPickerDialog(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(onClick = { if (selectedYear > 1970) selectedYear -= 1 }) {
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = null)
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                            contentDescription = stringResource(R.string.rents_period_prev_year),
+                        )
                     }
                     Text(
                         text = selectedYear.toString(),
@@ -325,7 +369,10 @@ private fun PeriodPickerDialog(
                         fontWeight = FontWeight.Bold,
                     )
                     IconButton(onClick = { if (selectedYear < 2100) selectedYear += 1 }) {
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = stringResource(R.string.rents_period_next_year),
+                        )
                     }
                 }
                 for (rowIndex in 0..2) {
@@ -338,7 +385,7 @@ private fun PeriodPickerDialog(
                             FilterChip(
                                 selected = selectedMonth == monthValue,
                                 onClick = { selectedMonth = monthValue },
-                                label = { Text(String.format(Locale.US, "%02d", monthValue)) },
+                                label = { Text(shortMonthLabel(monthValue)) },
                                 modifier = Modifier.weight(1f),
                             )
                         }
@@ -430,7 +477,10 @@ private fun TotalMetric(label: String, value: String) {
 private fun RentSummaryCard(
     rent: RentSummary,
     currencySymbol: String,
+    canWrite: Boolean,
+    isOnline: Boolean,
     onClick: () -> Unit,
+    onQuickCharge: () -> Unit,
 ) {
     Card(
         modifier = Modifier
@@ -474,6 +524,32 @@ private fun RentSummaryCard(
                     fontWeight = FontWeight.Medium,
                 )
             }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "${stringResource(R.string.rents_summary_paid)}: ${MoneyFormat.format(rent.payment, currencySymbol)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (canWrite) {
+                    OutlinedButton(
+                        onClick = onQuickCharge,
+                        enabled = isOnline && rent.remaining > BigDecimal.ZERO,
+                    ) {
+                        Text(stringResource(R.string.rents_quick_charge))
+                    }
+                }
+            }
+            if (canWrite && !isOnline && rent.remaining > BigDecimal.ZERO) {
+                Text(
+                    text = stringResource(R.string.offline_control_requires_connection),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }
@@ -509,6 +585,7 @@ private fun RentDetailScreen(
     state: RentsUiState,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
+    onOpenPreviousPeriod: () -> Unit,
     onOpenPaymentDialog: () -> Unit,
     onClosePaymentDialog: () -> Unit,
     onAmountChange: (String) -> Unit,
@@ -530,16 +607,43 @@ private fun RentDetailScreen(
     onDiscountAmountChange: (Int, String) -> Unit,
     onSubmitAdjustments: () -> Unit,
     onConsumeAdjustmentsSaved: () -> Unit,
+    onOpenTenant: ((Int) -> Unit)? = null,
+    onOpenProperty: ((Int) -> Unit)? = null,
+    onGenerateRentNotice: () -> Unit,
+    onGeneratePaymentReceipt: () -> Unit,
+    onConsumeGeneratedPdf: () -> Unit,
+    onOpenWhatsApp: () -> Unit,
+    onConsumeWhatsAppUrl: () -> Unit,
     onClearError: () -> Unit,
 ) {
     val detail = state.detail
+    val context = LocalContext.current
+    val snackbar = LocalAppSnackbar.current
+    val pdfShareFailed = stringResource(R.string.pdf_share_failed)
+    val whatsAppUnavailable = stringResource(R.string.whatsapp_unavailable)
+    val paymentSavedMessage = stringResource(R.string.rent_payment_saved)
+    val adjustmentsSavedMessage = stringResource(R.string.rent_adjustments_saved)
+    LaunchedEffect(state.generatedPdf) {
+        state.generatedPdf?.let { file ->
+            if (!PdfExportFiles.share(context, file)) snackbar?.showSnackbar(pdfShareFailed)
+            onConsumeGeneratedPdf()
+        }
+    }
+    LaunchedEffect(state.whatsAppUrl) {
+        state.whatsAppUrl?.let { url ->
+            if (!WhatsAppShare.open(context, url)) snackbar?.showSnackbar(whatsAppUnavailable)
+            onConsumeWhatsAppUrl()
+        }
+    }
     LaunchedEffect(state.paymentSaved) {
         if (state.paymentSaved) {
+            snackbar?.showSnackbar(paymentSavedMessage)
             onConsumeSaved()
         }
     }
     LaunchedEffect(state.adjustmentsSaved) {
         if (state.adjustmentsSaved) {
+            snackbar?.showSnackbar(adjustmentsSavedMessage)
             onConsumeAdjustmentsSaved()
         }
     }
@@ -587,7 +691,9 @@ private fun RentDetailScreen(
                     Text(
                         text = error.messageText(),
                         color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .semantics { liveRegion = LiveRegionMode.Polite },
                     )
                     TextButton(onClick = onClearError) {
                         Text(stringResource(R.string.rent_cancel))
@@ -597,7 +703,12 @@ private fun RentDetailScreen(
 
             if (detail == null) {
                 if (state.detailRefreshing) {
-                    CircularProgressIndicator(modifier = Modifier.padding(16.dp))
+                    val loadingDescription = stringResource(R.string.loading_content_description)
+                    CircularProgressIndicator(
+                        modifier = Modifier
+                            .padding(16.dp)
+                            .semantics { contentDescription = loadingDescription },
+                    )
                 } else {
                     Text(
                         text = stringResource(R.string.rent_not_found),
@@ -633,6 +744,24 @@ private fun RentDetailScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        val propertyId = detail.propertyId()
+                        if (onOpenTenant != null || (onOpenProperty != null && propertyId != null)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (onOpenTenant != null) {
+                                    OutlinedButton(onClick = { onOpenTenant(detail.tenantId) }) {
+                                        Text(stringResource(R.string.rent_view_tenant))
+                                    }
+                                }
+                                if (onOpenProperty != null && propertyId != null) {
+                                    OutlinedButton(onClick = { onOpenProperty(propertyId) }) {
+                                        Text(stringResource(R.string.rent_view_property))
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -644,7 +773,11 @@ private fun RentDetailScreen(
                     )
                 }
 
-                RentBreakdownCard(detail = detail, currencySymbol = state.currencySymbol)
+                RentBreakdownCard(
+                    detail = detail,
+                    currencySymbol = state.currencySymbol,
+                    onOpenPreviousPeriod = onOpenPreviousPeriod,
+                )
 
                 Text(
                     text = stringResource(R.string.rent_payments_title),
@@ -685,7 +818,10 @@ private fun RentDetailScreen(
                 if (state.canWrite) {
                     Button(
                         onClick = onOpenPaymentDialog,
-                        enabled = state.isOnline && !state.paymentSaving && !state.adjustmentsSaving,
+                        enabled = detail.total.remaining > BigDecimal.ZERO &&
+                            state.isOnline &&
+                            !state.paymentSaving &&
+                            !state.adjustmentsSaving,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(stringResource(R.string.rent_record_payment))
@@ -696,6 +832,29 @@ private fun RentDetailScreen(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(stringResource(R.string.rent_edit_adjustments))
+                    }
+                    if (!state.isOnline) {
+                        Text(
+                            text = stringResource(R.string.rent_online_controls_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(onClick = onGenerateRentNotice) {
+                        Text(stringResource(R.string.rent_pdf_notice))
+                    }
+                    OutlinedButton(onClick = onGeneratePaymentReceipt) {
+                        Text(stringResource(R.string.rent_pdf_receipt))
+                    }
+                    OutlinedButton(onClick = onOpenWhatsApp) {
+                        Text(stringResource(R.string.rent_whatsapp_reminder))
                     }
                 }
             }
@@ -733,11 +892,19 @@ private fun RentDetailScreen(
     }
 }
 
+private fun RentDetail.propertyId(): Int? =
+    (preTaxAmounts + charges + debts + discounts + vats).firstNotNullOfOrNull { it.propertyId }
+
 @Composable
 private fun RentBreakdownCard(
     detail: RentDetail,
     currencySymbol: String,
+    onOpenPreviousPeriod: () -> Unit,
 ) {
+    var showFullBreakdown by rememberSaveable { mutableStateOf(false) }
+    val previousMonth = YearMonth.of(detail.year, detail.month).minusMonths(1)
+    val previousLabel = String.format(Locale.US, "%04d/%02d", previousMonth.year, previousMonth.monthValue)
+    val hasBalance = detail.total.balance > BigDecimal.ZERO
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(12.dp),
@@ -748,44 +915,70 @@ private fun RentBreakdownCard(
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
             )
-            BreakdownStepSection(
-                title = stringResource(R.string.rent_step_1_base),
-                subtotal = detail.total.preTaxAmount,
-                items = detail.preTaxAmounts,
-                currencySymbol = currencySymbol,
-            )
-            BreakdownStepSection(
-                title = stringResource(R.string.rent_step_2_charges),
-                subtotal = detail.total.charges,
-                items = detail.charges,
-                currencySymbol = currencySymbol,
-            )
-            BreakdownStepSection(
-                title = stringResource(R.string.rent_step_3_debts),
-                subtotal = detail.total.debts,
-                items = detail.debts,
-                currencySymbol = currencySymbol,
-            )
-            BreakdownStepSection(
-                title = stringResource(R.string.rent_step_4_discounts),
-                subtotal = detail.total.discount,
-                items = detail.discounts,
-                currencySymbol = currencySymbol,
-                isDiscount = true,
-            )
-            BreakdownStepSection(
-                title = stringResource(R.string.rent_step_5_vat),
-                subtotal = detail.total.vat,
-                items = detail.vats,
-                currencySymbol = currencySymbol,
-            )
-            HorizontalDivider()
-            BreakdownRow(
-                label = stringResource(R.string.rent_step_6_balance),
-                amount = MoneyFormat.format(detail.total.balance, currencySymbol),
-                bold = true,
-            )
-            HorizontalDivider()
+            if (showFullBreakdown || detail.total.preTaxAmount > BigDecimal.ZERO) {
+                BreakdownStepSection(
+                    title = stringResource(R.string.rent_step_1_base),
+                    subtotal = detail.total.preTaxAmount,
+                    items = detail.preTaxAmounts,
+                    currencySymbol = currencySymbol,
+                    hideZeroItems = !showFullBreakdown,
+                )
+            }
+            if (showFullBreakdown || detail.total.charges > BigDecimal.ZERO) {
+                BreakdownStepSection(
+                    title = stringResource(R.string.rent_step_2_charges),
+                    subtotal = detail.total.charges,
+                    items = detail.charges,
+                    currencySymbol = currencySymbol,
+                    hideZeroItems = !showFullBreakdown,
+                )
+            }
+            if (showFullBreakdown || detail.total.debts > BigDecimal.ZERO) {
+                BreakdownStepSection(
+                    title = stringResource(R.string.rent_step_3_debts),
+                    subtotal = detail.total.debts,
+                    items = detail.debts,
+                    currencySymbol = currencySymbol,
+                    hideZeroItems = !showFullBreakdown,
+                )
+            }
+            if (showFullBreakdown || detail.total.discount > BigDecimal.ZERO) {
+                BreakdownStepSection(
+                    title = stringResource(R.string.rent_step_4_discounts),
+                    subtotal = detail.total.discount,
+                    items = detail.discounts,
+                    currencySymbol = currencySymbol,
+                    isDiscount = true,
+                    hideZeroItems = !showFullBreakdown,
+                )
+            }
+            if (showFullBreakdown || detail.total.vat > BigDecimal.ZERO) {
+                BreakdownStepSection(
+                    title = stringResource(R.string.rent_step_5_vat),
+                    subtotal = detail.total.vat,
+                    items = detail.vats,
+                    currencySymbol = currencySymbol,
+                    hideZeroItems = !showFullBreakdown,
+                )
+            }
+            if (showFullBreakdown || hasBalance) {
+                HorizontalDivider()
+                BreakdownRow(
+                    label = if (hasBalance) {
+                        stringResource(R.string.rent_balance_origin, previousLabel)
+                    } else {
+                        stringResource(R.string.rent_step_6_balance)
+                    },
+                    amount = MoneyFormat.format(detail.total.balance, currencySymbol),
+                    bold = true,
+                )
+                if (hasBalance) {
+                    TextButton(onClick = onOpenPreviousPeriod) {
+                        Text(stringResource(R.string.rent_view_previous_period))
+                    }
+                }
+                HorizontalDivider()
+            }
             Text(
                 text = stringResource(R.string.rent_step_7_total),
                 style = MaterialTheme.typography.titleSmall,
@@ -805,6 +998,17 @@ private fun RentBreakdownCard(
                 amount = MoneyFormat.format(detail.total.remaining, currencySymbol),
                 bold = true,
             )
+            TextButton(onClick = { showFullBreakdown = !showFullBreakdown }) {
+                Text(
+                    stringResource(
+                        if (showFullBreakdown) {
+                            R.string.rent_breakdown_show_compact
+                        } else {
+                            R.string.rent_breakdown_show_full
+                        },
+                    ),
+                )
+            }
         }
     }
 }
@@ -816,6 +1020,7 @@ private fun BreakdownStepSection(
     items: List<RentLineItem>,
     currencySymbol: String,
     isDiscount: Boolean = false,
+    hideZeroItems: Boolean = false,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         val displayTotal = if (isDiscount && subtotal > BigDecimal.ZERO) {
@@ -824,7 +1029,9 @@ private fun BreakdownStepSection(
             MoneyFormat.format(subtotal, currencySymbol)
         }
         BreakdownRow(label = title, amount = displayTotal, bold = true)
-        items.forEach { item ->
+        items
+            .filter { !hideZeroItems || it.amount > BigDecimal.ZERO }
+            .forEach { item ->
             val desc = if (item.source == RentLineSource.MANUAL) {
                 "${item.description} (${stringResource(R.string.rent_source_manual)})"
             } else {
@@ -860,21 +1067,6 @@ private fun BreakdownRow(
             text = amount,
             style = MaterialTheme.typography.bodySmall,
             fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal,
-        )
-    }
-}
-
-@Composable
-private fun OfflineNoticeBanner(text: String) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-    ) {
-        Text(
-            text = text,
-            color = MaterialTheme.colorScheme.onErrorContainer,
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.padding(12.dp),
         )
     }
 }
@@ -928,19 +1120,16 @@ private fun RecordPaymentDialog(
                         Text(stringResource(R.string.rent_payment_fill_remaining))
                     }
                 }
-                OutlinedTextField(
+                DatePickerField(
                     value = state.paymentDate,
-                    onValueChange = onDateChange,
-                    label = { Text(stringResource(R.string.rent_payment_date)) },
+                    label = stringResource(R.string.rent_payment_date),
                     enabled = enabled,
-                    singleLine = true,
-                    isError = state.paymentDateError,
-                    supportingText = if (state.paymentDateError) {
-                        { Text(stringResource(R.string.rent_payment_error_date)) }
+                    error = if (state.paymentDateError) {
+                        stringResource(R.string.rent_payment_error_date)
                     } else {
                         null
                     },
-                    modifier = Modifier.fillMaxWidth(),
+                    onChange = onDateChange,
                 )
                 Text(
                     text = stringResource(R.string.rent_payment_type),
@@ -974,6 +1163,7 @@ private fun RecordPaymentDialog(
                         text = error.messageText(),
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     )
                 }
             }
@@ -1047,11 +1237,43 @@ private fun RentAdjustmentsDialog(
                     onDescriptionChange = onDiscountDescriptionChange,
                     onAmountChange = onDiscountAmountChange,
                 )
+                state.adjustmentPreview?.let { preview ->
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.rent_adjustments_preview_title),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                            BreakdownRow(
+                                label = stringResource(R.string.rent_preview_total_current_label),
+                                amount = MoneyFormat.format(preview.currentGrandTotal, state.currencySymbol),
+                            )
+                            BreakdownRow(
+                                label = stringResource(R.string.rent_preview_total_new_label),
+                                amount = MoneyFormat.format(preview.newGrandTotal, state.currencySymbol),
+                                bold = true,
+                            )
+                            BreakdownRow(
+                                label = stringResource(R.string.rent_preview_delta_label),
+                                amount = MoneyFormat.format(preview.delta, state.currencySymbol),
+                                bold = true,
+                            )
+                            BreakdownRow(
+                                label = stringResource(R.string.rent_preview_remaining_new_label),
+                                amount = MoneyFormat.format(preview.newRemaining, state.currencySymbol),
+                            )
+                        }
+                    }
+                }
                 state.error?.let { error ->
                     Text(
                         text = error.messageText(),
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     )
                 }
             }

@@ -24,8 +24,10 @@ def api_info() -> ApiInfoOut:
             "properties": "ready",
             "leases": "ready",
             "tenants": "ready",
-            "rents": "planned",
+            "rents": "ready",
             "dashboard": "ready",
-            "documents": "planned",
+            "accounting": "ready",
+            "documents": "ready",
+            "emails": "ready",
         },
     )

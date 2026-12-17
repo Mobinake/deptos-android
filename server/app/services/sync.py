@@ -8,13 +8,16 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.errors import ConflictError, DomainError
+from app.models.document import Document
 from app.models.lease import Lease
 from app.models.property import Property
 from app.models.realm import Realm
 from app.models.rent import Rent
 from app.models.sync_tombstone import SyncTombstone
+from app.models.template import Template
 from app.models.tenant import Tenant
 from app.schemas.common import utc_isoformat
+from app.schemas.document import DocumentCreateIn, DocumentPatchIn
 from app.schemas.lease import LeaseCreateIn, LeasePatchIn
 from app.schemas.property import PropertyCreateIn, PropertyPatchIn
 from app.schemas.sync import (
@@ -24,11 +27,14 @@ from app.schemas.sync import (
     SyncPushOut,
     SyncPushResultOut,
 )
+from app.schemas.template import TemplateCreateIn, TemplatePatchIn
 from app.schemas.tenant import TenantCreateIn, TenantPatchIn
+from app.services import documents as document_service
 from app.services import idempotency
 from app.services import leases as lease_service
 from app.services import properties as property_service
 from app.services import rents as rent_service
+from app.services import templates as template_service
 from app.services import tenants as tenant_service
 from app.services.querying import lock_realm, overlap_cutoff
 
@@ -82,8 +88,14 @@ def _removed_ids(
         "lease": Lease,
         "tenant": Tenant,
         "rent": Rent,
+        "template": Template,
+        "document": Document,
     }[entity_type]
     live_ids = select(live_model.id).where(live_model.realm_id == realm_id)
+    if entity_type == "template":
+        live_ids = live_ids.where(Template.deleted_at.is_(None))
+    elif entity_type == "document":
+        live_ids = live_ids.where(Document.deleted_at.is_(None))
     query = (
         select(SyncTombstone.entity_id)
         .distinct()
@@ -107,6 +119,14 @@ def pull_sync(db: Session, realm: Realm, since: datetime | None) -> SyncPullOut:
     lease_query = select(Lease).where(Lease.realm_id == realm.id)
     tenant_query = select(Tenant).where(Tenant.realm_id == realm.id)
     rent_query = select(Rent).where(Rent.realm_id == realm.id)
+    template_query = select(Template).where(
+        Template.realm_id == realm.id,
+        Template.deleted_at.is_(None),
+    )
+    document_query = select(Document).where(
+        Document.realm_id == realm.id,
+        Document.deleted_at.is_(None),
+    )
     cutoff: datetime | None = None
     if since is not None:
         # why: el corte exacto puede saltear filas que commitean tarde — #11
@@ -115,15 +135,21 @@ def pull_sync(db: Session, realm: Realm, since: datetime | None) -> SyncPullOut:
         lease_query = lease_query.where(Lease.updated_at > cutoff)
         tenant_query = tenant_query.where(Tenant.updated_at > cutoff)
         rent_query = rent_query.where(Rent.updated_at > cutoff)
+        template_query = template_query.where(Template.updated_at > cutoff)
+        document_query = document_query.where(Document.updated_at > cutoff)
 
     properties = list(db.scalars(property_query.order_by(Property.id)).all())
     leases = list(db.scalars(lease_query.order_by(Lease.id)).all())
     tenants = list(db.scalars(tenant_query.order_by(Tenant.id)).all())
     rents = list(db.scalars(rent_query.order_by(Rent.tenant_id, Rent.term, Rent.id)).all())
+    templates = list(db.scalars(template_query.order_by(Template.id)).all())
+    documents = list(db.scalars(document_query.order_by(Document.id)).all())
     removed_property_ids = _removed_ids(db, realm.id, "property", cutoff)
     removed_lease_ids = _removed_ids(db, realm.id, "lease", cutoff)
     removed_tenant_ids = _removed_ids(db, realm.id, "tenant", cutoff)
     removed_rent_ids = _removed_ids(db, realm.id, "rent", cutoff)
+    removed_template_ids = _removed_ids(db, realm.id, "template", cutoff)
+    removed_document_ids = _removed_ids(db, realm.id, "document", cutoff)
     # why: server_time se calcula con el lock del realm tomado, así toda
     # mutación que commitee después tendrá updated_at >= server_time — #11
     now = datetime.now(UTC)
@@ -145,10 +171,14 @@ def pull_sync(db: Session, realm: Realm, since: datetime | None) -> SyncPullOut:
         leases=[lease_service.to_lease_out(item) for item in leases],
         tenants=tenant_service._serialize_tenants(db, tenants),
         rents=rent_service.serialize_rents(db, realm, rents),
+        templates=[template_service.to_template_out(item) for item in templates],
+        documents=[document_service.to_document_out(item) for item in documents],
         removed_property_ids=removed_property_ids,
         removed_lease_ids=removed_lease_ids,
         removed_tenant_ids=removed_tenant_ids,
         removed_rent_ids=removed_rent_ids,
+        removed_template_ids=removed_template_ids,
+        removed_document_ids=removed_document_ids,
     )
 
 
@@ -180,14 +210,19 @@ def _apply_delete(
         "property": Property,
         "lease": Lease,
         "tenant": Tenant,
+        "template": Template,
+        "document": Document,
     }[op.entity_type]
     entity_id = op.entity_id if op.entity_id is not None else 0
-    live = db.scalar(
-        select(live_model).where(
-            live_model.id == entity_id,
-            live_model.realm_id == realm.id,
-        )
+    live_query = select(live_model).where(
+        live_model.id == entity_id,
+        live_model.realm_id == realm.id,
     )
+    if op.entity_type == "template":
+        live_query = live_query.where(Template.deleted_at.is_(None))
+    elif op.entity_type == "document":
+        live_query = live_query.where(Document.deleted_at.is_(None))
+    live = db.scalar(live_query)
     if live is None:
         return _OperationResult(entity_id=op.entity_id)
     if op.payload is not None:
@@ -276,6 +311,76 @@ def _apply_operation(
             realm,
             op,
             lambda: lease_service.delete_lease(db, realm, entity_id, commit=False),
+        )
+
+    if op.entity_type == "template":
+        if op.operation == "create":
+            request = idempotency.request_from_header(
+                op.idempotency_key,
+                method="POST",
+                path=_SYNC_PUSH_PATH,
+            )
+            outcome = template_service.create_template(
+                db,
+                realm,
+                TemplateCreateIn.model_validate(payload),
+                idempotency_request=request,
+                commit=False,
+            )
+            return _OperationResult(entity_id=int(outcome.body["id"]))
+        if op.operation == "update":
+            return _apply_update(
+                db,
+                realm,
+                op,
+                lambda: template_service.update_template(
+                    db,
+                    realm,
+                    entity_id,
+                    TemplatePatchIn.model_validate(payload),
+                    commit=False,
+                ).id,
+            )
+        return _apply_delete(
+            db,
+            realm,
+            op,
+            lambda: template_service.delete_template(db, realm, entity_id, commit=False),
+        )
+
+    if op.entity_type == "document":
+        if op.operation == "create":
+            request = idempotency.request_from_header(
+                op.idempotency_key,
+                method="POST",
+                path=_SYNC_PUSH_PATH,
+            )
+            outcome = document_service.create_document_text(
+                db,
+                realm,
+                DocumentCreateIn.model_validate(payload),
+                idempotency_request=request,
+                commit=False,
+            )
+            return _OperationResult(entity_id=int(outcome.body["id"]))
+        if op.operation == "update":
+            return _apply_update(
+                db,
+                realm,
+                op,
+                lambda: document_service.update_document(
+                    db,
+                    realm,
+                    entity_id,
+                    DocumentPatchIn.model_validate(payload),
+                    commit=False,
+                ).id,
+            )
+        return _apply_delete(
+            db,
+            realm,
+            op,
+            lambda: document_service.delete_document(db, realm, entity_id, commit=False),
         )
 
     if op.operation == "create":

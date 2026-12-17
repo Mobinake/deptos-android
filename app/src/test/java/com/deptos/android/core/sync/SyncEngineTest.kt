@@ -6,14 +6,19 @@ import androidx.test.core.app.ApplicationProvider
 import com.deptos.android.core.datastore.SyncStateStorage
 import com.deptos.android.core.network.SessionTokens
 import com.deptos.android.data.local.DeptosDatabase
+import com.deptos.android.data.local.DocumentEntity
 import com.deptos.android.data.local.LocalMetaKeys
 import com.deptos.android.data.local.PendingSyncOpDao
 import com.deptos.android.data.local.PendingSyncOpEntity
 import com.deptos.android.data.local.PropertyEntity
 import com.deptos.android.data.local.RoomSessionLocalStore
+import com.deptos.android.data.local.TemplateEntity
 import com.deptos.android.data.local.TenantEntity
 import com.deptos.android.data.local.TenantPropertyEntity
+import com.deptos.android.data.repository.DefaultDashboardRepository
+import com.deptos.android.data.repository.DefaultDocumentRepository
 import com.deptos.android.data.repository.DefaultLeaseRepository
+import com.deptos.android.data.repository.DefaultTemplateRepository
 import com.deptos.android.data.repository.DefaultPropertyRepository
 import com.deptos.android.data.repository.DefaultRentRepository
 import com.deptos.android.data.repository.DefaultTenantRepository
@@ -30,13 +35,22 @@ import com.deptos.android.domain.model.SyncStatus
 import com.deptos.android.domain.model.TenantContactDraft
 import com.deptos.android.domain.model.TenantDraft
 import com.deptos.android.domain.model.TenantPropertyDraft
+import com.deptos.android.testing.FakeDashboardRepository
 import com.deptos.android.testing.FakeNetworkMonitor
 import com.deptos.android.testing.MemorySyncStateStorage
 import com.deptos.android.testing.RecordingSyncTrigger
+import com.deptos.android.testing.activityMonthJson
+import com.deptos.android.testing.activityTenantJson
 import com.deptos.android.testing.bodyText
+import com.deptos.android.testing.dashboardActivityJson
+import com.deptos.android.testing.dashboardSummaryJson
 import com.deptos.android.testing.deptosApi
+import com.deptos.android.testing.templateJson
+import com.deptos.android.testing.documentJson
 import com.deptos.android.testing.errorJson
 import com.deptos.android.testing.jsonHeaders
+import com.deptos.android.testing.todoJson
+import com.deptos.android.testing.todosJson
 import com.deptos.android.testing.renewHeaders
 import com.deptos.android.testing.rentSummaryJson
 import com.deptos.android.testing.sampleTenantDraft
@@ -44,6 +58,8 @@ import com.deptos.android.testing.syncPullJson
 import com.deptos.android.testing.tenantJson
 import com.deptos.android.testing.testJson
 import java.io.IOException
+import java.time.LocalDate
+import java.time.ZoneOffset
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
@@ -78,12 +94,15 @@ class SyncEngineTest {
     private lateinit var leaseRepository: DefaultLeaseRepository
     private lateinit var tenantRepository: DefaultTenantRepository
     private lateinit var rentRepository: DefaultRentRepository
+    private lateinit var templateRepository: DefaultTemplateRepository
+    private lateinit var documentRepository: DefaultDocumentRepository
     private lateinit var engine: SyncEngine
     private lateinit var api: DeptosApi
     private val networkMonitor = FakeNetworkMonitor(true)
     private val trigger = RecordingSyncTrigger()
     private val syncState = MemorySyncStateStorage()
     private val tokens = SessionTokens()
+    private val dashboard = FakeDashboardRepository()
 
     @Before
     fun setUp() {
@@ -134,12 +153,23 @@ class SyncEngineTest {
             networkMonitor = networkMonitor,
             sessionTokens = tokens,
         )
+        templateRepository = DefaultTemplateRepository(
+            api = api,
+            dao = database.templateDao(),
+            json = testJson,
+        )
+        documentRepository = DefaultDocumentRepository(
+            context = context,
+            api = api,
+            dao = database.documentDao(),
+        )
         engine = buildEngine()
     }
 
     private fun buildEngine(
         opDao: PendingSyncOpDao = database.pendingSyncOpDao(),
         state: SyncStateStorage = syncState,
+        dashboardRepository: com.deptos.android.domain.repository.DashboardRepository = dashboard,
     ): SyncEngine = SyncEngine(
         api = api,
         db = database,
@@ -151,6 +181,9 @@ class SyncEngineTest {
         leaseRepository = leaseRepository,
         tenantRepository = tenantRepository,
         rentRepository = rentRepository,
+        dashboardRepository = dashboardRepository,
+        templateRepository = templateRepository,
+        documentRepository = documentRepository,
         json = testJson,
         sessionTokens = tokens,
         syncState = state,
@@ -2428,5 +2461,183 @@ class SyncEngineTest {
         assertEquals("occupied", pendingProp?.status)
         assertEquals("Depto 11 pendiente", pendingProp?.name)
         assertEquals(SyncStatus.PENDING_UPDATE.wire, pendingProp?.syncStatus)
+    }
+
+    @Test
+    fun `sync exitoso refresca el cache del dashboard con summary todos y actividad del anio`() = runBlocking {
+        val year = LocalDate.now(ZoneOffset.UTC).year
+        val months = (1..12).joinToString(",") { activityMonthJson(month = it) }
+        enqueuePullResponses()
+        server.enqueue(MockResponse(code = 200, headers = jsonHeaders(), body = dashboardSummaryJson()))
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = todosJson(
+                    todoJson("setup_contract", "Crear una plantilla de contrato", completed = false),
+                ),
+            ),
+        )
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = dashboardActivityJson(
+                    year = year,
+                    tenantsJson = activityTenantJson(monthsJson = months),
+                ),
+            ),
+        )
+        val dashboardRepository = DefaultDashboardRepository(
+            api = api,
+            db = database,
+            dao = database.dashboardDao(),
+            pendingSyncOpDao = database.pendingSyncOpDao(),
+            json = testJson,
+            syncState = syncState,
+            sessionTokens = tokens,
+        )
+        val engineWithDashboard = buildEngine(dashboardRepository = dashboardRepository)
+
+        assertFalse(engineWithDashboard.sync())
+
+        takeRequest("POST", "/api/v1/sync/pull")
+        takeRequest("GET", "/api/v1/dashboard/summary")
+        takeRequest("GET", "/api/v1/todos")
+        takeRequest("GET", "/api/v1/dashboard/activity/$year")
+        assertNotNull(database.dashboardDao().summary())
+        assertNotNull(database.dashboardDao().todos())
+        assertNotNull(database.dashboardDao().activity(year))
+        assertEquals("66.67", dashboardRepository.observeSummary().first()?.properties?.occupancyRate)
+        assertEquals("setup_contract", dashboardRepository.observeTodos().first().single().key)
+        assertEquals(year, dashboardRepository.observeActivity(year).first()?.year)
+        assertEquals(12, dashboardRepository.observeActivity(year).first()?.tenants?.single()?.months?.size)
+    }
+
+    @Test
+    fun `pull aplica templates y documents nuevos y removed ids en Room`() = runBlocking {
+        database.templateDao().upsertAll(
+            listOf(
+                TemplateEntity(
+                    id = 1,
+                    realmId = 10,
+                    name = "Vieja",
+                    kind = "text",
+                    text = "Texto viejo",
+                    createdAt = "2026-12-01T10:00:00Z",
+                    updatedAt = "2026-12-01T10:00:00Z",
+                ),
+                TemplateEntity(
+                    id = 2,
+                    realmId = 10,
+                    name = "Remover",
+                    kind = "text",
+                    text = "Se va",
+                    createdAt = "2026-12-01T10:00:00Z",
+                    updatedAt = "2026-12-01T10:00:00Z",
+                ),
+            ),
+        )
+        database.documentDao().upsert(
+            DocumentEntity(
+                id = 3,
+                realmId = 10,
+                tenantId = 21,
+                name = "Remover.pdf",
+                kind = "file",
+                createdAt = "2026-12-01T10:00:00Z",
+                updatedAt = "2026-12-01T10:00:00Z",
+            ),
+        )
+        database.documentDao().upsert(
+            DocumentEntity(
+                id = 4,
+                realmId = 10,
+                tenantId = 21,
+                name = "Viejo.pdf",
+                kind = "file",
+                createdAt = "2026-12-01T10:00:00Z",
+                updatedAt = "2026-12-01T10:00:00Z",
+            ),
+        )
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = syncPullJson(
+                    templatesJson = listOf(
+                        templateJson(id = 1, name = "Actualizada", text = "Nuevo texto"),
+                        templateJson(id = 7, name = "Nueva", kind = "file_descriptor", text = null),
+                        templateJson(id = 8, name = "Otra", text = "Cuerpo"),
+                    ).joinToString(","),
+                    documentsJson = listOf(
+                        documentJson(id = 4, name = "Actualizado.pdf"),
+                        documentJson(id = 9, name = "Doc Nuevo.pdf"),
+                        documentJson(id = 10, name = "Doc Dos.pdf"),
+                    ).joinToString(","),
+                    removedTemplateIds = listOf(2),
+                    removedDocumentIds = listOf(3),
+                ),
+            ),
+        )
+
+        assertFalse(engine.sync())
+
+        takeRequest("POST", "/api/v1/sync/pull")
+        val templates = database.templateDao().all()
+        assertEquals(listOf(1, 7, 8), templates.map { it.id }.sorted())
+        assertEquals("Actualizada", templates.first { it.id == 1 }.name)
+        assertEquals("Nuevo texto", templates.first { it.id == 1 }.text)
+        assertEquals("Nueva", templates.first { it.id == 7 }.name)
+        assertEquals("file_descriptor", templates.first { it.id == 7 }.kind)
+        assertEquals("Otra", templates.first { it.id == 8 }.name)
+        assertNull(templates.firstOrNull { it.id == 2 })
+
+        val documents = database.documentDao().all()
+        assertEquals(listOf(4, 9, 10), documents.map { it.id }.sorted())
+        assertEquals("Actualizado.pdf", documents.first { it.id == 4 }.name)
+        assertEquals("Doc Nuevo.pdf", documents.first { it.id == 9 }.name)
+        assertEquals("Doc Dos.pdf", documents.first { it.id == 10 }.name)
+        assertNull(documents.firstOrNull { it.id == 3 })
+        assertNull(database.documentDao().byId(3))
+    }
+
+    @Test
+    fun `respuesta de pull tras logout no repuebla templates ni documents`() = runBlocking {
+        val pullEntered = CountDownLatch(1)
+        val releasePull = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val target = request.target.orEmpty()
+                return when {
+                    target == "/api/v1/sync/pull" && request.method == "POST" -> {
+                        pullEntered.countDown()
+                        if (!releasePull.await(5, TimeUnit.SECONDS)) {
+                            throw AssertionError("No se liberó el pull")
+                        }
+                        MockResponse(
+                            code = 200,
+                            headers = jsonHeaders(),
+                            body = syncPullJson(
+                                templatesJson = templateJson(id = 7, name = "Privada"),
+                                documentsJson = documentJson(id = 9, name = "Privado.pdf"),
+                            ),
+                        )
+                    }
+                    else -> MockResponse(code = 404)
+                }
+            }
+        }
+
+        val syncJob = async(Dispatchers.IO) { engine.sync() }
+        assertTrue(pullEntered.await(5, TimeUnit.SECONDS))
+        RoomSessionLocalStore(database, tokens, syncState).clearLocalData()
+        releasePull.countDown()
+        assertFalse(syncJob.await())
+
+        assertTrue(database.templateDao().all().isEmpty())
+        assertTrue(database.documentDao().all().isEmpty())
+        assertTrue(database.templateDao().all().none { it.id == 7 })
+        assertNull(database.documentDao().byId(9))
     }
 }

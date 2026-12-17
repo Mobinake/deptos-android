@@ -4,6 +4,7 @@ from typing import Any
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from app.core.crypto import encrypt_secret
 from app.core.errors import ConflictError, NotFoundError
 from app.core.security import hash_password
 from app.models.realm import Realm
@@ -18,8 +19,13 @@ _NESTED_FIELDS = ("company_info", "addresses", "contacts", "bank_info")
 def _smtp_out(raw: dict[str, Any] | None) -> SmtpConfigOut | None:
     if not raw:
         return None
-    payload = {key: value for key, value in raw.items() if key != "password"}
-    return SmtpConfigOut(**payload, password_configured=bool(raw.get("password")))
+    payload = {
+        key: value
+        for key, value in raw.items()
+        if key not in {"password", "password_encrypted"}
+    }
+    configured = bool(raw.get("password_encrypted") or raw.get("password"))
+    return SmtpConfigOut(**payload, password_configured=configured)
 
 
 def to_realm_out(realm: Realm) -> RealmOut:
@@ -43,13 +49,23 @@ def to_realm_out(realm: Realm) -> RealmOut:
     )
 
 
+def _migrate_legacy_password(raw: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not raw or "password" not in raw:
+        return raw
+    migrated = dict(raw)
+    legacy = migrated.pop("password")
+    if legacy and not migrated.get("password_encrypted"):
+        migrated["password_encrypted"] = encrypt_secret(str(legacy))
+    return migrated
+
+
 def _smtp_merge(current: dict[str, Any] | None, incoming: dict[str, Any]) -> dict[str, Any] | None:
-    merged: dict[str, Any] = dict(current or {})
+    merged: dict[str, Any] = dict(_migrate_legacy_password(current) or {})
     payload = dict(incoming)
     password = payload.pop("password", None)
     merged.update(payload)
     if password:
-        merged["password"] = password
+        merged["password_encrypted"] = encrypt_secret(password)
     return merged or None
 
 
@@ -64,6 +80,10 @@ def update_realm(db: Session, realm: Realm, payload: RealmPatchIn) -> RealmOut:
             realm.smtp_config,
             payload.smtp_config.model_dump(exclude_none=True),
         )
+    else:
+        migrated = _migrate_legacy_password(realm.smtp_config)
+        if migrated is not realm.smtp_config:
+            data["smtp_config"] = migrated
     for key, value in data.items():
         setattr(realm, key, value)
     db.commit()

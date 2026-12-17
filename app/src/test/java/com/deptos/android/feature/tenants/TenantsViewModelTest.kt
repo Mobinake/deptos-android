@@ -12,10 +12,14 @@ import com.deptos.android.domain.model.SecurityDepositKind
 import com.deptos.android.domain.model.SyncStatus
 import com.deptos.android.domain.model.TenantStatus
 import com.deptos.android.testing.FakeAuthGateway
+import com.deptos.android.testing.FakeDocumentRepository
+import com.deptos.android.testing.FakeEmailRepository
 import com.deptos.android.testing.FakeLeaseRepository
 import com.deptos.android.testing.FakeNetworkMonitor
+import com.deptos.android.testing.FakePdfRepository
 import com.deptos.android.testing.FakePropertyRepository
 import com.deptos.android.testing.FakeRealmRepository
+import com.deptos.android.testing.FakeTemplateRepository
 import com.deptos.android.testing.FakeTenantRepository
 import com.deptos.android.testing.collaboratorUser
 import com.deptos.android.testing.ownerUser
@@ -64,6 +68,10 @@ class TenantsViewModelTest {
         leaseRepository = FakeLeaseRepository(listOf(sampleLease(serverId = 3, name = "Mensual"))),
         propertyRepository = FakePropertyRepository(listOf(sampleProperty(serverId = 5, name = "Depto Centro"))),
         realmRepository = realmRepository,
+        pdfRepository = FakePdfRepository(),
+        emailRepository = FakeEmailRepository(),
+        templateRepository = FakeTemplateRepository(),
+        documentRepository = FakeDocumentRepository(),
         networkMonitor = networkMonitor,
         auth = gateway ?: FakeAuthGateway(initialState = state),
         savedStateHandle = handle,
@@ -116,6 +124,45 @@ class TenantsViewModelTest {
             assertEquals(TenantStatus.ACTIVE, state.statusFilter)
             assertEquals(listOf("t1"), state.tenants.map { it.localId })
         }
+    }
+
+    @Test
+    fun `ordena inquilinos y distingue lista vacia de filtros`() = runTest {
+        val repository = FakeTenantRepository(
+            listOf(
+                sampleTenant(localId = "t1", name = "Zoe", endDate = "2026-12-31"),
+                sampleTenant(localId = "t2", name = "Ana", endDate = "2026-03-01"),
+                sampleTenant(localId = "t3", name = "Beto", endDate = "2026-06-01"),
+            ),
+        )
+        val viewModel = viewModel(repository)
+
+        assertTrue(viewModel.uiState.value.hasAnyData)
+        assertEquals(listOf("t2", "t3", "t1"), viewModel.uiState.value.tenants.map { it.localId })
+
+        viewModel.onSortOrderChange(TenantSortOrder.NAME_DESC)
+        assertEquals(listOf("t1", "t3", "t2"), viewModel.uiState.value.tenants.map { it.localId })
+
+        viewModel.onSortOrderChange(TenantSortOrder.END_DATE_ASC)
+        assertEquals(listOf("t2", "t3", "t1"), viewModel.uiState.value.tenants.map { it.localId })
+
+        viewModel.onQueryChange("no existe")
+        assertTrue(viewModel.uiState.value.tenants.isEmpty())
+        assertTrue(viewModel.uiState.value.hasAnyData)
+        assertTrue(viewModel.uiState.value.hasActiveFilters)
+
+        viewModel.clearFilters()
+        assertEquals("", viewModel.uiState.value.query)
+        assertNull(viewModel.uiState.value.statusFilter)
+        assertEquals(3, viewModel.uiState.value.tenants.size)
+    }
+
+    @Test
+    fun `sin datos hasAnyData es falso`() = runTest {
+        val viewModel = viewModel(FakeTenantRepository())
+
+        assertFalse(viewModel.uiState.value.hasAnyData)
+        assertTrue(viewModel.uiState.value.tenants.isEmpty())
     }
 
     @Test
@@ -196,12 +243,18 @@ class TenantsViewModelTest {
 
         assertEquals("t1", repository.updated.single().first)
         assertEquals("Renombrado", repository.updated.single().second.name)
+        assertTrue(viewModel.uiState.value.saved)
+        viewModel.consumeSaved()
+        assertFalse(viewModel.uiState.value.saved)
 
         viewModel.openDetail("t1")
         viewModel.deleteTenant("t1")
 
         assertEquals(listOf("t1"), repository.deleted)
         assertNull(viewModel.uiState.value.detailLocalId)
+        assertTrue(viewModel.uiState.value.deleted)
+        viewModel.consumeDeleted()
+        assertFalse(viewModel.uiState.value.deleted)
     }
 
     @Test
@@ -220,6 +273,65 @@ class TenantsViewModelTest {
         assertNull(viewModel.uiState.value.pendingRenewLocalId)
         assertFalse(viewModel.uiState.value.renewing)
         assertEquals(1, viewModel.uiState.value.detail?.renewalCount)
+        assertTrue(viewModel.uiState.value.renewed)
+        viewModel.consumeRenewed()
+        assertFalse(viewModel.uiState.value.renewed)
+    }
+
+    @Test
+    fun `preview de renovacion calcula la nueva fecha de fin segun la plantilla`() = runTest {
+        val repository = FakeTenantRepository(
+            listOf(sampleTenant(localId = "t1", serverId = 21, endDate = "2026-12-31", leaseId = 3)),
+        )
+        val viewModel = viewModel(repository)
+        viewModel.openDetail("t1")
+
+        viewModel.requestRenew("t1")
+
+        val preview = viewModel.uiState.value.renewPreview
+        assertEquals("2026-12-31", preview?.currentEndDate)
+        assertEquals("2027-12-31", preview?.newEndDate)
+    }
+
+    @Test
+    fun `preview de terminacion refleja deposito y periodos futuros en vivo`() = runTest {
+        val tenant = sampleTenant(
+            localId = "t1",
+            serverId = 21,
+            beginDate = "2026-01-01",
+            endDate = "2026-12-31",
+            depositBalance = "1500000.00",
+            deposits = listOf(
+                SecurityDeposit(
+                    id = 1,
+                    kind = SecurityDepositKind.ENTRY,
+                    amount = "1500000.00",
+                    date = "2026-01-05",
+                    paymentType = PaymentType.TRANSFER,
+                ),
+            ),
+        )
+        val repository = FakeTenantRepository(listOf(tenant))
+        val viewModel = viewModel(repository)
+        viewModel.openDetail("t1")
+        viewModel.openTerminateDialog()
+
+        viewModel.onTerminationDateChange("2026-06-15")
+        viewModel.onTerminationRefundAmountChange("500000.00")
+
+        val preview = viewModel.uiState.value.terminationPreview
+        assertEquals(BigDecimal("1500000.00"), preview?.depositBalance)
+        assertEquals(BigDecimal("500000.00"), preview?.refundAmount)
+        assertEquals(BigDecimal("1000000.00"), preview?.resultingDepositBalance)
+        assertEquals(6, preview?.futurePeriods)
+
+        viewModel.fillFullDepositRefund()
+        val fullPreview = viewModel.uiState.value.terminationPreview
+        assertEquals(BigDecimal("1500000.00"), fullPreview?.refundAmount)
+        assertEquals(BigDecimal("0.00"), fullPreview?.resultingDepositBalance)
+
+        viewModel.onTerminationDateChange("fecha-invalida")
+        assertNull(viewModel.uiState.value.terminationPreview?.futurePeriods)
     }
 
     @Test
@@ -324,6 +436,47 @@ class TenantsViewModelTest {
     }
 
     @Test
+    fun `descartar cambio local de inquilino lo delega al repositorio y refresca el estado`() = runTest {
+        val conflicted = sampleTenant(
+            localId = "t1",
+            serverId = 21,
+            syncStatus = SyncStatus.FAILED_CONFLICT,
+        )
+        val repository = FakeTenantRepository(listOf(conflicted))
+        val viewModel = viewModel(repository)
+        viewModel.openDetail("t1")
+
+        viewModel.discardLocalChange("t1")
+
+        assertEquals(listOf("t1"), repository.discarded)
+        assertEquals(SyncStatus.SYNCED, viewModel.uiState.value.detail?.syncStatus)
+    }
+
+    @Test
+    fun `descartar sin permiso de escritura no llama al repositorio de inquilinos`() = runTest {
+        val conflicted = sampleTenant(localId = "t1", serverId = 21, syncStatus = SyncStatus.FAILED_CONFLICT)
+        val repository = FakeTenantRepository(listOf(conflicted))
+        val viewModel = viewModel(repository, state = SessionState.LoggedIn(collaboratorUser()))
+
+        viewModel.discardLocalChange("t1")
+
+        assertTrue(repository.discarded.isEmpty())
+    }
+
+    @Test
+    fun `fallo al descartar cambio local de inquilino queda en el estado`() = runTest {
+        val conflicted = sampleTenant(localId = "t1", serverId = 21, syncStatus = SyncStatus.FAILED_CONFLICT)
+        val repository = FakeTenantRepository(listOf(conflicted))
+        repository.discardResult = Result.failure(ApiFailure.Server(503, "Temporal"))
+        val viewModel = viewModel(repository)
+        viewModel.openDetail("t1")
+
+        viewModel.discardLocalChange("t1")
+
+        assertTrue(viewModel.uiState.value.error is ApiFailure.Server)
+    }
+
+    @Test
     fun `abre el detalle cuando la ruta trae openLocalId`() = runTest {
         val repository = FakeTenantRepository(listOf(sampleTenant(localId = "t1", name = "Original")))
         val handle = SavedStateHandle(mapOf("openLocalId" to "t1"))
@@ -333,6 +486,20 @@ class TenantsViewModelTest {
         assertEquals("t1", viewModel.uiState.value.detailLocalId)
         assertEquals("Original", viewModel.uiState.value.detail?.name)
         assertNull(handle.get<String>("openLocalId"))
+    }
+
+    @Test
+    fun `abre el detalle cuando la ruta trae openServerId`() = runTest {
+        val repository = FakeTenantRepository(
+            listOf(sampleTenant(localId = "t1", serverId = 21, name = "Original")),
+        )
+        val handle = SavedStateHandle(mapOf("openLocalId" to "remote-21", "openServerId" to 21))
+
+        val viewModel = viewModel(repository, handle = handle)
+
+        assertEquals("t1", viewModel.uiState.value.detailLocalId)
+        assertEquals("Original", viewModel.uiState.value.detail?.name)
+        assertNull(handle.get<Int>("openServerId"))
     }
 
     @Test
@@ -571,6 +738,9 @@ class TenantsViewModelTest {
         assertFalse(viewModel.uiState.value.terminateDialogVisible)
         assertFalse(viewModel.uiState.value.terminating)
         assertEquals(TenantStatus.TERMINATED, viewModel.uiState.value.detail?.status)
+        assertTrue(viewModel.uiState.value.terminated)
+        viewModel.consumeTerminated()
+        assertFalse(viewModel.uiState.value.terminated)
 
         val result = viewModel.uiState.value.terminationResult
         assertTrue(result != null)

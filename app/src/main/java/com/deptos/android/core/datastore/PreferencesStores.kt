@@ -1,6 +1,7 @@
 package com.deptos.android.core.datastore
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
@@ -31,6 +32,12 @@ interface OnboardingStorage {
     suspend fun markCompleted(realmId: Int)
 
     suspend fun clear()
+}
+
+interface FirstStepsStorage {
+    val collapsed: Flow<Boolean>
+
+    suspend fun setCollapsed(collapsed: Boolean)
 }
 
 data class RentPeriodFilter(
@@ -141,6 +148,22 @@ class OnboardingStore @Inject constructor(
 
     override suspend fun clear() {
         context.settingsDataStore.edit { it.remove(ONBOARDED_REALM_KEY) }
+    }
+}
+
+@Singleton
+class FirstStepsStore @Inject constructor(
+    @param:ApplicationContext private val context: Context,
+) : FirstStepsStorage {
+    private companion object {
+        val COLLAPSED_KEY = booleanPreferencesKey("first_steps_collapsed")
+    }
+
+    override val collapsed: Flow<Boolean> =
+        context.settingsDataStore.data.map { it[COLLAPSED_KEY] ?: false }
+
+    override suspend fun setCollapsed(collapsed: Boolean) {
+        context.settingsDataStore.edit { it[COLLAPSED_KEY] = collapsed }
     }
 }
 
