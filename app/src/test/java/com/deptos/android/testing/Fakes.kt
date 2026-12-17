@@ -1596,26 +1596,42 @@ class FakeExportRepository : ExportRepository {
     }
 }
 
-class FakeEmailRepository : EmailRepository {
-    private val flow = MutableStateFlow<List<EmailLog>>(emptyList())
+class FakeEmailRepository(
+    initial: List<EmailLog> = emptyList(),
+) : EmailRepository {
+    private val flow = MutableStateFlow(initial)
     var refreshResult: Result<Unit> = Result.success(Unit)
     var sendResult: Result<EmailLog>? = null
     var testSmtpResult: Result<Unit> = Result.success(Unit)
     var refreshCalls = 0
+    var refreshGate: CompletableDeferred<Unit>? = null
+    var sendGate: CompletableDeferred<Unit>? = null
+    val observedTenants = mutableListOf<Int?>()
+    val refreshTenants = mutableListOf<Int?>()
     val sent = mutableListOf<EmailSendRequest>()
     val testSmtpCalls = mutableListOf<String?>()
 
-    override fun observeEmails(tenantId: Int?): Flow<List<EmailLog>> = flow.map { list ->
-        if (tenantId == null) list else list.filter { it.tenantId == tenantId }
+    fun setEmails(emails: List<EmailLog>) {
+        flow.value = emails
+    }
+
+    override fun observeEmails(tenantId: Int?): Flow<List<EmailLog>> {
+        observedTenants += tenantId
+        return flow.map { list ->
+            if (tenantId == null) list else list.filter { it.tenantId == tenantId }
+        }
     }
 
     override suspend fun refresh(tenantId: Int?): Result<Unit> {
         refreshCalls += 1
+        refreshTenants += tenantId
+        refreshGate?.await()
         return refreshResult
     }
 
     override suspend fun send(request: EmailSendRequest): Result<EmailLog> {
         sent += request
+        sendGate?.await()
         val result = sendResult ?: Result.success(
             EmailLog(
                 id = sent.size,
@@ -1645,13 +1661,25 @@ class FakeTemplateRepository(initial: List<Template> = emptyList()) : TemplateRe
     private var nextId = (initial.maxOfOrNull { it.id } ?: 0) + 1
     var refreshResult: Result<Unit> = Result.success(Unit)
     var createError: Throwable? = null
+    var updateResult: Result<Template>? = null
+    var deleteResult: Result<Unit>? = null
+    var refreshGate: CompletableDeferred<Unit>? = null
+    var createGate: CompletableDeferred<Unit>? = null
+    var updateGate: CompletableDeferred<Unit>? = null
+    var deleteGate: CompletableDeferred<Unit>? = null
+    val observedQueries = mutableListOf<Pair<String, TemplateKind?>>()
     val created = mutableListOf<TemplateDraft>()
     val updated = mutableListOf<Pair<Int, TemplateDraft>>()
     val deleted = mutableListOf<Int>()
     var refreshCalls = 0
 
-    override fun observeTemplates(query: String, kind: TemplateKind?): Flow<List<Template>> =
-        flow.map { list ->
+    fun setTemplates(templates: List<Template>) {
+        flow.value = templates
+    }
+
+    override fun observeTemplates(query: String, kind: TemplateKind?): Flow<List<Template>> {
+        observedQueries += query to kind
+        return flow.map { list ->
             val trimmed = query.trim()
             list.filter { kind == null || it.kind == kind }
                 .filter {
@@ -1661,16 +1689,19 @@ class FakeTemplateRepository(initial: List<Template> = emptyList()) : TemplateRe
                         it.text.orEmpty().contains(trimmed, ignoreCase = true)
                 }
         }
+    }
 
     override fun observeAll(): Flow<List<Template>> = flow
 
     override suspend fun refresh(): Result<Unit> {
         refreshCalls += 1
+        refreshGate?.await()
         return refreshResult
     }
 
     override suspend fun create(draft: TemplateDraft): Result<Template> {
         created += draft
+        createGate?.await()
         createError?.let { return Result.failure(it) }
         val template = Template(
             id = nextId++,
@@ -1686,6 +1717,8 @@ class FakeTemplateRepository(initial: List<Template> = emptyList()) : TemplateRe
 
     override suspend fun update(id: Int, draft: TemplateDraft): Result<Template> {
         updated += id to draft
+        updateGate?.await()
+        updateResult?.let { return it }
         val existing = flow.value.firstOrNull { it.id == id }
         val template = (existing ?: Template(id = id, realmId = 10, name = draft.name, kind = draft.kind))
             .copy(
@@ -1700,6 +1733,8 @@ class FakeTemplateRepository(initial: List<Template> = emptyList()) : TemplateRe
 
     override suspend fun delete(id: Int): Result<Unit> {
         deleted += id
+        deleteGate?.await()
+        deleteResult?.let { return it }
         flow.value = flow.value.filterNot { it.id == id }
         return Result.success(Unit)
     }
@@ -1722,9 +1757,14 @@ class FakeDocumentRepository(initial: List<Document> = emptyList()) : DocumentRe
     var refreshResult: Result<Unit> = Result.success(Unit)
     var createResult: Result<Document>? = null
     var uploadResult: Result<Document>? = null
+    var deleteResult: Result<Unit>? = null
     var downloadResult: Result<File>? = null
+    var createGate: CompletableDeferred<Unit>? = null
+    var uploadGate: CompletableDeferred<Unit>? = null
+    var deleteGate: CompletableDeferred<Unit>? = null
     var localFiles: MutableMap<Int, File> = mutableMapOf()
     var refreshCalls = mutableListOf<Int?>()
+    val observedQueries = mutableListOf<Triple<Int?, com.deptos.android.domain.model.DocumentKind?, String>>()
     val createdText = mutableListOf<DocumentDraft>()
     val uploads = mutableListOf<FakeDocumentUpload>()
     val deleted = mutableListOf<Int>()
@@ -1734,15 +1774,18 @@ class FakeDocumentRepository(initial: List<Document> = emptyList()) : DocumentRe
         tenantId: Int?,
         kind: com.deptos.android.domain.model.DocumentKind?,
         query: String,
-    ): Flow<List<Document>> = flow.map { list ->
-        val trimmed = query.trim()
-        list.filter { tenantId == null || it.tenantId == tenantId }
-            .filter { kind == null || it.kind == kind }
-            .filter {
-                trimmed.isEmpty() ||
-                    it.name.contains(trimmed, ignoreCase = true) ||
-                    it.text.orEmpty().contains(trimmed, ignoreCase = true)
-            }
+    ): Flow<List<Document>> {
+        observedQueries += Triple(tenantId, kind, query)
+        return flow.map { list ->
+            val trimmed = query.trim()
+            list.filter { tenantId == null || it.tenantId == tenantId }
+                .filter { kind == null || it.kind == kind }
+                .filter {
+                    trimmed.isEmpty() ||
+                        it.name.contains(trimmed, ignoreCase = true) ||
+                        it.text.orEmpty().contains(trimmed, ignoreCase = true)
+                }
+        }
     }
 
     override fun observeAll(): Flow<List<Document>> = flow
@@ -1754,6 +1797,7 @@ class FakeDocumentRepository(initial: List<Document> = emptyList()) : DocumentRe
 
     override suspend fun createText(draft: DocumentDraft): Result<Document> {
         createdText += draft
+        createGate?.await()
         val explicit = createResult
         if (explicit != null && explicit.isFailure) return explicit
         val document = explicit?.getOrNull() ?: Document(
@@ -1776,6 +1820,7 @@ class FakeDocumentRepository(initial: List<Document> = emptyList()) : DocumentRe
         expiryDate: String?,
     ): Result<Document> {
         uploads += FakeDocumentUpload(uri, name, tenantId, expiryDate)
+        uploadGate?.await()
         val explicit = uploadResult
         if (explicit != null && explicit.isFailure) return explicit
         val document = explicit?.getOrNull() ?: Document(
@@ -1811,6 +1856,8 @@ class FakeDocumentRepository(initial: List<Document> = emptyList()) : DocumentRe
 
     override suspend fun delete(id: Int): Result<Unit> {
         deleted += id
+        deleteGate?.await()
+        deleteResult?.let { return it }
         flow.value = flow.value.filterNot { it.id == id }
         return Result.success(Unit)
     }
