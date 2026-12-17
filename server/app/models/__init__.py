@@ -1,4 +1,6 @@
 from app.core.database import Base
+from app.models.document import Document
+from app.models.email_log import EmailLog
 from app.models.idempotency_key import IdempotencyKey
 from app.models.lease import Lease, LeaseTimeRange
 from app.models.login_attempt import LoginAttempt
@@ -14,6 +16,7 @@ from app.models.rent import (
     RentStatus,
 )
 from app.models.sync_tombstone import SyncTombstone
+from app.models.template import Template
 from app.models.tenant import (
     PaymentType,
     SecurityDepositEntry,
@@ -26,6 +29,8 @@ from app.models.user import RealmRole, User
 
 __all__ = [
     "Base",
+    "Document",
+    "EmailLog",
     "IdempotencyKey",
     "Lease",
     "LeaseTimeRange",
@@ -45,6 +50,7 @@ __all__ = [
     "SecurityDepositEntry",
     "SecurityDepositKind",
     "SyncTombstone",
+    "Template",
     "Tenant",
     "TenantContact",
     "TenantProperty",

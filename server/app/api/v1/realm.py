@@ -4,7 +4,9 @@ from fastapi import APIRouter, Depends, status
 
 from app.api.deps import AuthContext, DbSession, require_permission
 from app.core.rbac import Permission
+from app.schemas.email import SmtpTestIn, SmtpTestOut
 from app.schemas.realm import MemberCreateIn, MemberOut, RealmOut, RealmPatchIn
+from app.services import emails as email_service
 from app.services import realm as realm_service
 
 router = APIRouter(prefix="/realm", tags=["realm"])
@@ -24,6 +26,15 @@ def get_realm(context: RealmViewer) -> RealmOut:
 @router.patch("", response_model=RealmOut)
 def patch_realm(payload: RealmPatchIn, context: RealmManager, db: DbSession) -> RealmOut:
     return realm_service.update_realm(db, context.realm, payload)
+
+
+@router.post("/test-smtp", response_model=SmtpTestOut)
+def test_smtp(
+    context: RealmManager,
+    db: DbSession,
+    payload: SmtpTestIn | None = None,
+) -> SmtpTestOut:
+    return email_service.send_test_email(db, context.realm, payload)
 
 
 @router.get("/members", response_model=list[MemberOut])

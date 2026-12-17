@@ -61,7 +61,7 @@ class BankInfoIn(BaseModel):
 class SmtpConfigIn(BaseModel):
     server: str | None = Field(default=None, max_length=180)
     port: int | None = Field(default=None, ge=1, le=65535)
-    encryption: Literal["none", "starttls", "tls"] | None = None
+    encryption: Literal["none", "starttls", "tls", "ssl"] | None = None
     user: str | None = Field(default=None, max_length=180)
     password: str | None = Field(default=None, max_length=180)
     from_email: str | None = Field(default=None, max_length=254)

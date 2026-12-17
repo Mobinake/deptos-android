@@ -1,10 +1,12 @@
 import warnings
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _DEV_SECRET_FALLBACK = "dev-only-insecure-secret-key-change-me-32b"
+_DEFAULT_DOCUMENTS_DIR = Path(__file__).resolve().parents[2] / "var" / "documents"
 
 
 class Settings(BaseSettings):
@@ -32,6 +34,7 @@ class Settings(BaseSettings):
     locale: str = "es"
     phone_country_code: str = "595"
     cors_origins: str = "*"
+    documents_dir: str = str(_DEFAULT_DOCUMENTS_DIR)
 
     deptos_admin_email: str | None = None
     deptos_admin_password: str | None = None
