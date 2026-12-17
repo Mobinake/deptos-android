@@ -72,9 +72,10 @@ fun MainShell(user: UserAccount) {
                         onClick = {
                             scope.launch { drawerState.close() }
                             navController.navigate(section.route()) {
-                                popUpTo(navController.graph.startDestinationId) { saveState = true }
+                                popUpTo(navController.graph.startDestinationId) {
+                                    inclusive = false
+                                }
                                 launchSingleTop = true
-                                restoreState = true
                             }
                         },
                         modifier = Modifier.padding(horizontal = 12.dp),

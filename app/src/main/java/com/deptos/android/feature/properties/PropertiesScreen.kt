@@ -182,8 +182,12 @@ private fun PropertyCard(
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(text = property.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            val subtitle = listOfNotNull(
+                property.type.label(),
+                property.city?.trim()?.takeIf { it.isNotEmpty() },
+            ).joinToString(" · ")
             Text(
-                text = "${property.type.label()} · ${property.city.orEmpty()}",
+                text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

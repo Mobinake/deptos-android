@@ -231,6 +231,7 @@ class RentsViewModelTest {
         assertTrue(vm.uiState.value.paymentSaved)
         assertEquals(RentStatus.PARTIALLY_PAID, vm.uiState.value.detail?.status)
         assertEquals(BigDecimal("1000000.00"), vm.uiState.value.detail?.total?.remaining)
+        assertTrue(repository.tenantRefreshes.contains(21))
 
         // Nuevo pago por el saldo restante genera una clave distinta
         vm.openPaymentDialog()

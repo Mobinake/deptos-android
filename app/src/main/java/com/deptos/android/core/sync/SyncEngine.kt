@@ -20,6 +20,7 @@ import com.deptos.android.data.remote.dto.PropertyWriteDto
 import com.deptos.android.data.remote.dto.SyncPullRequestDto
 import com.deptos.android.data.remote.dto.TenantDto
 import com.deptos.android.data.remote.dto.TenantWriteDto
+import com.deptos.android.data.repository.syncPropertyStatuses
 import com.deptos.android.data.repository.toContactEntities
 import com.deptos.android.data.repository.toDepositEntities
 import com.deptos.android.data.repository.toEntity
@@ -614,6 +615,11 @@ class SyncEngine @Inject constructor(
             opDao.deleteIfPayloadMatches(op.id, op.payloadJson)
             val pending = opDao.latestForLocal(op.localId)
             val current = tenantDao.byLocalId(op.localId)
+            val priorPropertyIds = if (current != null) {
+                tenantDao.propertiesFor(op.localId).map { it.propertyId }
+            } else {
+                emptyList()
+            }
             when {
                 pending != null && current != null -> {
                     val status = pendingStatus(pending, current.syncStatus)
@@ -625,6 +631,7 @@ class SyncEngine @Inject constructor(
                             updatedAt = response.updatedAt.ifBlank { current.updatedAt },
                         ),
                     )
+                    syncPropertyStatuses(propertyDao, tenantDao, priorPropertyIds)
                 }
                 pending != null -> {
                     if (SyncOperation.fromWire(pending.operation) == SyncOperation.DELETE) {
@@ -658,6 +665,11 @@ class SyncEngine @Inject constructor(
                         properties = response.toPropertyEntities(op.localId),
                         deposits = response.toDepositEntities(op.localId),
                         preserveDeposits = depositsChanged,
+                    )
+                    syncPropertyStatuses(
+                        propertyDao,
+                        tenantDao,
+                        priorPropertyIds + response.properties.map { it.propertyId },
                     )
                 }
                 else -> opDao.insert(
@@ -764,6 +776,11 @@ class SyncEngine @Inject constructor(
                         contacts = snapshot.toContactEntities(op.localId),
                         properties = snapshot.toPropertyEntities(op.localId),
                         deposits = snapshot.toDepositEntities(op.localId),
+                    )
+                    syncPropertyStatuses(
+                        propertyDao,
+                        tenantDao,
+                        snapshot.properties.map { it.propertyId },
                     )
                 }
             }

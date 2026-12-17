@@ -318,6 +318,7 @@
     <string name="search_retry">Reintentar</string>
     <string name="search_clear">Cerrar</string>
 
+    <string name="dashboard_section_title">Próximos vencimientos</string>
     <string name="dashboard_refresh">Refrescar</string>
     <string name="dashboard_refreshing">Actualizando…</string>
     <string name="dashboard_empty">No hay contratos próximos a vencer.</string>

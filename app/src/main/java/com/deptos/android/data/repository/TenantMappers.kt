@@ -1,10 +1,13 @@
 package com.deptos.android.data.repository
 
+import com.deptos.android.data.local.PropertyDao
 import com.deptos.android.data.local.SecurityDepositEntity
 import com.deptos.android.data.local.TenantContactEntity
+import com.deptos.android.data.local.TenantDao
 import com.deptos.android.data.local.TenantEntity
 import com.deptos.android.data.local.TenantPropertyEntity
 import com.deptos.android.data.local.TenantWithChildren
+import com.deptos.android.domain.model.Property
 import com.deptos.android.data.remote.dto.ExpenseDto
 import com.deptos.android.data.remote.dto.ReleasedPropertyDto
 import com.deptos.android.data.remote.dto.SecurityDepositCreateDto
@@ -642,3 +645,25 @@ private fun decodeExpenses(raw: String): List<Expense> =
     }.getOrDefault(emptyList())
 
 private fun String?.tenantCleanOrNull(): String? = this?.trim()?.takeIf { it.isNotEmpty() }
+
+private const val SQLITE_MAX_BIND_PARAMS = 500
+
+internal suspend fun syncPropertyStatuses(
+    propertyDao: PropertyDao,
+    tenantDao: TenantDao,
+    propertyIds: Collection<Int>,
+) {
+    val distinctIds = propertyIds.distinct()
+    if (distinctIds.isEmpty()) return
+    val occupiedIds = distinctIds
+        .chunked(SQLITE_MAX_BIND_PARAMS)
+        .flatMap { chunk -> tenantDao.activeOccupiedPropertyIds(chunk) }
+        .toSet()
+    val (occupied, vacant) = distinctIds.partition { it in occupiedIds }
+    occupied.chunked(SQLITE_MAX_BIND_PARAMS).forEach { chunk ->
+        propertyDao.updateStatusForServerIds(chunk, Property.STATUS_OCCUPIED)
+    }
+    vacant.chunked(SQLITE_MAX_BIND_PARAMS).forEach { chunk ->
+        propertyDao.updateStatusForServerIds(chunk, Property.STATUS_VACANT)
+    }
+}
