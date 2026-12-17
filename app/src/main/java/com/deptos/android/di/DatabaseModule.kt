@@ -5,11 +5,15 @@ import androidx.room.Room
 import com.deptos.android.data.local.DashboardDao
 import com.deptos.android.data.local.DatabaseMigrations
 import com.deptos.android.data.local.DeptosDatabase
+import com.deptos.android.data.local.DocumentDao
+import com.deptos.android.data.local.EmailLogDao
 import com.deptos.android.data.local.LeaseDao
+import com.deptos.android.data.local.NotificationLogDao
 import com.deptos.android.data.local.PendingSyncOpDao
 import com.deptos.android.data.local.PropertyDao
 import com.deptos.android.data.local.RealmDao
 import com.deptos.android.data.local.RentDao
+import com.deptos.android.data.local.TemplateDao
 import com.deptos.android.data.local.TenantDao
 import com.deptos.android.data.local.UserSessionDao
 import dagger.Module
@@ -33,6 +37,7 @@ object DatabaseModule {
                 DatabaseMigrations.MIGRATION_4_5,
                 DatabaseMigrations.MIGRATION_5_6,
                 DatabaseMigrations.MIGRATION_6_7,
+                DatabaseMigrations.MIGRATION_7_8,
             )
             .build()
 
@@ -59,4 +64,16 @@ object DatabaseModule {
 
     @Provides
     fun provideDashboardDao(db: DeptosDatabase): DashboardDao = db.dashboardDao()
+
+    @Provides
+    fun provideTemplateDao(db: DeptosDatabase): TemplateDao = db.templateDao()
+
+    @Provides
+    fun provideDocumentDao(db: DeptosDatabase): DocumentDao = db.documentDao()
+
+    @Provides
+    fun provideEmailLogDao(db: DeptosDatabase): EmailLogDao = db.emailLogDao()
+
+    @Provides
+    fun provideNotificationLogDao(db: DeptosDatabase): NotificationLogDao = db.notificationLogDao()
 }

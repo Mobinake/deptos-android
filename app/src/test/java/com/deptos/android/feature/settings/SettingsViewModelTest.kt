@@ -4,6 +4,7 @@ import androidx.lifecycle.SavedStateHandle
 import com.deptos.android.core.network.ApiFailure
 import com.deptos.android.core.session.SessionState
 import com.deptos.android.testing.FakeAuthGateway
+import com.deptos.android.testing.FakeEmailRepository
 import com.deptos.android.testing.FakeRealmRepository
 import com.deptos.android.testing.MemoryServerUrlStorage
 import com.deptos.android.testing.TestData
@@ -44,7 +45,7 @@ class SettingsViewModelTest {
         repository: FakeRealmRepository = FakeRealmRepository(),
         serverUrls: MemoryServerUrlStorage = MemoryServerUrlStorage(),
         handle: SavedStateHandle = SavedStateHandle(),
-    ) = SettingsViewModel(auth, repository, serverUrls, handle)
+    ) = SettingsViewModel(auth, repository, FakeEmailRepository(), serverUrls, handle)
 
     @Test
     fun `muestra los datos de la organizacion cacheados`() = runTest(dispatcher) {

@@ -9,6 +9,7 @@ import androidx.core.content.FileProvider
 import androidx.core.content.IntentCompat
 import androidx.test.core.app.ApplicationProvider
 import com.deptos.android.domain.model.CsvReport
+import com.deptos.android.testing.resetFileProviderCache
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -59,6 +60,7 @@ class CsvExportFilesTest {
     // compartir el mismo filesDir de Robolectric.
     @Test
     fun `contentUri shareIntent y share exponen el csv como content uri del fileprovider`() {
+        resetFileProviderCache()
         val context = context()
         val file = CsvExportFiles.targetFile(context, CsvReport.ACCOUNTING, 2026)
         file.writeText("month,income\r\n1,100.00\r\n")

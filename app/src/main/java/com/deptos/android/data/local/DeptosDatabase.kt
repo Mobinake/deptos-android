@@ -23,8 +23,12 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         DashboardSummaryEntity::class,
         DashboardTodosEntity::class,
         DashboardActivityEntity::class,
+        TemplateEntity::class,
+        DocumentEntity::class,
+        EmailLogEntity::class,
+        NotificationLogEntity::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = true,
 )
 abstract class DeptosDatabase : RoomDatabase() {
@@ -45,6 +49,14 @@ abstract class DeptosDatabase : RoomDatabase() {
     abstract fun rentDao(): RentDao
 
     abstract fun dashboardDao(): DashboardDao
+
+    abstract fun templateDao(): TemplateDao
+
+    abstract fun documentDao(): DocumentDao
+
+    abstract fun emailLogDao(): EmailLogDao
+
+    abstract fun notificationLogDao(): NotificationLogDao
 }
 
 object DatabaseMigrations {
@@ -226,6 +238,37 @@ object DatabaseMigrations {
                 "CREATE TABLE IF NOT EXISTS `dashboard_activity_cache` (" +
                     "`year` INTEGER NOT NULL, `payload_json` TEXT NOT NULL, " +
                     "`updated_at` INTEGER NOT NULL, PRIMARY KEY(`year`))",
+            )
+        }
+    }
+
+    val MIGRATION_7_8 = object : Migration(7, 8) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `templates` (" +
+                    "`id` INTEGER NOT NULL, `realm_id` INTEGER NOT NULL, `name` TEXT NOT NULL, " +
+                    "`description` TEXT, `kind` TEXT NOT NULL, `text` TEXT, " +
+                    "`created_at` TEXT NOT NULL, `updated_at` TEXT NOT NULL, PRIMARY KEY(`id`))",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `documents` (" +
+                    "`id` INTEGER NOT NULL, `realm_id` INTEGER NOT NULL, `tenant_id` INTEGER, " +
+                    "`name` TEXT NOT NULL, `kind` TEXT NOT NULL, `text` TEXT, `mime_type` TEXT, " +
+                    "`file_size` INTEGER, `expiry_date` TEXT, `created_at` TEXT NOT NULL, " +
+                    "`updated_at` TEXT NOT NULL, PRIMARY KEY(`id`))",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `email_logs` (" +
+                    "`id` INTEGER NOT NULL, `realm_id` INTEGER NOT NULL, `tenant_id` INTEGER, " +
+                    "`template_id` INTEGER, `document_id` INTEGER, `to_email` TEXT NOT NULL, " +
+                    "`subject` TEXT NOT NULL, `body` TEXT, `kind` TEXT NOT NULL, " +
+                    "`status` TEXT NOT NULL, `error` TEXT, `sent_at` TEXT, " +
+                    "`created_at` TEXT NOT NULL, PRIMARY KEY(`id`))",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `notification_log` (" +
+                    "`alert_key` TEXT NOT NULL, `kind` TEXT NOT NULL, `title` TEXT NOT NULL, " +
+                    "`body` TEXT NOT NULL, `created_at` INTEGER NOT NULL, PRIMARY KEY(`alert_key`))",
             )
         }
     }

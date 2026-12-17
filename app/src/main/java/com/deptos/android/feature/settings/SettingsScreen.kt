@@ -38,6 +38,8 @@ fun SettingsScreen(
     onOpenOrganization: () -> Unit,
     onOpenAccess: () -> Unit,
     onOpenHelp: () -> Unit = {},
+    onOpenTemplates: () -> Unit = {},
+    onOpenEmails: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -53,6 +55,10 @@ fun SettingsScreen(
         onOpenOrganization = onOpenOrganization,
         onOpenAccess = onOpenAccess,
         onOpenHelp = onOpenHelp,
+        onOpenTemplates = onOpenTemplates,
+        onOpenEmails = onOpenEmails,
+        onSmtpToEmailChange = viewModel::onSmtpToEmailChange,
+        onTestSmtp = viewModel::testSmtp,
     )
 }
 
@@ -69,6 +75,10 @@ fun SettingsContent(
     onOpenOrganization: () -> Unit,
     onOpenAccess: () -> Unit,
     onOpenHelp: () -> Unit = {},
+    onOpenTemplates: () -> Unit = {},
+    onOpenEmails: () -> Unit = {},
+    onSmtpToEmailChange: (String) -> Unit = {},
+    onTestSmtp: () -> Unit = {},
 ) {
     Column(
         modifier = Modifier
@@ -154,6 +164,74 @@ fun SettingsContent(
                 if (state.canManageMembers) {
                     OutlinedButton(onClick = onOpenAccess, modifier = Modifier.fillMaxWidth()) {
                         Text(stringResource(R.string.settings_manage_access))
+                    }
+                }
+            }
+        }
+
+        if (state.canManageRealm) {
+            Card {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.settings_smtp_title),
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_smtp_body),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = state.smtpToEmail,
+                        onValueChange = onSmtpToEmailChange,
+                        label = { Text(stringResource(R.string.settings_smtp_to)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    state.smtpError?.let { error ->
+                        Text(
+                            text = error.messageText(),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                    }
+                    if (state.smtpSent) {
+                        Text(
+                            text = stringResource(R.string.settings_smtp_sent),
+                            color = MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onTestSmtp,
+                        enabled = !state.smtpTesting,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(R.string.settings_smtp_test))
+                    }
+                }
+            }
+        }
+
+        if (state.canViewDocuments) {
+            Card {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.settings_documents_title),
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_documents_body),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedButton(onClick = onOpenTemplates, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.settings_open_templates))
+                    }
+                    OutlinedButton(onClick = onOpenEmails, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.settings_open_emails))
                     }
                 }
             }

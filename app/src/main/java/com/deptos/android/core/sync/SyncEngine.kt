@@ -29,9 +29,11 @@ import com.deptos.android.domain.model.SyncEntityType
 import com.deptos.android.domain.model.SyncOperation
 import com.deptos.android.domain.model.SyncStatus
 import com.deptos.android.domain.repository.DashboardRepository
+import com.deptos.android.domain.repository.DocumentRepository
 import com.deptos.android.domain.repository.LeaseRepository
 import com.deptos.android.domain.repository.PropertyRepository
 import com.deptos.android.domain.repository.RentRepository
+import com.deptos.android.domain.repository.TemplateRepository
 import com.deptos.android.domain.repository.TenantRepository
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -57,6 +59,8 @@ class SyncEngine @Inject constructor(
     private val tenantRepository: TenantRepository,
     private val rentRepository: RentRepository,
     private val dashboardRepository: DashboardRepository,
+    private val templateRepository: TemplateRepository,
+    private val documentRepository: DocumentRepository,
     private val json: Json,
     private val sessionTokens: SessionTokens = SessionTokens(),
     private val syncState: SyncStateStorage? = null,
@@ -166,6 +170,8 @@ class SyncEngine @Inject constructor(
             epochs.rent,
         )
         if (!sessionActive(syncSessionId)) return false
+        templateRepository.applyPull(response.templates, response.removedTemplateIds)
+        documentRepository.applyPull(response.documents, response.removedDocumentIds)
         val failures = listOfNotNull(
             propertyResult.exceptionOrNull(),
             leaseResult.exceptionOrNull(),

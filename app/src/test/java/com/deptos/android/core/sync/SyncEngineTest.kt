@@ -14,7 +14,9 @@ import com.deptos.android.data.local.RoomSessionLocalStore
 import com.deptos.android.data.local.TenantEntity
 import com.deptos.android.data.local.TenantPropertyEntity
 import com.deptos.android.data.repository.DefaultDashboardRepository
+import com.deptos.android.data.repository.DefaultDocumentRepository
 import com.deptos.android.data.repository.DefaultLeaseRepository
+import com.deptos.android.data.repository.DefaultTemplateRepository
 import com.deptos.android.data.repository.DefaultPropertyRepository
 import com.deptos.android.data.repository.DefaultRentRepository
 import com.deptos.android.data.repository.DefaultTenantRepository
@@ -88,6 +90,8 @@ class SyncEngineTest {
     private lateinit var leaseRepository: DefaultLeaseRepository
     private lateinit var tenantRepository: DefaultTenantRepository
     private lateinit var rentRepository: DefaultRentRepository
+    private lateinit var templateRepository: DefaultTemplateRepository
+    private lateinit var documentRepository: DefaultDocumentRepository
     private lateinit var engine: SyncEngine
     private lateinit var api: DeptosApi
     private val networkMonitor = FakeNetworkMonitor(true)
@@ -145,6 +149,16 @@ class SyncEngineTest {
             networkMonitor = networkMonitor,
             sessionTokens = tokens,
         )
+        templateRepository = DefaultTemplateRepository(
+            api = api,
+            dao = database.templateDao(),
+            json = testJson,
+        )
+        documentRepository = DefaultDocumentRepository(
+            context = context,
+            api = api,
+            dao = database.documentDao(),
+        )
         engine = buildEngine()
     }
 
@@ -164,6 +178,8 @@ class SyncEngineTest {
         tenantRepository = tenantRepository,
         rentRepository = rentRepository,
         dashboardRepository = dashboardRepository,
+        templateRepository = templateRepository,
+        documentRepository = documentRepository,
         json = testJson,
         sessionTokens = tokens,
         syncState = state,

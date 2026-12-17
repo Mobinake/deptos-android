@@ -8,6 +8,9 @@ import com.deptos.android.core.network.NetworkMonitor
 import com.deptos.android.core.session.AuthGateway
 import com.deptos.android.core.session.SessionState
 import com.deptos.android.data.repository.DefaultTenantRepository
+import com.deptos.android.domain.model.Document
+import com.deptos.android.domain.model.EmailKind
+import com.deptos.android.domain.model.EmailSendRequest
 import com.deptos.android.domain.model.Lease
 import com.deptos.android.domain.model.LeaseTimeRange
 import com.deptos.android.domain.model.MoneyFormat
@@ -16,15 +19,21 @@ import com.deptos.android.domain.model.PaymentType
 import com.deptos.android.domain.model.Permissions
 import com.deptos.android.domain.model.Property
 import com.deptos.android.domain.model.SecurityDepositDraft
+import com.deptos.android.domain.model.Template
 import com.deptos.android.domain.model.Tenant
 import com.deptos.android.domain.model.TenantStatus
 import com.deptos.android.domain.model.TenantTerminationDraft
 import com.deptos.android.domain.model.TenantTerminationResult
+import com.deptos.android.domain.repository.DocumentRepository
+import com.deptos.android.domain.repository.EmailRepository
 import com.deptos.android.domain.repository.LeaseRepository
+import com.deptos.android.domain.repository.PdfRepository
 import com.deptos.android.domain.repository.PropertyRepository
 import com.deptos.android.domain.repository.RealmRepository
+import com.deptos.android.domain.repository.TemplateRepository
 import com.deptos.android.domain.repository.TenantRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.io.File
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -106,6 +115,20 @@ data class TenantsUiState(
     val terminationNotes: String = "",
     val terminating: Boolean = false,
     val terminationResult: TenantTerminationResult? = null,
+    val canWriteDocuments: Boolean = false,
+    val organization: Organization? = null,
+    val templates: List<Template> = emptyList(),
+    val documents: List<Document> = emptyList(),
+    val emailDialogVisible: Boolean = false,
+    val emailTo: String = "",
+    val emailSubject: String = "",
+    val emailBody: String = "",
+    val emailKind: EmailKind = EmailKind.RENT_NOTICE,
+    val emailTemplateId: Int? = null,
+    val emailDocumentId: Int? = null,
+    val emailSending: Boolean = false,
+    val emailSent: Boolean = false,
+    val generatedPdf: File? = null,
     val error: ApiFailure? = null,
 ) {
     val hasActiveFilters: Boolean get() = query.isNotBlank() || statusFilter != null
@@ -169,6 +192,10 @@ class TenantsViewModel @Inject constructor(
     private val leaseRepository: LeaseRepository,
     private val propertyRepository: PropertyRepository,
     private val realmRepository: RealmRepository,
+    private val pdfRepository: PdfRepository,
+    private val emailRepository: EmailRepository,
+    private val templateRepository: TemplateRepository,
+    private val documentRepository: DocumentRepository,
     private val networkMonitor: NetworkMonitor,
     private val auth: AuthGateway,
     private val savedStateHandle: SavedStateHandle,
@@ -185,6 +212,7 @@ class TenantsViewModel @Inject constructor(
             statusFilter = savedStateHandle.get<String>(STATUS_KEY)?.let(TenantStatus::fromWire),
             sortOrder = TenantSortOrder.fromName(savedStateHandle[SORT_KEY]),
             canWrite = canWrite(auth.state.value),
+            canWriteDocuments = canWriteDocuments(auth.state.value),
             formVisible = savedStateHandle.get<Boolean>(FORM_VISIBLE_KEY) == true,
             editingLocalId = savedStateHandle[EDITING_KEY],
             form = restoreForm(),
@@ -208,7 +236,8 @@ class TenantsViewModel @Inject constructor(
         viewModelScope.launch {
             auth.state.collect { state ->
                 val allowed = canWrite(state)
-                _uiState.update { it.copy(canWrite = allowed) }
+                val allowedDocuments = canWriteDocuments(state)
+                _uiState.update { it.copy(canWrite = allowed, canWriteDocuments = allowedDocuments) }
             }
         }
         val openLocalId = savedStateHandle.get<String>(OPEN_LOCAL_ID_KEY)?.takeIf { it.isNotBlank() }
@@ -239,7 +268,17 @@ class TenantsViewModel @Inject constructor(
             realmRepository.observe().collect { org ->
                 val symbol = org?.currencySymbol?.takeIf { it.isNotBlank() }
                     ?: Organization.DEFAULT_CURRENCY_SYMBOL
-                _uiState.update { it.copy(currencySymbol = symbol) }
+                _uiState.update { it.copy(currencySymbol = symbol, organization = org) }
+            }
+        }
+        viewModelScope.launch {
+            templateRepository.observeAll().collect { templates ->
+                _uiState.update { it.copy(templates = templates) }
+            }
+        }
+        viewModelScope.launch {
+            documentRepository.observeAll().collect { documents ->
+                _uiState.update { it.copy(documents = documents) }
             }
         }
     }
@@ -859,6 +898,114 @@ class TenantsViewModel @Inject constructor(
         return DATE_REGEX.matches(value) && runCatching { LocalDate.parse(value) }.isSuccess
     }
 
+    fun openEmailDialog(tenant: Tenant) {
+        if (!_uiState.value.canWriteDocuments) return
+        val to = tenant.contacts.firstOrNull { !it.email.isNullOrBlank() }?.email.orEmpty()
+        _uiState.update {
+            it.copy(
+                emailDialogVisible = true,
+                emailTo = to,
+                emailSubject = "Aviso para ${tenant.name}",
+                emailBody = "Hola ${tenant.name}, te enviamos información de tu contrato de alquiler.",
+                emailKind = EmailKind.RENT_NOTICE,
+                emailTemplateId = null,
+                emailDocumentId = null,
+                emailSent = false,
+                error = null,
+            )
+        }
+    }
+
+    fun closeEmailDialog() {
+        if (_uiState.value.emailSending) return
+        _uiState.update { it.copy(emailDialogVisible = false) }
+    }
+
+    fun onEmailToChange(value: String) {
+        _uiState.update { it.copy(emailTo = value, error = null) }
+    }
+
+    fun onEmailSubjectChange(value: String) {
+        _uiState.update { it.copy(emailSubject = value, error = null) }
+    }
+
+    fun onEmailBodyChange(value: String) {
+        _uiState.update { it.copy(emailBody = value, error = null) }
+    }
+
+    fun onEmailKindChange(kind: EmailKind) {
+        _uiState.update { it.copy(emailKind = kind) }
+    }
+
+    fun onEmailTemplateSelect(id: Int?) {
+        _uiState.update { it.copy(emailTemplateId = id) }
+    }
+
+    fun onEmailDocumentSelect(id: Int?) {
+        _uiState.update { it.copy(emailDocumentId = id) }
+    }
+
+    fun submitEmail(tenant: Tenant) {
+        val current = _uiState.value
+        if (!current.canWriteDocuments || current.emailSending) return
+        val to = current.emailTo.trim()
+        if (!EMAIL_REGEX.matches(to)) {
+            _uiState.update { it.copy(error = ApiFailure.Validation("Ingresá un correo destinatario válido.")) }
+            return
+        }
+        if (current.emailSubject.trim().isEmpty() || current.emailBody.trim().isEmpty()) {
+            _uiState.update { it.copy(error = ApiFailure.Validation("Asunto y mensaje son obligatorios.")) }
+            return
+        }
+        _uiState.update { it.copy(emailSending = true, error = null) }
+        viewModelScope.launch {
+            emailRepository.send(
+                EmailSendRequest(
+                    tenantId = tenant.serverId,
+                    toEmail = to,
+                    subject = current.emailSubject.trim(),
+                    body = current.emailBody,
+                    templateId = current.emailTemplateId,
+                    documentId = current.emailDocumentId,
+                    kind = current.emailKind,
+                ),
+            )
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(emailSending = false, emailDialogVisible = false, emailSent = true)
+                    }
+                }
+                .onFailure { failure ->
+                    _uiState.update { it.copy(emailSending = false, error = failure as? ApiFailure) }
+                }
+        }
+    }
+
+    fun consumeEmailSent() {
+        _uiState.update { it.copy(emailSent = false) }
+    }
+
+    fun generateContractSummary() {
+        val current = _uiState.value
+        val tenant = current.detail ?: return
+        val organization = current.organization ?: return
+        _uiState.update { it.copy(error = null) }
+        viewModelScope.launch {
+            pdfRepository.contractSummary(organization, tenant)
+                .onSuccess { file -> _uiState.update { it.copy(generatedPdf = file) } }
+                .onFailure { failure -> _uiState.update { it.copy(error = failure as? ApiFailure) } }
+        }
+    }
+
+    fun consumeGeneratedPdf() {
+        _uiState.update { it.copy(generatedPdf = null) }
+    }
+
+    private fun canWriteDocuments(state: SessionState): Boolean {
+        val user = (state as? SessionState.LoggedIn)?.user ?: return false
+        return user.hasPermission(Permissions.DOCUMENT_WRITE)
+    }
+
     private fun canWrite(state: SessionState): Boolean {
         val user = (state as? SessionState.LoggedIn)?.user ?: return false
         return user.hasPermission(Permissions.TENANT_WRITE)
@@ -927,6 +1074,7 @@ class TenantsViewModel @Inject constructor(
         const val MAX_REFUND_REFERENCE_LENGTH = 120
         const val MAX_TERMINATION_NOTES_LENGTH = 1000
         val DATE_REGEX = Regex("^\\d{4}-\\d{2}-\\d{2}$")
+        val EMAIL_REGEX = Regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")
         val MAX_VAT_RATIO = BigDecimal("9999.99")
     }
 }

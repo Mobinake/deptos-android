@@ -47,6 +47,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -58,6 +59,8 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.deptos.android.R
+import com.deptos.android.core.pdf.PdfExportFiles
+import com.deptos.android.core.share.WhatsAppShare
 import com.deptos.android.domain.model.MoneyFormat
 import com.deptos.android.domain.model.PaymentType
 import com.deptos.android.domain.model.RentDetail
@@ -66,6 +69,7 @@ import com.deptos.android.domain.model.RentLineSource
 import com.deptos.android.domain.model.RentMonthTotals
 import com.deptos.android.domain.model.RentStatus
 import com.deptos.android.domain.model.RentSummary
+import com.deptos.android.ui.LocalAppSnackbar
 import com.deptos.android.ui.label
 import com.deptos.android.ui.messageText
 import java.math.BigDecimal
@@ -111,6 +115,11 @@ fun RentsScreen(
             onConsumeAdjustmentsSaved = viewModel::consumeAdjustmentsSaved,
             onOpenTenant = onOpenTenant,
             onOpenProperty = onOpenProperty,
+            onGenerateRentNotice = viewModel::generateRentNotice,
+            onGeneratePaymentReceipt = viewModel::generatePaymentReceipt,
+            onConsumeGeneratedPdf = viewModel::consumeGeneratedPdf,
+            onOpenWhatsApp = viewModel::openWhatsAppReminder,
+            onConsumeWhatsAppUrl = viewModel::consumeWhatsAppUrl,
             onClearError = viewModel::clearError,
         )
     } else {
@@ -591,9 +600,30 @@ private fun RentDetailScreen(
     onConsumeAdjustmentsSaved: () -> Unit,
     onOpenTenant: ((Int) -> Unit)? = null,
     onOpenProperty: ((Int) -> Unit)? = null,
+    onGenerateRentNotice: () -> Unit,
+    onGeneratePaymentReceipt: () -> Unit,
+    onConsumeGeneratedPdf: () -> Unit,
+    onOpenWhatsApp: () -> Unit,
+    onConsumeWhatsAppUrl: () -> Unit,
     onClearError: () -> Unit,
 ) {
     val detail = state.detail
+    val context = LocalContext.current
+    val snackbar = LocalAppSnackbar.current
+    val pdfShareFailed = stringResource(R.string.pdf_share_failed)
+    val whatsAppUnavailable = stringResource(R.string.whatsapp_unavailable)
+    LaunchedEffect(state.generatedPdf) {
+        state.generatedPdf?.let { file ->
+            if (!PdfExportFiles.share(context, file)) snackbar?.showSnackbar(pdfShareFailed)
+            onConsumeGeneratedPdf()
+        }
+    }
+    LaunchedEffect(state.whatsAppUrl) {
+        state.whatsAppUrl?.let { url ->
+            if (!WhatsAppShare.open(context, url)) snackbar?.showSnackbar(whatsAppUnavailable)
+            onConsumeWhatsAppUrl()
+        }
+    }
     LaunchedEffect(state.paymentSaved) {
         if (state.paymentSaved) {
             onConsumeSaved()
@@ -789,6 +819,22 @@ private fun RentDetailScreen(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(stringResource(R.string.rent_edit_adjustments))
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(onClick = onGenerateRentNotice) {
+                        Text(stringResource(R.string.rent_pdf_notice))
+                    }
+                    OutlinedButton(onClick = onGeneratePaymentReceipt) {
+                        Text(stringResource(R.string.rent_pdf_receipt))
+                    }
+                    OutlinedButton(onClick = onOpenWhatsApp) {
+                        Text(stringResource(R.string.rent_whatsapp_reminder))
                     }
                 }
             }

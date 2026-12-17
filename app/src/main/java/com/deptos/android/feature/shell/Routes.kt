@@ -52,3 +52,18 @@ data object SettingsRoute
 
 @Serializable
 data object HelpRoute
+
+@Serializable
+data class DocumentsRoute(
+    val tenantServerId: Int? = null,
+    val tenantName: String? = null,
+)
+
+@Serializable
+data object TemplatesRoute
+
+@Serializable
+data class EmailsRoute(
+    val tenantId: Int? = null,
+    val tenantName: String? = null,
+)

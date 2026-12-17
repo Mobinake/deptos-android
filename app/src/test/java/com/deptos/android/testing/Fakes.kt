@@ -18,7 +18,17 @@ import com.deptos.android.core.session.SignupRequest
 import com.deptos.android.core.session.StoredSession
 import com.deptos.android.core.sync.SyncTrigger
 import com.deptos.android.data.remote.dto.SyncPullResponseDto
+import com.deptos.android.data.remote.dto.TemplateDto
 import com.deptos.android.domain.model.ActivityMonth
+import com.deptos.android.domain.model.Document
+import com.deptos.android.domain.model.DocumentDraft
+import com.deptos.android.domain.model.EmailKind
+import com.deptos.android.domain.model.EmailLog
+import com.deptos.android.domain.model.EmailSendRequest
+import com.deptos.android.domain.model.EmailStatus
+import com.deptos.android.domain.model.Template
+import com.deptos.android.domain.model.TemplateDraft
+import com.deptos.android.domain.model.TemplateKind
 import com.deptos.android.domain.model.ActivityTenant
 import com.deptos.android.domain.model.Address
 import com.deptos.android.domain.model.AnnualActivity
@@ -77,13 +87,18 @@ import com.deptos.android.domain.model.TerminationSettlement
 import com.deptos.android.domain.model.PaymentType
 import com.deptos.android.domain.model.UserAccount
 import com.deptos.android.domain.repository.DashboardRepository
+import com.deptos.android.domain.repository.DocumentRepository
+import com.deptos.android.domain.repository.EmailRepository
 import com.deptos.android.domain.repository.ExportRepository
 import com.deptos.android.domain.repository.LeaseRepository
+import com.deptos.android.domain.repository.PdfRepository
 import com.deptos.android.domain.repository.PropertyRepository
 import com.deptos.android.domain.repository.RealmRepository
 import com.deptos.android.domain.repository.RentRepository
 import com.deptos.android.domain.repository.SearchRepository
+import com.deptos.android.domain.repository.TemplateRepository
 import com.deptos.android.domain.repository.TenantRepository
+import android.net.Uri
 import java.io.File
 import java.math.BigDecimal
 import java.util.UUID
@@ -1578,5 +1593,274 @@ class FakeExportRepository : ExportRepository {
         downloads += report to year
         gate?.await()
         return result ?: Result.success(File("/tmp/deptos-exports/${report.wire}-$year.csv"))
+    }
+}
+
+class FakeEmailRepository : EmailRepository {
+    private val flow = MutableStateFlow<List<EmailLog>>(emptyList())
+    var refreshResult: Result<Unit> = Result.success(Unit)
+    var sendResult: Result<EmailLog>? = null
+    var testSmtpResult: Result<Unit> = Result.success(Unit)
+    var refreshCalls = 0
+    val sent = mutableListOf<EmailSendRequest>()
+    val testSmtpCalls = mutableListOf<String?>()
+
+    override fun observeEmails(tenantId: Int?): Flow<List<EmailLog>> = flow.map { list ->
+        if (tenantId == null) list else list.filter { it.tenantId == tenantId }
+    }
+
+    override suspend fun refresh(tenantId: Int?): Result<Unit> {
+        refreshCalls += 1
+        return refreshResult
+    }
+
+    override suspend fun send(request: EmailSendRequest): Result<EmailLog> {
+        sent += request
+        val result = sendResult ?: Result.success(
+            EmailLog(
+                id = sent.size,
+                realmId = 10,
+                tenantId = request.tenantId,
+                templateId = request.templateId,
+                documentId = request.documentId,
+                toEmail = request.toEmail,
+                subject = request.subject,
+                body = request.body,
+                kind = request.kind,
+                status = EmailStatus.SENT,
+            ),
+        )
+        result.getOrNull()?.let { log -> flow.value = flow.value + log }
+        return result
+    }
+
+    override suspend fun testSmtp(toEmail: String?): Result<Unit> {
+        testSmtpCalls += toEmail
+        return testSmtpResult
+    }
+}
+
+class FakeTemplateRepository(initial: List<Template> = emptyList()) : TemplateRepository {
+    private val flow = MutableStateFlow(initial)
+    private var nextId = (initial.maxOfOrNull { it.id } ?: 0) + 1
+    var refreshResult: Result<Unit> = Result.success(Unit)
+    var createError: Throwable? = null
+    val created = mutableListOf<TemplateDraft>()
+    val updated = mutableListOf<Pair<Int, TemplateDraft>>()
+    val deleted = mutableListOf<Int>()
+    var refreshCalls = 0
+
+    override fun observeTemplates(query: String, kind: TemplateKind?): Flow<List<Template>> =
+        flow.map { list ->
+            val trimmed = query.trim()
+            list.filter { kind == null || it.kind == kind }
+                .filter {
+                    trimmed.isEmpty() ||
+                        it.name.contains(trimmed, ignoreCase = true) ||
+                        it.description.orEmpty().contains(trimmed, ignoreCase = true) ||
+                        it.text.orEmpty().contains(trimmed, ignoreCase = true)
+                }
+        }
+
+    override fun observeAll(): Flow<List<Template>> = flow
+
+    override suspend fun refresh(): Result<Unit> {
+        refreshCalls += 1
+        return refreshResult
+    }
+
+    override suspend fun create(draft: TemplateDraft): Result<Template> {
+        created += draft
+        createError?.let { return Result.failure(it) }
+        val template = Template(
+            id = nextId++,
+            realmId = 10,
+            name = draft.name,
+            description = draft.description,
+            kind = draft.kind,
+            text = draft.text,
+        )
+        flow.value = flow.value + template
+        return Result.success(template)
+    }
+
+    override suspend fun update(id: Int, draft: TemplateDraft): Result<Template> {
+        updated += id to draft
+        val existing = flow.value.firstOrNull { it.id == id }
+        val template = (existing ?: Template(id = id, realmId = 10, name = draft.name, kind = draft.kind))
+            .copy(
+                name = draft.name,
+                description = draft.description,
+                kind = draft.kind,
+                text = draft.text,
+            )
+        flow.value = flow.value.filterNot { it.id == id } + template
+        return Result.success(template)
+    }
+
+    override suspend fun delete(id: Int): Result<Unit> {
+        deleted += id
+        flow.value = flow.value.filterNot { it.id == id }
+        return Result.success(Unit)
+    }
+
+    override suspend fun applyPull(templates: List<TemplateDto>, removedIds: List<Int>) {
+        flow.value = flow.value.filterNot { it.id in removedIds }
+    }
+}
+
+data class FakeDocumentUpload(
+    val uri: Uri,
+    val name: String,
+    val tenantId: Int?,
+    val expiryDate: String?,
+)
+
+class FakeDocumentRepository(initial: List<Document> = emptyList()) : DocumentRepository {
+    private val flow = MutableStateFlow(initial)
+    private var nextId = (initial.maxOfOrNull { it.id } ?: 0) + 1
+    var refreshResult: Result<Unit> = Result.success(Unit)
+    var createResult: Result<Document>? = null
+    var uploadResult: Result<Document>? = null
+    var downloadResult: Result<File>? = null
+    var localFiles: MutableMap<Int, File> = mutableMapOf()
+    var refreshCalls = mutableListOf<Int?>()
+    val createdText = mutableListOf<DocumentDraft>()
+    val uploads = mutableListOf<FakeDocumentUpload>()
+    val deleted = mutableListOf<Int>()
+    val downloads = mutableListOf<Int>()
+
+    override fun observeDocuments(
+        tenantId: Int?,
+        kind: com.deptos.android.domain.model.DocumentKind?,
+        query: String,
+    ): Flow<List<Document>> = flow.map { list ->
+        val trimmed = query.trim()
+        list.filter { tenantId == null || it.tenantId == tenantId }
+            .filter { kind == null || it.kind == kind }
+            .filter {
+                trimmed.isEmpty() ||
+                    it.name.contains(trimmed, ignoreCase = true) ||
+                    it.text.orEmpty().contains(trimmed, ignoreCase = true)
+            }
+    }
+
+    override fun observeAll(): Flow<List<Document>> = flow
+
+    override suspend fun refresh(tenantId: Int?): Result<Unit> {
+        refreshCalls += tenantId
+        return refreshResult
+    }
+
+    override suspend fun createText(draft: DocumentDraft): Result<Document> {
+        createdText += draft
+        val explicit = createResult
+        if (explicit != null && explicit.isFailure) return explicit
+        val document = explicit?.getOrNull() ?: Document(
+            id = nextId++,
+            realmId = 10,
+            tenantId = draft.tenantId,
+            name = draft.name,
+            kind = draft.kind,
+            text = draft.text,
+            expiryDate = draft.expiryDate,
+        )
+        flow.value = flow.value.filterNot { it.id == document.id } + document
+        return Result.success(document)
+    }
+
+    override suspend fun uploadFile(
+        uri: Uri,
+        name: String,
+        tenantId: Int?,
+        expiryDate: String?,
+    ): Result<Document> {
+        uploads += FakeDocumentUpload(uri, name, tenantId, expiryDate)
+        val explicit = uploadResult
+        if (explicit != null && explicit.isFailure) return explicit
+        val document = explicit?.getOrNull() ?: Document(
+            id = nextId++,
+            realmId = 10,
+            tenantId = tenantId,
+            name = name,
+            kind = com.deptos.android.domain.model.DocumentKind.FILE,
+            mimeType = "application/pdf",
+            expiryDate = expiryDate,
+        )
+        flow.value = flow.value.filterNot { it.id == document.id } + document
+        return Result.success(document)
+    }
+
+    override suspend fun update(
+        id: Int,
+        name: String?,
+        expiryDate: String?,
+        text: String?,
+    ): Result<Document> {
+        val existing = flow.value.firstOrNull { it.id == id } ?: return Result.failure(
+            com.deptos.android.core.network.ApiFailure.NotFound(),
+        )
+        val updated = existing.copy(
+            name = name ?: existing.name,
+            expiryDate = expiryDate ?: existing.expiryDate,
+            text = text ?: existing.text,
+        )
+        flow.value = flow.value.filterNot { it.id == id } + updated
+        return Result.success(updated)
+    }
+
+    override suspend fun delete(id: Int): Result<Unit> {
+        deleted += id
+        flow.value = flow.value.filterNot { it.id == id }
+        return Result.success(Unit)
+    }
+
+    override suspend fun download(document: Document): Result<File> {
+        downloads += document.id
+        return downloadResult ?: Result.success(localFile(document))
+    }
+
+    override fun localFile(document: Document): File =
+        localFiles[document.id] ?: File("/tmp/deptos-documents/${document.name}")
+
+    override suspend fun applyPull(
+        documents: List<com.deptos.android.data.remote.dto.DocumentDto>,
+        removedIds: List<Int>,
+    ) {
+        flow.value = flow.value.filterNot { it.id in removedIds }
+    }
+}
+
+class FakePdfRepository : PdfRepository {
+    val rentNotices = mutableListOf<Pair<Tenant, RentDetail>>()
+    val receipts = mutableListOf<Pair<Tenant, RentDetail>>()
+    val summaries = mutableListOf<Pair<Organization, Tenant>>()
+    var result: Result<File>? = null
+
+    override suspend fun rentNotice(
+        organization: Organization,
+        tenant: Tenant,
+        rent: RentDetail,
+    ): Result<File> {
+        rentNotices += tenant to rent
+        return result ?: Result.success(File("/tmp/deptos-pdfs/aviso-renta.pdf"))
+    }
+
+    override suspend fun paymentReceipt(
+        organization: Organization,
+        tenant: Tenant,
+        rent: RentDetail,
+        payment: RentPayment?,
+    ): Result<File> {
+        receipts += tenant to rent
+        return result ?: Result.success(File("/tmp/deptos-pdfs/recibo-pago.pdf"))
+    }
+
+    override suspend fun contractSummary(
+        organization: Organization,
+        tenant: Tenant,
+    ): Result<File> {
+        summaries += organization to tenant
+        return result ?: Result.success(File("/tmp/deptos-pdfs/resumen-contrato.pdf"))
     }
 }

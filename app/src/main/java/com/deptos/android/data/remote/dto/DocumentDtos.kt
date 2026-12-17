@@ -17,3 +17,10 @@ data class DocumentDto(
     @SerialName("created_at") val createdAt: String = "",
     @SerialName("updated_at") val updatedAt: String = "",
 )
+
+@Serializable
+data class DocumentPatchDto(
+    val name: String? = null,
+    @SerialName("expiry_date") val expiryDate: String? = null,
+    val text: String? = null,
+)

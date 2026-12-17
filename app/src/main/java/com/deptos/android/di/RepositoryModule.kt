@@ -1,18 +1,26 @@
 package com.deptos.android.di
 
+import com.deptos.android.core.pdf.PdfGenerator
 import com.deptos.android.core.sync.SyncScheduler
 import com.deptos.android.core.sync.SyncTrigger
 import com.deptos.android.data.repository.DefaultDashboardRepository
+import com.deptos.android.data.repository.DefaultDocumentRepository
+import com.deptos.android.data.repository.DefaultEmailRepository
 import com.deptos.android.data.repository.DefaultExportRepository
 import com.deptos.android.data.repository.DefaultLeaseRepository
 import com.deptos.android.data.repository.DefaultPropertyRepository
 import com.deptos.android.data.repository.DefaultRealmRepository
 import com.deptos.android.data.repository.DefaultRentRepository
 import com.deptos.android.data.repository.DefaultSearchRepository
+import com.deptos.android.data.repository.DefaultTemplateRepository
 import com.deptos.android.data.repository.DefaultTenantRepository
 import com.deptos.android.domain.repository.DashboardRepository
+import com.deptos.android.domain.repository.DocumentRepository
+import com.deptos.android.domain.repository.EmailRepository
 import com.deptos.android.domain.repository.ExportRepository
 import com.deptos.android.domain.repository.LeaseRepository
+import com.deptos.android.domain.repository.PdfRepository
+import com.deptos.android.domain.repository.TemplateRepository
 import com.deptos.android.domain.repository.PropertyRepository
 import com.deptos.android.domain.repository.RealmRepository
 import com.deptos.android.domain.repository.RentRepository
@@ -58,6 +66,22 @@ abstract class RepositoryModule {
     @Binds
     @Singleton
     abstract fun bindExportRepository(impl: DefaultExportRepository): ExportRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindTemplateRepository(impl: DefaultTemplateRepository): TemplateRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindDocumentRepository(impl: DefaultDocumentRepository): DocumentRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindEmailRepository(impl: DefaultEmailRepository): EmailRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindPdfRepository(impl: PdfGenerator): PdfRepository
 
     @Binds
     @Singleton

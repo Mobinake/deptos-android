@@ -44,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -58,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.deptos.android.R
+import com.deptos.android.core.pdf.PdfExportFiles
 import com.deptos.android.domain.model.MoneyFormat
 import com.deptos.android.domain.model.PaymentType
 import com.deptos.android.domain.model.Property
@@ -69,6 +71,8 @@ import com.deptos.android.domain.model.TenantStatus
 import com.deptos.android.domain.model.TenantTerminationResult
 import com.deptos.android.ui.CollapsibleSection
 import com.deptos.android.ui.FormErrorScroller
+import com.deptos.android.feature.emails.SendEmailDialog
+import com.deptos.android.ui.LocalAppSnackbar
 import com.deptos.android.ui.SyncStatusBadge
 import com.deptos.android.ui.label
 import com.deptos.android.ui.messageText
@@ -79,6 +83,8 @@ import java.math.RoundingMode
 fun TenantsScreen(
     viewModel: TenantsViewModel = hiltViewModel(),
     onOpenRents: ((Int) -> Unit)? = null,
+    onOpenDocuments: ((Int?, String?) -> Unit)? = null,
+    onOpenEmails: ((Int?, String?) -> Unit)? = null,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     when {
@@ -117,6 +123,20 @@ fun TenantsScreen(
                 onSubmitTermination = viewModel::submitTermination,
                 onConsumeTerminationResult = viewModel::consumeTerminationResult,
                 onOpenRents = onOpenRents,
+                onOpenDocuments = onOpenDocuments,
+                onOpenEmails = onOpenEmails,
+                onOpenEmailDialog = viewModel::openEmailDialog,
+                onCloseEmailDialog = viewModel::closeEmailDialog,
+                onEmailToChange = viewModel::onEmailToChange,
+                onEmailSubjectChange = viewModel::onEmailSubjectChange,
+                onEmailBodyChange = viewModel::onEmailBodyChange,
+                onEmailKindChange = viewModel::onEmailKindChange,
+                onEmailTemplateSelect = viewModel::onEmailTemplateSelect,
+                onEmailDocumentSelect = viewModel::onEmailDocumentSelect,
+                onSubmitEmail = viewModel::submitEmail,
+                onConsumeEmailSent = viewModel::consumeEmailSent,
+                onGenerateContractSummary = viewModel::generateContractSummary,
+                onConsumeGeneratedPdf = viewModel::consumeGeneratedPdf,
                 onClearError = viewModel::clearError,
             )
         }
@@ -326,11 +346,41 @@ private fun TenantDetailScreen(
     onSubmitTermination: () -> Unit,
     onConsumeTerminationResult: () -> Unit,
     onOpenRents: ((Int) -> Unit)? = null,
+    onOpenDocuments: ((Int?, String?) -> Unit)? = null,
+    onOpenEmails: ((Int?, String?) -> Unit)? = null,
+    onOpenEmailDialog: (Tenant) -> Unit,
+    onCloseEmailDialog: () -> Unit,
+    onEmailToChange: (String) -> Unit,
+    onEmailSubjectChange: (String) -> Unit,
+    onEmailBodyChange: (String) -> Unit,
+    onEmailKindChange: (com.deptos.android.domain.model.EmailKind) -> Unit,
+    onEmailTemplateSelect: (Int?) -> Unit,
+    onEmailDocumentSelect: (Int?) -> Unit,
+    onSubmitEmail: (Tenant) -> Unit,
+    onConsumeEmailSent: () -> Unit,
+    onGenerateContractSummary: () -> Unit,
+    onConsumeGeneratedPdf: () -> Unit,
     onClearError: () -> Unit,
 ) {
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     var depositDialogVisible by rememberSaveable { mutableStateOf(false) }
     val tenant = state.detail
+    val context = LocalContext.current
+    val snackbar = LocalAppSnackbar.current
+    val shareFailedMessage = stringResource(R.string.pdf_share_failed)
+    val emailSentMessage = stringResource(R.string.emails_sent_ok)
+    LaunchedEffect(state.generatedPdf) {
+        state.generatedPdf?.let { file ->
+            if (!PdfExportFiles.share(context, file)) snackbar?.showSnackbar(shareFailedMessage)
+            onConsumeGeneratedPdf()
+        }
+    }
+    LaunchedEffect(state.emailSent) {
+        if (state.emailSent) {
+            snackbar?.showSnackbar(emailSentMessage)
+            onConsumeEmailSent()
+        }
+    }
     LaunchedEffect(state.depositSaved) {
         if (state.depositSaved) {
             depositDialogVisible = false
@@ -427,6 +477,24 @@ private fun TenantDetailScreen(
             if (tenantServerId != null && onOpenRents != null) {
                 OutlinedButton(onClick = { onOpenRents(tenantServerId) }) {
                     Text(stringResource(R.string.tenant_view_rents))
+                }
+            }
+            if (tenantServerId != null && onOpenDocuments != null) {
+                OutlinedButton(onClick = { onOpenDocuments(tenantServerId, tenant.name) }) {
+                    Text(stringResource(R.string.tenant_open_documents))
+                }
+            }
+            if (tenantServerId != null && onOpenEmails != null) {
+                OutlinedButton(onClick = { onOpenEmails(tenantServerId, tenant.name) }) {
+                    Text(stringResource(R.string.tenant_open_emails))
+                }
+            }
+            OutlinedButton(onClick = onGenerateContractSummary) {
+                Text(stringResource(R.string.tenant_generate_contract_summary))
+            }
+            if (state.canWriteDocuments) {
+                OutlinedButton(onClick = { onOpenEmailDialog(tenant) }) {
+                    Text(stringResource(R.string.tenant_send_email))
                 }
             }
             SectionTitle(stringResource(R.string.tenant_section_contacts))
@@ -671,6 +739,28 @@ private fun TenantDetailScreen(
             result = result,
             currencySymbol = state.currencySymbol,
             onDismiss = onConsumeTerminationResult,
+        )
+    }
+    if (state.emailDialogVisible && tenant != null) {
+        SendEmailDialog(
+            toEmail = state.emailTo,
+            subject = state.emailSubject,
+            body = state.emailBody,
+            kind = state.emailKind,
+            templates = state.templates,
+            documents = state.documents.filter { it.tenantId == null || it.tenantId == tenant.serverId },
+            selectedTemplateId = state.emailTemplateId,
+            selectedDocumentId = state.emailDocumentId,
+            sending = state.emailSending,
+            error = state.error?.messageText(),
+            onToChange = onEmailToChange,
+            onSubjectChange = onEmailSubjectChange,
+            onBodyChange = onEmailBodyChange,
+            onKindChange = onEmailKindChange,
+            onTemplateSelect = onEmailTemplateSelect,
+            onDocumentSelect = onEmailDocumentSelect,
+            onSubmit = { onSubmitEmail(tenant) },
+            onDismiss = onCloseEmailDialog,
         )
     }
 }

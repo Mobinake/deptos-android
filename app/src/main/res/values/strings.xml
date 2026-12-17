@@ -618,4 +618,85 @@
     <string name="tenant_terminate_preview_invalid_date">Ingresá una fecha válida para ver los períodos futuros.</string>
     <string name="tenant_terminate_preview_rent_note">El saldo final de alquileres se recalcula al confirmar.</string>
 
+    <string name="documents_title">Documentos</string>
+    <string name="documents_title_tenant">Documentos de %1$s</string>
+    <string name="documents_search">Buscar documentos</string>
+    <string name="documents_filter_all">Todos</string>
+    <string name="documents_refresh">Actualizar</string>
+    <string name="documents_new">Nuevo documento</string>
+    <string name="documents_empty">Todavía no hay documentos.</string>
+    <string name="documents_kind_text">Texto</string>
+    <string name="documents_kind_file">Archivo</string>
+    <string name="documents_expiry_short">Vence %1$s</string>
+    <string name="documents_open">Abrir</string>
+    <string name="documents_share">Compartir</string>
+    <string name="documents_send_email">Enviar por correo</string>
+    <string name="documents_delete">Eliminar</string>
+    <string name="documents_delete_confirm">¿Eliminar este documento?</string>
+    <string name="documents_delete_confirm_button">Eliminar</string>
+    <string name="documents_dismiss">Cerrar</string>
+    <string name="documents_create_title">Nuevo documento</string>
+    <string name="documents_name">Nombre</string>
+    <string name="documents_text_label">Texto</string>
+    <string name="documents_no_file">Sin archivo seleccionado</string>
+    <string name="documents_pick_image">Elegir imagen</string>
+    <string name="documents_pick_file">Elegir archivo</string>
+    <string name="documents_expiry">Vencimiento (AAAA-MM-DD)</string>
+    <string name="documents_save">Guardar</string>
+    <string name="documents_email_title">Enviar documento por correo</string>
+    <string name="documents_open_failed">No hay una aplicación para abrir el documento.</string>
+    <string name="documents_share_failed">No hay una aplicación para compartir el documento.</string>
+
+    <string name="templates_title">Plantillas</string>
+    <string name="templates_search">Buscar plantillas</string>
+    <string name="templates_new">Nueva plantilla</string>
+    <string name="templates_empty">Todavía no hay plantillas.</string>
+    <string name="templates_kind_text">Texto</string>
+    <string name="templates_kind_file_descriptor">Descriptor de archivo</string>
+    <string name="templates_edit">Editar</string>
+    <string name="templates_delete">Eliminar</string>
+    <string name="templates_delete_confirm">¿Eliminar esta plantilla?</string>
+    <string name="templates_create_title">Nueva plantilla</string>
+    <string name="templates_edit_title">Editar plantilla</string>
+    <string name="templates_description">Descripción</string>
+    <string name="templates_text">Texto de la plantilla</string>
+
+    <string name="emails_title">Historial de correos</string>
+    <string name="emails_title_tenant">Correos de %1$s</string>
+    <string name="emails_empty">Todavía no se enviaron correos.</string>
+    <string name="emails_to">Destinatario</string>
+    <string name="emails_subject">Asunto</string>
+    <string name="emails_body">Mensaje</string>
+    <string name="emails_kind_rent_notice">Aviso de renta</string>
+    <string name="emails_kind_receipt">Recibo de pago</string>
+    <string name="emails_kind_test">Prueba</string>
+    <string name="emails_status_sent">Enviado</string>
+    <string name="emails_status_failed">Fallido</string>
+    <string name="emails_send">Enviar</string>
+    <string name="emails_sent_ok">Correo enviado.</string>
+    <string name="emails_dialog_title">Enviar correo</string>
+    <string name="emails_attach_template">Plantilla (opcional)</string>
+    <string name="emails_attach_document">Documento (opcional)</string>
+    <string name="emails_attach_none">Ninguno</string>
+
+    <string name="settings_smtp_title">Correo (SMTP)</string>
+    <string name="settings_smtp_body">Enviá un correo de prueba para verificar la configuración SMTP de la organización.</string>
+    <string name="settings_smtp_to">Correo de prueba (opcional)</string>
+    <string name="settings_smtp_sent">Correo de prueba enviado.</string>
+    <string name="settings_smtp_test">Probar envío SMTP</string>
+    <string name="settings_documents_title">Documentos y correos</string>
+    <string name="settings_documents_body">Administrá plantillas y revisá el historial de correos enviados.</string>
+    <string name="settings_open_templates">Plantillas</string>
+    <string name="settings_open_emails">Historial de correos</string>
+
+    <string name="tenant_open_documents">Documentos</string>
+    <string name="tenant_open_emails">Historial de correos</string>
+    <string name="tenant_generate_contract_summary">Resumen de contrato (PDF)</string>
+    <string name="tenant_send_email">Enviar por correo</string>
+
+    <string name="rent_pdf_notice">Aviso de renta (PDF)</string>
+    <string name="rent_pdf_receipt">Recibo de pago (PDF)</string>
+    <string name="rent_whatsapp_reminder">Recordatorio por WhatsApp</string>
+    <string name="pdf_share_failed">No hay una aplicación para compartir el PDF.</string>
+    <string name="whatsapp_unavailable">No se encontró WhatsApp en el dispositivo.</string>
 </resources>

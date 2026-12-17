@@ -14,3 +14,19 @@ data class TemplateDto(
     @SerialName("created_at") val createdAt: String = "",
     @SerialName("updated_at") val updatedAt: String = "",
 )
+
+@Serializable
+data class TemplateCreateDto(
+    val name: String,
+    val description: String? = null,
+    val kind: String = "text",
+    val text: String? = null,
+)
+
+@Serializable
+data class TemplatePatchDto(
+    val name: String? = null,
+    val description: String? = null,
+    val kind: String? = null,
+    val text: String? = null,
+)

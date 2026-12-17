@@ -16,8 +16,10 @@ import com.deptos.android.domain.model.RentStatus
 import com.deptos.android.domain.model.UserAccount
 import com.deptos.android.testing.FakeAuthGateway
 import com.deptos.android.testing.FakeNetworkMonitor
+import com.deptos.android.testing.FakePdfRepository
 import com.deptos.android.testing.FakeRealmRepository
 import com.deptos.android.testing.FakeRentRepository
+import com.deptos.android.testing.FakeTenantRepository
 import com.deptos.android.testing.MemoryRentFilterStorage
 import com.deptos.android.testing.collaboratorUser
 import com.deptos.android.testing.ownerUser
@@ -65,6 +67,8 @@ class RentsViewModelTest {
     ): RentsViewModel = RentsViewModel(
         repository = repository,
         realmRepository = realmRepository,
+        pdfRepository = FakePdfRepository(),
+        tenantRepository = FakeTenantRepository(),
         rentFilterStorage = filterStorage,
         networkMonitor = networkMonitor,
         auth = FakeAuthGateway(initialState = sessionState),

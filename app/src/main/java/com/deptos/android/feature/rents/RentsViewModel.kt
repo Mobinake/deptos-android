@@ -8,6 +8,7 @@ import com.deptos.android.core.network.ApiFailure
 import com.deptos.android.core.network.NetworkMonitor
 import com.deptos.android.core.session.AuthGateway
 import com.deptos.android.core.session.SessionState
+import com.deptos.android.core.share.WhatsAppLink
 import com.deptos.android.data.repository.DefaultRentRepository
 import com.deptos.android.domain.model.MoneyFormat
 import com.deptos.android.domain.model.Organization
@@ -21,9 +22,13 @@ import com.deptos.android.domain.model.RentMonthTotals
 import com.deptos.android.domain.model.RentPaymentDraft
 import com.deptos.android.domain.model.RentStatus
 import com.deptos.android.domain.model.RentSummary
+import com.deptos.android.domain.model.Tenant
+import com.deptos.android.domain.repository.PdfRepository
 import com.deptos.android.domain.repository.RealmRepository
 import com.deptos.android.domain.repository.RentRepository
+import com.deptos.android.domain.repository.TenantRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.io.File
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -34,6 +39,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
@@ -76,6 +82,10 @@ data class RentsUiState(
     val totals: RentMonthTotals = RentMonthTotals.fromItems(emptyList()),
     val currencySymbol: String = Organization.DEFAULT_CURRENCY_SYMBOL,
     val currencyCode: String = Organization.DEFAULT_CURRENCY,
+    val organization: Organization? = null,
+    val tenant: Tenant? = null,
+    val generatedPdf: File? = null,
+    val whatsAppUrl: String? = null,
     val canWrite: Boolean = false,
     val isOnline: Boolean = true,
     val selectedTenantId: Int? = null,
@@ -131,6 +141,8 @@ data class RentsUiState(
 class RentsViewModel @Inject constructor(
     private val repository: RentRepository,
     private val realmRepository: RealmRepository,
+    private val pdfRepository: PdfRepository,
+    private val tenantRepository: TenantRepository,
     private val rentFilterStorage: RentFilterStorage,
     private val networkMonitor: NetworkMonitor,
     private val auth: AuthGateway,
@@ -194,6 +206,7 @@ class RentsViewModel @Inject constructor(
             savedStateHandle[SELECTED_TERM_KEY] = restoredSelectedTerm
             observeDetail(restoredSelectedTenant, restoredSelectedTerm)
             refreshDetail(restoredSelectedTenant, restoredSelectedTerm)
+            loadTenantForActions(restoredSelectedTenant)
         }
         viewModelScope.launch {
             auth.state.collect { state ->
@@ -211,7 +224,7 @@ class RentsViewModel @Inject constructor(
                     ?: Organization.DEFAULT_CURRENCY_SYMBOL
                 val code = org?.currency?.takeIf { it.isNotBlank() }
                     ?: Organization.DEFAULT_CURRENCY
-                _uiState.update { it.copy(currencySymbol = symbol, currencyCode = code) }
+                _uiState.update { it.copy(currencySymbol = symbol, currencyCode = code, organization = org) }
             }
         }
         viewModelScope.launch {
@@ -312,6 +325,9 @@ class RentsViewModel @Inject constructor(
                 selectedTenantId = tenantId,
                 selectedTerm = term,
                 detail = null,
+                tenant = null,
+                generatedPdf = null,
+                whatsAppUrl = null,
                 paymentSaved = false,
                 adjustmentsSaved = false,
                 error = null,
@@ -319,6 +335,77 @@ class RentsViewModel @Inject constructor(
         }
         observeDetail(tenantId, term)
         refreshDetail(tenantId, term)
+        loadTenantForActions(tenantId)
+    }
+
+    private fun loadTenantForActions(tenantId: Int) {
+        viewModelScope.launch {
+            val localId = tenantRepository.findLocalIdByServerId(tenantId) ?: return@launch
+            val tenant = tenantRepository.observeTenant(localId).first() ?: return@launch
+            if (_uiState.value.selectedTenantId == tenantId) {
+                _uiState.update { it.copy(tenant = tenant) }
+            }
+        }
+    }
+
+    fun generateRentNotice() {
+        val state = _uiState.value
+        val organization = state.organization
+        val tenant = state.tenant
+        val detail = state.detail
+        if (organization == null || tenant == null || detail == null) {
+            _uiState.update { it.copy(error = ApiFailure.Validation("No se pudo generar el PDF: faltan datos.")) }
+            return
+        }
+        viewModelScope.launch {
+            pdfRepository.rentNotice(organization, tenant, detail)
+                .onSuccess { file -> _uiState.update { it.copy(generatedPdf = file, error = null) } }
+                .onFailure { failure -> _uiState.update { it.copy(error = failure as? ApiFailure) } }
+        }
+    }
+
+    fun generatePaymentReceipt() {
+        val state = _uiState.value
+        val organization = state.organization
+        val tenant = state.tenant
+        val detail = state.detail
+        if (organization == null || tenant == null || detail == null) {
+            _uiState.update { it.copy(error = ApiFailure.Validation("No se pudo generar el PDF: faltan datos.")) }
+            return
+        }
+        viewModelScope.launch {
+            pdfRepository.paymentReceipt(organization, tenant, detail, detail.payments.lastOrNull())
+                .onSuccess { file -> _uiState.update { it.copy(generatedPdf = file, error = null) } }
+                .onFailure { failure -> _uiState.update { it.copy(error = failure as? ApiFailure) } }
+        }
+    }
+
+    fun consumeGeneratedPdf() {
+        _uiState.update { it.copy(generatedPdf = null) }
+    }
+
+    fun openWhatsAppReminder() {
+        val state = _uiState.value
+        val detail = state.detail ?: return
+        val tenant = state.tenant ?: return
+        val phone = tenant.contacts.asSequence()
+            .flatMap { listOfNotNull(it.phone1, it.phone2) }
+            .firstOrNull { it.isNotBlank() }
+        val symbol = state.currencySymbol
+        val message = "Hola ${tenant.name}, te recordamos el alquiler del período " +
+            "${detail.periodStart} al ${detail.periodEnd}: total " +
+            "${MoneyFormat.format(detail.total.grandTotal, symbol)}, saldo pendiente " +
+            "${MoneyFormat.format(detail.total.remaining, symbol)}. Vence el ${detail.dueDate}."
+        val url = WhatsAppLink.buildUrl(phone, message)
+        if (url == null) {
+            _uiState.update { it.copy(error = ApiFailure.Validation("El inquilino no tiene teléfono para WhatsApp.")) }
+            return
+        }
+        _uiState.update { it.copy(whatsAppUrl = url, error = null) }
+    }
+
+    fun consumeWhatsAppUrl() {
+        _uiState.update { it.copy(whatsAppUrl = null) }
     }
 
     fun closeDetail() {
@@ -338,6 +425,9 @@ class RentsViewModel @Inject constructor(
                 selectedTenantId = null,
                 selectedTerm = null,
                 detail = null,
+                tenant = null,
+                generatedPdf = null,
+                whatsAppUrl = null,
                 paymentDialogVisible = false,
                 paymentSaved = false,
                 paymentAmountError = false,

@@ -1,6 +1,11 @@
 package com.deptos.android.feature.shell
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.List
@@ -26,25 +31,32 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
 import com.deptos.android.R
 import com.deptos.android.domain.model.Permissions
 import com.deptos.android.domain.model.UserAccount
@@ -54,6 +66,8 @@ import com.deptos.android.domain.navigation.visibleSections
 import com.deptos.android.feature.access.AccessScreen
 import com.deptos.android.feature.activity.ActivityScreen
 import com.deptos.android.feature.dashboard.DashboardScreen
+import com.deptos.android.feature.documents.DocumentsScreen
+import com.deptos.android.feature.emails.EmailsScreen
 import com.deptos.android.feature.help.HelpScreen
 import com.deptos.android.feature.help.HelpStep
 import com.deptos.android.feature.leases.LeasesScreen
@@ -63,7 +77,9 @@ import com.deptos.android.feature.rents.RentsScreen
 import com.deptos.android.feature.search.SearchScreen
 import com.deptos.android.feature.tenants.TenantsScreen
 import com.deptos.android.feature.settings.SettingsScreen
+import com.deptos.android.feature.templates.TemplatesScreen
 import com.deptos.android.ui.ForbiddenScreen
+import com.deptos.android.ui.LocalAppSnackbar
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -72,6 +88,20 @@ fun MainShell(user: UserAccount) {
     val navController = rememberNavController()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { }
+    LaunchedEffect(user.id) {
+        if (
+            Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
     val sections = remember(user) { visibleSections(user) }
     val initialSection = remember(user) { startSection(user) }
     val coreSections = remember(user) { CORE_SECTIONS.filter { it.isVisibleFor(user) } }
@@ -126,6 +156,7 @@ fun MainShell(user: UserAccount) {
         },
     ) {
         Scaffold(
+            snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
                 TopAppBar(
                     title = { Text(stringResource(titleRes)) },
@@ -188,6 +219,7 @@ fun MainShell(user: UserAccount) {
                 }
             },
         ) { innerPadding ->
+            CompositionLocalProvider(LocalAppSnackbar provides snackbarHostState) {
             NavHost(
                 navController = navController,
                 startDestination = initialSection.route(),
@@ -215,6 +247,24 @@ fun MainShell(user: UserAccount) {
                                     navController.navigate(RentsRoute(tenantId = tenantServerId)) {
                                         launchSingleTop = true
                                     }
+                                }
+                            } else {
+                                null
+                            },
+                            onOpenDocuments = if (user.hasPermission(Permissions.DOCUMENT_VIEW)) {
+                                { tenantServerId, tenantName ->
+                                    navController.navigate(
+                                        DocumentsRoute(tenantServerId = tenantServerId, tenantName = tenantName),
+                                    ) { launchSingleTop = true }
+                                }
+                            } else {
+                                null
+                            },
+                            onOpenEmails = if (user.hasPermission(Permissions.DOCUMENT_VIEW)) {
+                                { tenantServerId, tenantName ->
+                                    navController.navigate(
+                                        EmailsRoute(tenantId = tenantServerId, tenantName = tenantName),
+                                    ) { launchSingleTop = true }
                                 }
                             } else {
                                 null
@@ -335,11 +385,43 @@ fun MainShell(user: UserAccount) {
                         onOpenOrganization = { navController.navigate(OrganizationRoute) { launchSingleTop = true } },
                         onOpenAccess = { navController.navigate(AccessRoute) { launchSingleTop = true } },
                         onOpenHelp = { navController.navigate(HelpRoute) { launchSingleTop = true } },
+                        onOpenTemplates = { navController.navigate(TemplatesRoute) { launchSingleTop = true } },
+                        onOpenEmails = { navController.navigate(EmailsRoute()) { launchSingleTop = true } },
                     )
+                }
+                composable<DocumentsRoute> { backStackEntry ->
+                    if (user.hasPermission(Permissions.DOCUMENT_VIEW)) {
+                        val route = backStackEntry.toRoute<DocumentsRoute>()
+                        DocumentsScreen(
+                            tenantServerId = route.tenantServerId,
+                            tenantName = route.tenantName,
+                        )
+                    } else {
+                        ForbiddenScreen()
+                    }
+                }
+                composable<TemplatesRoute> {
+                    if (user.hasPermission(Permissions.DOCUMENT_VIEW)) {
+                        TemplatesScreen()
+                    } else {
+                        ForbiddenScreen()
+                    }
+                }
+                composable<EmailsRoute> { backStackEntry ->
+                    if (user.hasPermission(Permissions.DOCUMENT_VIEW)) {
+                        val route = backStackEntry.toRoute<EmailsRoute>()
+                        EmailsScreen(
+                            tenantId = route.tenantId,
+                            tenantName = route.tenantName,
+                        )
+                    } else {
+                        ForbiddenScreen()
+                    }
                 }
                 composable<HelpRoute> {
                     HelpScreen()
                 }
+            }
             }
         }
     }
@@ -380,6 +462,9 @@ private fun NavBackStackEntry?.currentSection(): NavSection {
         entry.destination.hasRoute<SearchRoute>() -> NavSection.SEARCH
         entry.destination.hasRoute<OrganizationRoute>() -> NavSection.ORGANIZATION
         entry.destination.hasRoute<AccessRoute>() -> NavSection.ACCESS
+        entry.destination.hasRoute<DocumentsRoute>() -> NavSection.TENANTS
+        entry.destination.hasRoute<TemplatesRoute>() -> NavSection.SETTINGS
+        entry.destination.hasRoute<EmailsRoute>() -> NavSection.SETTINGS
         else -> NavSection.SETTINGS
     }
 }

@@ -11,6 +11,7 @@ import com.deptos.android.core.session.SessionState
 import com.deptos.android.domain.model.Organization
 import com.deptos.android.domain.model.Permissions
 import com.deptos.android.domain.model.UserAccount
+import com.deptos.android.domain.repository.EmailRepository
 import com.deptos.android.domain.repository.RealmRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -26,6 +27,11 @@ data class SettingsUiState(
     val organizationError: ApiFailure? = null,
     val canManageRealm: Boolean = false,
     val canManageMembers: Boolean = false,
+    val canViewDocuments: Boolean = false,
+    val smtpToEmail: String = "",
+    val smtpTesting: Boolean = false,
+    val smtpSent: Boolean = false,
+    val smtpError: ApiFailure? = null,
     val currentPassword: String = "",
     val newPassword: String = "",
     val repeatPassword: String = "",
@@ -44,6 +50,7 @@ data class SettingsUiState(
 class SettingsViewModel @Inject constructor(
     private val auth: AuthGateway,
     private val realmRepository: RealmRepository,
+    private val emailRepository: EmailRepository,
     private val serverUrlStore: ServerUrlStorage,
     private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
@@ -52,6 +59,7 @@ class SettingsViewModel @Inject constructor(
             user = currentUser(),
             canManageRealm = currentUser()?.hasPermission(Permissions.REALM_MANAGE) == true,
             canManageMembers = currentUser()?.hasPermission(Permissions.REALM_MANAGE_MEMBERS) == true,
+            canViewDocuments = currentUser()?.hasPermission(Permissions.DOCUMENT_VIEW) == true,
             serverUrl = savedStateHandle.get<String>(SERVER_URL_KEY) ?: BuildConfig.DEPTOS_BASE_URL,
         ),
     )
@@ -152,6 +160,25 @@ class SettingsViewModel @Inject constructor(
                     serverUrlSaved = applied,
                 )
             }
+        }
+    }
+
+    fun onSmtpToEmailChange(value: String) {
+        _uiState.update { it.copy(smtpToEmail = value, smtpError = null, smtpSent = false) }
+    }
+
+    fun testSmtp() {
+        val current = _uiState.value
+        if (!current.canManageRealm || current.smtpTesting) return
+        _uiState.update { it.copy(smtpTesting = true, smtpError = null, smtpSent = false) }
+        viewModelScope.launch {
+            emailRepository.testSmtp(current.smtpToEmail.trim().ifEmpty { null })
+                .onSuccess { _uiState.update { it.copy(smtpTesting = false, smtpSent = true) } }
+                .onFailure { failure ->
+                    _uiState.update {
+                        it.copy(smtpTesting = false, smtpSent = false, smtpError = failure as? ApiFailure)
+                    }
+                }
         }
     }
 

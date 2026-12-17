@@ -34,15 +34,26 @@ import com.deptos.android.data.remote.dto.TenantTerminationResponseDto
 import com.deptos.android.data.remote.dto.TenantWriteDto
 import com.deptos.android.data.remote.dto.TodoListDto
 import com.deptos.android.data.remote.dto.TokenResponseDto
+import com.deptos.android.data.remote.dto.DocumentDto
+import com.deptos.android.data.remote.dto.EmailLogDto
+import com.deptos.android.data.remote.dto.EmailSendDto
+import com.deptos.android.data.remote.dto.SmtpTestRequestDto
+import com.deptos.android.data.remote.dto.SmtpTestResponseDto
+import com.deptos.android.data.remote.dto.TemplateCreateDto
+import com.deptos.android.data.remote.dto.TemplateDto
 import kotlinx.serialization.json.JsonElement
+import okhttp3.MultipartBody
+import okhttp3.RequestBody
 import okhttp3.ResponseBody
 import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.Header
+import retrofit2.http.Multipart
 import retrofit2.http.PATCH
 import retrofit2.http.POST
+import retrofit2.http.Part
 import retrofit2.http.Path
 import retrofit2.http.Query
 import retrofit2.http.Streaming
@@ -245,4 +256,78 @@ interface DeptosApi {
 
     @POST("api/v1/sync/pull")
     suspend fun syncPull(@Body body: SyncPullRequestDto): SyncPullResponseDto
+
+    @GET("api/v1/templates")
+    suspend fun templates(
+        @Query("limit") limit: Int = 200,
+        @Query("offset") offset: Int = 0,
+        @Query("q") q: String? = null,
+        @Query("kind") kind: String? = null,
+        @Query("updated_since") updatedSince: String? = null,
+    ): PageDto<TemplateDto>
+
+    @POST("api/v1/templates")
+    suspend fun createTemplate(
+        @Header("Idempotency-Key") idempotencyKey: String,
+        @Body body: TemplateCreateDto,
+    ): TemplateDto
+
+    @PATCH("api/v1/templates/{id}")
+    suspend fun updateTemplate(
+        @Path("id") id: Int,
+        @Body body: JsonElement,
+    ): TemplateDto
+
+    @DELETE("api/v1/templates/{id}")
+    suspend fun deleteTemplate(@Path("id") id: Int)
+
+    @GET("api/v1/documents")
+    suspend fun documents(
+        @Query("limit") limit: Int = 200,
+        @Query("offset") offset: Int = 0,
+        @Query("tenant_id") tenantId: Int? = null,
+        @Query("kind") kind: String? = null,
+        @Query("q") q: String? = null,
+        @Query("updated_since") updatedSince: String? = null,
+    ): PageDto<DocumentDto>
+
+    @Multipart
+    @POST("api/v1/documents")
+    suspend fun uploadDocument(
+        @Part("name") name: RequestBody,
+        @Part("kind") kind: RequestBody,
+        @Part("tenant_id") tenantId: RequestBody? = null,
+        @Part("text") text: RequestBody? = null,
+        @Part("expiry_date") expiryDate: RequestBody? = null,
+        @Part file: MultipartBody.Part? = null,
+    ): DocumentDto
+
+    @GET("api/v1/documents/{id}")
+    suspend fun document(@Path("id") id: Int): DocumentDto
+
+    @Streaming
+    @GET("api/v1/documents/{id}/download")
+    suspend fun downloadDocument(@Path("id") id: Int): ResponseBody
+
+    @PATCH("api/v1/documents/{id}")
+    suspend fun updateDocument(
+        @Path("id") id: Int,
+        @Body body: JsonElement,
+    ): DocumentDto
+
+    @DELETE("api/v1/documents/{id}")
+    suspend fun deleteDocument(@Path("id") id: Int)
+
+    @POST("api/v1/emails/send")
+    suspend fun sendEmail(@Body body: EmailSendDto): EmailLogDto
+
+    @GET("api/v1/emails")
+    suspend fun emails(
+        @Query("limit") limit: Int = 200,
+        @Query("offset") offset: Int = 0,
+        @Query("tenant_id") tenantId: Int? = null,
+    ): PageDto<EmailLogDto>
+
+    @POST("api/v1/realm/test-smtp")
+    suspend fun testSmtp(@Body body: SmtpTestRequestDto): SmtpTestResponseDto
 }

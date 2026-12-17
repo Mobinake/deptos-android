@@ -12,10 +12,14 @@ import com.deptos.android.domain.model.SecurityDepositKind
 import com.deptos.android.domain.model.SyncStatus
 import com.deptos.android.domain.model.TenantStatus
 import com.deptos.android.testing.FakeAuthGateway
+import com.deptos.android.testing.FakeDocumentRepository
+import com.deptos.android.testing.FakeEmailRepository
 import com.deptos.android.testing.FakeLeaseRepository
 import com.deptos.android.testing.FakeNetworkMonitor
+import com.deptos.android.testing.FakePdfRepository
 import com.deptos.android.testing.FakePropertyRepository
 import com.deptos.android.testing.FakeRealmRepository
+import com.deptos.android.testing.FakeTemplateRepository
 import com.deptos.android.testing.FakeTenantRepository
 import com.deptos.android.testing.collaboratorUser
 import com.deptos.android.testing.ownerUser
@@ -64,6 +68,10 @@ class TenantsViewModelTest {
         leaseRepository = FakeLeaseRepository(listOf(sampleLease(serverId = 3, name = "Mensual"))),
         propertyRepository = FakePropertyRepository(listOf(sampleProperty(serverId = 5, name = "Depto Centro"))),
         realmRepository = realmRepository,
+        pdfRepository = FakePdfRepository(),
+        emailRepository = FakeEmailRepository(),
+        templateRepository = FakeTemplateRepository(),
+        documentRepository = FakeDocumentRepository(),
         networkMonitor = networkMonitor,
         auth = gateway ?: FakeAuthGateway(initialState = state),
         savedStateHandle = handle,
