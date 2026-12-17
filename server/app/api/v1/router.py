@@ -1,7 +1,9 @@
 from fastapi import APIRouter
 
 from app.api.v1 import (
+    accounting,
     auth,
+    csv,
     dashboard,
     leases,
     meta,
@@ -24,5 +26,7 @@ api_v1_router.include_router(tenants.router)
 api_v1_router.include_router(rents.router)
 api_v1_router.include_router(search.router)
 api_v1_router.include_router(dashboard.router)
+api_v1_router.include_router(accounting.router)
+api_v1_router.include_router(csv.router)
 api_v1_router.include_router(sync.router)
 api_v1_router.include_router(todos.router)
