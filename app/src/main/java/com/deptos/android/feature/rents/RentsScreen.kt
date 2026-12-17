@@ -71,6 +71,7 @@ import com.deptos.android.domain.model.RentStatus
 import com.deptos.android.domain.model.RentSummary
 import com.deptos.android.ui.DatePickerField
 import com.deptos.android.ui.LocalAppSnackbar
+import com.deptos.android.ui.OfflineNoticeBanner
 import com.deptos.android.ui.label
 import com.deptos.android.ui.messageText
 import java.math.BigDecimal
@@ -542,6 +543,13 @@ private fun RentSummaryCard(
                     }
                 }
             }
+            if (canWrite && !isOnline && rent.remaining > BigDecimal.ZERO) {
+                Text(
+                    text = stringResource(R.string.offline_control_requires_connection),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }
@@ -613,6 +621,8 @@ private fun RentDetailScreen(
     val snackbar = LocalAppSnackbar.current
     val pdfShareFailed = stringResource(R.string.pdf_share_failed)
     val whatsAppUnavailable = stringResource(R.string.whatsapp_unavailable)
+    val paymentSavedMessage = stringResource(R.string.rent_payment_saved)
+    val adjustmentsSavedMessage = stringResource(R.string.rent_adjustments_saved)
     LaunchedEffect(state.generatedPdf) {
         state.generatedPdf?.let { file ->
             if (!PdfExportFiles.share(context, file)) snackbar?.showSnackbar(pdfShareFailed)
@@ -627,11 +637,13 @@ private fun RentDetailScreen(
     }
     LaunchedEffect(state.paymentSaved) {
         if (state.paymentSaved) {
+            snackbar?.showSnackbar(paymentSavedMessage)
             onConsumeSaved()
         }
     }
     LaunchedEffect(state.adjustmentsSaved) {
         if (state.adjustmentsSaved) {
+            snackbar?.showSnackbar(adjustmentsSavedMessage)
             onConsumeAdjustmentsSaved()
         }
     }
@@ -820,6 +832,13 @@ private fun RentDetailScreen(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(stringResource(R.string.rent_edit_adjustments))
+                    }
+                    if (!state.isOnline) {
+                        Text(
+                            text = stringResource(R.string.rent_online_controls_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
                 Row(
@@ -1048,23 +1067,6 @@ private fun BreakdownRow(
             text = amount,
             style = MaterialTheme.typography.bodySmall,
             fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal,
-        )
-    }
-}
-
-@Composable
-private fun OfflineNoticeBanner(text: String) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-    ) {
-        Text(
-            text = text,
-            color = MaterialTheme.colorScheme.onErrorContainer,
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier
-                .padding(12.dp)
-                .semantics { liveRegion = LiveRegionMode.Polite },
         )
     }
 }

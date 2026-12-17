@@ -25,7 +25,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -84,6 +83,7 @@ import com.deptos.android.ui.DatePickerField
 import com.deptos.android.ui.FormErrorScroller
 import com.deptos.android.feature.emails.SendEmailDialog
 import com.deptos.android.ui.LocalAppSnackbar
+import com.deptos.android.ui.OfflineNoticeBanner
 import com.deptos.android.ui.SyncStatusBadge
 import com.deptos.android.ui.copyActions
 import com.deptos.android.ui.emailActions
@@ -104,6 +104,42 @@ fun TenantsScreen(
     onOpenProperties: (() -> Unit)? = null,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val snackbar = LocalAppSnackbar.current
+    val savedMessage = stringResource(R.string.tenant_saved)
+    val deletedMessage = stringResource(R.string.tenant_deleted)
+    val renewedMessage = stringResource(R.string.tenant_renewed)
+    val depositSavedMessage = stringResource(R.string.tenant_deposit_saved)
+    val terminatedMessage = stringResource(R.string.tenant_terminated_ok)
+    LaunchedEffect(state.saved) {
+        if (state.saved) {
+            snackbar?.showSnackbar(savedMessage)
+            viewModel.consumeSaved()
+        }
+    }
+    LaunchedEffect(state.deleted) {
+        if (state.deleted) {
+            snackbar?.showSnackbar(deletedMessage)
+            viewModel.consumeDeleted()
+        }
+    }
+    LaunchedEffect(state.renewed) {
+        if (state.renewed) {
+            snackbar?.showSnackbar(renewedMessage)
+            viewModel.consumeRenewed()
+        }
+    }
+    LaunchedEffect(state.depositSaved) {
+        if (state.depositSaved) {
+            snackbar?.showSnackbar(depositSavedMessage)
+            viewModel.consumeDepositSaved()
+        }
+    }
+    LaunchedEffect(state.terminated) {
+        if (state.terminated) {
+            snackbar?.showSnackbar(terminatedMessage)
+            viewModel.consumeTerminated()
+        }
+    }
     when {
         state.formVisible -> {
             TenantFormScreen(
@@ -126,11 +162,11 @@ fun TenantsScreen(
                 onEdit = viewModel::openEditForm,
                 onDelete = viewModel::deleteTenant,
                 onRetry = viewModel::retryConflict,
+                onDiscard = viewModel::discardLocalChange,
                 onRequestRenew = viewModel::requestRenew,
                 onConfirmRenew = viewModel::confirmRenew,
                 onCancelRenew = viewModel::cancelRenew,
                 onAddDeposit = viewModel::addDeposit,
-                onDepositSaved = viewModel::consumeDepositSaved,
                 onOpenTerminateDialog = viewModel::openTerminateDialog,
                 onCloseTerminateDialog = viewModel::closeTerminateDialog,
                 onTerminationDateChange = viewModel::onTerminationDateChange,
@@ -168,6 +204,7 @@ fun TenantsScreen(
             onCreate = viewModel::openCreateForm,
             onOpen = viewModel::openDetail,
             onRetry = viewModel::retryConflict,
+            onDiscard = viewModel::discardLocalChange,
             onClearError = viewModel::clearError,
         )
     }
@@ -184,6 +221,7 @@ private fun TenantListScreen(
     onCreate: () -> Unit,
     onOpen: (String) -> Unit,
     onRetry: (String) -> Unit,
+    onDiscard: (String) -> Unit,
     onClearError: () -> Unit,
 ) {
     Column(
@@ -288,6 +326,7 @@ private fun TenantListScreen(
                         canWrite = state.canWrite,
                         onClick = { onOpen(tenant.localId) },
                         onRetry = { onRetry(tenant.localId) },
+                        onDiscard = { onDiscard(tenant.localId) },
                     )
                 }
             }
@@ -310,6 +349,7 @@ private fun TenantCard(
     canWrite: Boolean,
     onClick: () -> Unit,
     onRetry: () -> Unit,
+    onDiscard: () -> Unit,
 ) {
     Card(modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
         Column(
@@ -331,12 +371,12 @@ private fun TenantCard(
                 style = MaterialTheme.typography.bodySmall,
             )
             if (tenant.syncStatus != SyncStatus.SYNCED) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    SyncStatusBadge(tenant.syncStatus)
-                    if (tenant.syncStatus == SyncStatus.FAILED_CONFLICT && canWrite) {
-                        TextButton(onClick = onRetry) { Text(stringResource(R.string.sync_retry)) }
-                    }
-                }
+                SyncStatusBadge(
+                    status = tenant.syncStatus,
+                    canWrite = canWrite,
+                    onRetry = onRetry,
+                    onDiscard = onDiscard,
+                )
             }
         }
     }
@@ -350,11 +390,11 @@ private fun TenantDetailScreen(
     onEdit: (Tenant) -> Unit,
     onDelete: (String) -> Unit,
     onRetry: (String) -> Unit,
+    onDiscard: (String) -> Unit,
     onRequestRenew: (String) -> Unit,
     onConfirmRenew: () -> Unit,
     onCancelRenew: () -> Unit,
     onAddDeposit: (String, SecurityDepositDraft) -> Unit,
-    onDepositSaved: () -> Unit,
     onOpenTerminateDialog: () -> Unit,
     onCloseTerminateDialog: () -> Unit,
     onTerminationDateChange: (String) -> Unit,
@@ -405,7 +445,6 @@ private fun TenantDetailScreen(
     LaunchedEffect(state.depositSaved) {
         if (state.depositSaved) {
             depositDialogVisible = false
-            onDepositSaved()
         }
     }
     Column(
@@ -426,17 +465,7 @@ private fun TenantDetailScreen(
             )
         }
         if (!state.isOnline && state.canWrite && tenant?.status == TenantStatus.ACTIVE) {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-            ) {
-                Text(
-                    text = stringResource(R.string.tenant_terminate_online_required),
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(12.dp),
-                )
-            }
+            OfflineNoticeBanner(stringResource(R.string.tenant_offline_banner))
         }
         state.error?.let { error ->
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -474,7 +503,13 @@ private fun TenantDetailScreen(
                 tenant.taxId.orEmpty(),
                 actions = copyActions(tenant.taxId.orEmpty()),
             )
-            DetailRow(stringResource(R.string.tenant_capital), tenant.capital.orEmpty())
+            DetailRow(
+                stringResource(R.string.tenant_capital),
+                tenant.capital
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { MoneyFormat.format(MoneyFormat.parse(it), state.currencySymbol) }
+                    .orEmpty(),
+            )
             DetailRow(
                 stringResource(R.string.tenant_section_address),
                 listOfNotNull(
@@ -495,17 +530,37 @@ private fun TenantDetailScreen(
                 stringResource(R.string.tenant_is_vat),
                 if (tenant.isVat) tenant.vatRatio else "—",
             )
-            DetailRow(stringResource(R.string.tenant_discount), tenant.discount)
-            DetailRow(stringResource(R.string.tenant_expected_deposit), tenant.expectedSecurityDeposit.orEmpty())
-            DetailRow(stringResource(R.string.tenant_deposit_balance), tenant.depositBalance)
+            DetailRow(
+                stringResource(R.string.tenant_discount),
+                MoneyFormat.format(MoneyFormat.parse(tenant.discount), state.currencySymbol),
+            )
+            DetailRow(
+                stringResource(R.string.tenant_expected_deposit),
+                tenant.expectedSecurityDeposit
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { MoneyFormat.format(MoneyFormat.parse(it), state.currencySymbol) }
+                    .orEmpty(),
+            )
+            DetailRow(
+                stringResource(R.string.tenant_deposit_balance),
+                MoneyFormat.format(MoneyFormat.parse(tenant.depositBalance), state.currencySymbol),
+            )
             DetailRow(stringResource(R.string.tenant_renewal_count), tenant.renewalCount.toString())
             DetailRow(stringResource(R.string.tenant_last_renewed), tenant.lastRenewedAt.orEmpty())
-            SyncStatusBadge(tenant.syncStatus)
-            if (tenant.syncStatus == SyncStatus.FAILED_CONFLICT && state.canWrite) {
-                Button(onClick = { onRetry(tenant.localId) }) {
-                    Text(stringResource(R.string.sync_retry))
-                }
-            }
+            SyncStatusBadge(
+                status = tenant.syncStatus,
+                canWrite = state.canWrite,
+                onRetry = if (state.canWrite) {
+                    { onRetry(tenant.localId) }
+                } else {
+                    null
+                },
+                onDiscard = if (state.canWrite) {
+                    { onDiscard(tenant.localId) }
+                } else {
+                    null
+                },
+            )
             val tenantServerId = tenant.serverId
             if (tenantServerId != null && onOpenRents != null) {
                 OutlinedButton(onClick = { onOpenRents(tenantServerId) }) {
@@ -570,7 +625,11 @@ private fun TenantDetailScreen(
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                text = "${stringResource(R.string.tenant_property_rent)}: ${property.rent}",
+                                text = "${stringResource(R.string.tenant_property_rent)}: " +
+                                    MoneyFormat.format(
+                                        MoneyFormat.parse(property.rent),
+                                        state.currencySymbol,
+                                    ),
                                 style = MaterialTheme.typography.bodySmall,
                             )
                             property.entryDate?.let {
@@ -588,7 +647,11 @@ private fun TenantDetailScreen(
                             property.expenses.forEach { expense ->
                                 val dates = listOfNotNull(expense.beginDate, expense.endDate).joinToString(" → ")
                                 Text(
-                                    text = "${expense.title}: ${expense.amount}" +
+                                    text = "${expense.title}: " +
+                                        MoneyFormat.format(
+                                            MoneyFormat.parse(expense.amount),
+                                            state.currencySymbol,
+                                        ) +
                                         if (dates.isNotBlank()) " ($dates)" else "",
                                     style = MaterialTheme.typography.bodySmall,
                                 )
@@ -608,7 +671,11 @@ private fun TenantDetailScreen(
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             Text(
-                                text = "${deposit.kind.label()} · ${deposit.amount}",
+                                text = "${deposit.kind.label()} · " +
+                                    MoneyFormat.format(
+                                        MoneyFormat.parse(deposit.amount),
+                                        state.currencySymbol,
+                                    ),
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
@@ -712,6 +779,9 @@ private fun TenantDetailScreen(
                             )
                         }
                     }
+                }
+                if (!state.isOnline && tenant.status == TenantStatus.ACTIVE) {
+                    MutedText(stringResource(R.string.tenant_terminate_offline_hint))
                 }
             } else {
                 MutedText(stringResource(R.string.tenant_actions_owner_only))
@@ -880,17 +950,7 @@ private fun TerminateTenantDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (!state.isOnline) {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.tenant_terminate_online_required),
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(10.dp),
-                        )
-                    }
+                    OfflineNoticeBanner(stringResource(R.string.tenant_terminate_online_required))
                 }
                 Text(
                     text = stringResource(R.string.tenant_terminate_warning),

@@ -99,6 +99,10 @@ data class TenantsUiState(
     val detailLocalId: String? = null,
     val detail: Tenant? = null,
     val deleting: Boolean = false,
+    val saved: Boolean = false,
+    val deleted: Boolean = false,
+    val renewed: Boolean = false,
+    val terminated: Boolean = false,
     val renewing: Boolean = false,
     val pendingRenewLocalId: String? = null,
     val depositSaving: Boolean = false,
@@ -418,6 +422,7 @@ class TenantsViewModel @Inject constructor(
                     _uiState.update { state ->
                         state.copy(
                             saving = false,
+                            saved = true,
                             formVisible = false,
                             editingLocalId = null,
                             form = TenantForm(),
@@ -495,6 +500,7 @@ class TenantsViewModel @Inject constructor(
                     _uiState.update { state ->
                         state.copy(
                             deleting = false,
+                            deleted = true,
                             detailLocalId = null,
                             detail = null,
                             error = null,
@@ -511,6 +517,16 @@ class TenantsViewModel @Inject constructor(
         if (!_uiState.value.canWrite) return
         viewModelScope.launch {
             repository.retryConflict(localId)
+                .onFailure { failure ->
+                    _uiState.update { it.copy(error = failure as? ApiFailure) }
+                }
+        }
+    }
+
+    fun discardLocalChange(localId: String) {
+        if (!_uiState.value.canWrite) return
+        viewModelScope.launch {
+            repository.discardLocalChange(localId)
                 .onFailure { failure ->
                     _uiState.update { it.copy(error = failure as? ApiFailure) }
                 }
@@ -536,7 +552,7 @@ class TenantsViewModel @Inject constructor(
         viewModelScope.launch {
             repository.renew(localId)
                 .onSuccess {
-                    _uiState.update { it.copy(renewing = false, error = null) }
+                    _uiState.update { it.copy(renewing = false, renewed = true, error = null) }
                 }
                 .onFailure { failure ->
                     _uiState.update { it.copy(renewing = false, error = failure as? ApiFailure) }
@@ -590,6 +606,22 @@ class TenantsViewModel @Inject constructor(
 
     fun consumeDepositSaved() {
         _uiState.update { it.copy(depositSaved = false) }
+    }
+
+    fun consumeSaved() {
+        _uiState.update { it.copy(saved = false) }
+    }
+
+    fun consumeDeleted() {
+        _uiState.update { it.copy(deleted = false) }
+    }
+
+    fun consumeRenewed() {
+        _uiState.update { it.copy(renewed = false) }
+    }
+
+    fun consumeTerminated() {
+        _uiState.update { it.copy(terminated = false) }
     }
 
     fun openTerminateDialog() {
@@ -761,6 +793,7 @@ class TenantsViewModel @Inject constructor(
                     _uiState.update {
                         it.copy(
                             terminating = false,
+                            terminated = true,
                             terminateDialogVisible = false,
                             terminationDateError = false,
                             terminationRefundAmountError = false,

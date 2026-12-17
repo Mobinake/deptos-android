@@ -91,6 +91,8 @@ class AccessViewModelTest {
         assertEquals("", viewModel.uiState.value.email)
         assertEquals("", viewModel.uiState.value.password)
         assertTrue(viewModel.uiState.value.added)
+        viewModel.consumeAdded()
+        assertFalse(viewModel.uiState.value.added)
     }
 
     @Test
@@ -134,6 +136,8 @@ class AccessViewModelTest {
 
         assertEquals(listOf(7), repository.removedIds)
         assertTrue(viewModel.uiState.value.removed)
+        viewModel.consumeRemoved()
+        assertFalse(viewModel.uiState.value.removed)
     }
 
     @Test

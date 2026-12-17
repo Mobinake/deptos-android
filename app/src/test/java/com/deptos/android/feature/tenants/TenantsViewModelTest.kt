@@ -243,12 +243,18 @@ class TenantsViewModelTest {
 
         assertEquals("t1", repository.updated.single().first)
         assertEquals("Renombrado", repository.updated.single().second.name)
+        assertTrue(viewModel.uiState.value.saved)
+        viewModel.consumeSaved()
+        assertFalse(viewModel.uiState.value.saved)
 
         viewModel.openDetail("t1")
         viewModel.deleteTenant("t1")
 
         assertEquals(listOf("t1"), repository.deleted)
         assertNull(viewModel.uiState.value.detailLocalId)
+        assertTrue(viewModel.uiState.value.deleted)
+        viewModel.consumeDeleted()
+        assertFalse(viewModel.uiState.value.deleted)
     }
 
     @Test
@@ -267,6 +273,9 @@ class TenantsViewModelTest {
         assertNull(viewModel.uiState.value.pendingRenewLocalId)
         assertFalse(viewModel.uiState.value.renewing)
         assertEquals(1, viewModel.uiState.value.detail?.renewalCount)
+        assertTrue(viewModel.uiState.value.renewed)
+        viewModel.consumeRenewed()
+        assertFalse(viewModel.uiState.value.renewed)
     }
 
     @Test
@@ -424,6 +433,47 @@ class TenantsViewModelTest {
 
         assertEquals(listOf("t1"), repository.retried)
         assertEquals(SyncStatus.PENDING_CREATE, viewModel.uiState.value.detail?.syncStatus)
+    }
+
+    @Test
+    fun `descartar cambio local de inquilino lo delega al repositorio y refresca el estado`() = runTest {
+        val conflicted = sampleTenant(
+            localId = "t1",
+            serverId = 21,
+            syncStatus = SyncStatus.FAILED_CONFLICT,
+        )
+        val repository = FakeTenantRepository(listOf(conflicted))
+        val viewModel = viewModel(repository)
+        viewModel.openDetail("t1")
+
+        viewModel.discardLocalChange("t1")
+
+        assertEquals(listOf("t1"), repository.discarded)
+        assertEquals(SyncStatus.SYNCED, viewModel.uiState.value.detail?.syncStatus)
+    }
+
+    @Test
+    fun `descartar sin permiso de escritura no llama al repositorio de inquilinos`() = runTest {
+        val conflicted = sampleTenant(localId = "t1", serverId = 21, syncStatus = SyncStatus.FAILED_CONFLICT)
+        val repository = FakeTenantRepository(listOf(conflicted))
+        val viewModel = viewModel(repository, state = SessionState.LoggedIn(collaboratorUser()))
+
+        viewModel.discardLocalChange("t1")
+
+        assertTrue(repository.discarded.isEmpty())
+    }
+
+    @Test
+    fun `fallo al descartar cambio local de inquilino queda en el estado`() = runTest {
+        val conflicted = sampleTenant(localId = "t1", serverId = 21, syncStatus = SyncStatus.FAILED_CONFLICT)
+        val repository = FakeTenantRepository(listOf(conflicted))
+        repository.discardResult = Result.failure(ApiFailure.Server(503, "Temporal"))
+        val viewModel = viewModel(repository)
+        viewModel.openDetail("t1")
+
+        viewModel.discardLocalChange("t1")
+
+        assertTrue(viewModel.uiState.value.error is ApiFailure.Server)
     }
 
     @Test
@@ -688,6 +738,9 @@ class TenantsViewModelTest {
         assertFalse(viewModel.uiState.value.terminateDialogVisible)
         assertFalse(viewModel.uiState.value.terminating)
         assertEquals(TenantStatus.TERMINATED, viewModel.uiState.value.detail?.status)
+        assertTrue(viewModel.uiState.value.terminated)
+        viewModel.consumeTerminated()
+        assertFalse(viewModel.uiState.value.terminated)
 
         val result = viewModel.uiState.value.terminationResult
         assertTrue(result != null)

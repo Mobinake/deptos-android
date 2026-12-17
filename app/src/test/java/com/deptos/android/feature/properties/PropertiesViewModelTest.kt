@@ -9,8 +9,10 @@ import com.deptos.android.domain.model.PropertyKind
 import com.deptos.android.domain.model.SyncStatus
 import com.deptos.android.testing.FakeAuthGateway
 import com.deptos.android.testing.FakePropertyRepository
+import com.deptos.android.testing.FakeRealmRepository
 import com.deptos.android.testing.collaboratorUser
 import com.deptos.android.testing.ownerUser
+import com.deptos.android.testing.sampleOrganization
 import com.deptos.android.testing.sampleProperty
 import com.deptos.android.testing.testJson
 import kotlinx.coroutines.CompletableDeferred
@@ -46,7 +48,14 @@ class PropertiesViewModelTest {
         repository: FakePropertyRepository = FakePropertyRepository(),
         state: SessionState = SessionState.LoggedIn(ownerUser()),
         handle: SavedStateHandle = SavedStateHandle(),
-    ) = PropertiesViewModel(repository, FakeAuthGateway(initialState = state), handle, testJson)
+        realmRepository: FakeRealmRepository = FakeRealmRepository(),
+    ) = PropertiesViewModel(
+        repository,
+        realmRepository,
+        FakeAuthGateway(initialState = state),
+        handle,
+        testJson,
+    )
 
     @Test
     fun `observa propiedades y filtra por busqueda y tipo con Turbine`() = runTest {
@@ -333,5 +342,78 @@ class PropertiesViewModelTest {
 
         assertFalse(viewModel.uiState.value.deleting)
         assertNull(viewModel.uiState.value.detailLocalId)
+    }
+
+    @Test
+    fun `expone el simbolo de moneda de la organizacion`() = runTest {
+        val realm = FakeRealmRepository(
+            organization = sampleOrganization().copy(currency = "USD", currencySymbol = "\$"),
+        )
+        val viewModel = viewModel(realmRepository = realm)
+
+        assertEquals("\$", viewModel.uiState.value.currencySymbol)
+    }
+
+    @Test
+    fun `guardar y eliminar propiedades emiten confirmaciones consumibles`() = runTest {
+        val property = sampleProperty(localId = "p1", serverId = 5, name = "Original")
+        val repository = FakePropertyRepository(listOf(property))
+        val viewModel = viewModel(repository)
+
+        viewModel.openEditForm(property)
+        viewModel.onFormChange(viewModel.uiState.value.form.copy(name = "Renombrada"))
+        viewModel.submit()
+
+        assertTrue(viewModel.uiState.value.saved)
+        viewModel.consumeSaved()
+        assertFalse(viewModel.uiState.value.saved)
+
+        viewModel.openDetail("p1")
+        viewModel.deleteProperty("p1")
+
+        assertTrue(viewModel.uiState.value.deleted)
+        viewModel.consumeDeleted()
+        assertFalse(viewModel.uiState.value.deleted)
+    }
+
+    @Test
+    fun `descartar cambio local lo delega al repositorio y refresca el estado`() = runTest {
+        val conflicted = sampleProperty(
+            localId = "p1",
+            serverId = 5,
+            syncStatus = SyncStatus.FAILED_CONFLICT,
+        )
+        val repository = FakePropertyRepository(listOf(conflicted))
+        val viewModel = viewModel(repository)
+        viewModel.openDetail("p1")
+
+        viewModel.discardLocalChange("p1")
+
+        assertEquals(listOf("p1"), repository.discarded)
+        assertEquals(SyncStatus.SYNCED, viewModel.uiState.value.detail?.syncStatus)
+    }
+
+    @Test
+    fun `descartar sin permiso de escritura no llama al repositorio`() = runTest {
+        val conflicted = sampleProperty(localId = "p1", serverId = 5, syncStatus = SyncStatus.FAILED_CONFLICT)
+        val repository = FakePropertyRepository(listOf(conflicted))
+        val viewModel = viewModel(repository, state = SessionState.LoggedIn(collaboratorUser()))
+
+        viewModel.discardLocalChange("p1")
+
+        assertTrue(repository.discarded.isEmpty())
+    }
+
+    @Test
+    fun `fallo al descartar cambio local queda en el estado`() = runTest {
+        val conflicted = sampleProperty(localId = "p1", serverId = 5, syncStatus = SyncStatus.FAILED_CONFLICT)
+        val repository = FakePropertyRepository(listOf(conflicted))
+        repository.discardResult = Result.failure(ApiFailure.Server(503, "Temporal"))
+        val viewModel = viewModel(repository)
+        viewModel.openDetail("p1")
+
+        viewModel.discardLocalChange("p1")
+
+        assertTrue(viewModel.uiState.value.error is ApiFailure.Server)
     }
 }

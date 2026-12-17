@@ -114,6 +114,9 @@ interface DeptosApi {
         @Body body: PropertyWriteDto,
     ): PropertyDto
 
+    @GET("api/v1/properties/{id}")
+    suspend fun getProperty(@Path("id") id: Int): PropertyDto
+
     @PATCH("api/v1/properties/{id}")
     suspend fun updateProperty(
         @Path("id") id: Int,
@@ -136,6 +139,9 @@ interface DeptosApi {
         @Header("Idempotency-Key") idempotencyKey: String,
         @Body body: LeaseWriteDto,
     ): LeaseDto
+
+    @GET("api/v1/leases/{id}")
+    suspend fun getLease(@Path("id") id: Int): LeaseDto
 
     @PATCH("api/v1/leases/{id}")
     suspend fun updateLease(

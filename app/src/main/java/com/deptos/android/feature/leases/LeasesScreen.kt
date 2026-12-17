@@ -59,6 +59,7 @@ import com.deptos.android.domain.model.LeaseTimeRange
 import com.deptos.android.domain.model.SyncStatus
 import com.deptos.android.ui.CollapsibleSection
 import com.deptos.android.ui.FormErrorScroller
+import com.deptos.android.ui.LocalAppSnackbar
 import com.deptos.android.ui.SyncStatusBadge
 import com.deptos.android.ui.label
 import com.deptos.android.ui.messageText
@@ -66,6 +67,21 @@ import com.deptos.android.ui.messageText
 @Composable
 fun LeasesScreen(viewModel: LeasesViewModel = hiltViewModel()) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val snackbar = LocalAppSnackbar.current
+    val savedMessage = stringResource(R.string.lease_saved)
+    val deletedMessage = stringResource(R.string.lease_deleted)
+    LaunchedEffect(state.saved) {
+        if (state.saved) {
+            snackbar?.showSnackbar(savedMessage)
+            viewModel.consumeSaved()
+        }
+    }
+    LaunchedEffect(state.deleted) {
+        if (state.deleted) {
+            snackbar?.showSnackbar(deletedMessage)
+            viewModel.consumeDeleted()
+        }
+    }
     when {
         state.formVisible -> {
             LeaseFormScreen(
@@ -77,7 +93,12 @@ fun LeasesScreen(viewModel: LeasesViewModel = hiltViewModel()) {
             )
         }
         state.detailVisible -> {
-            LeaseDetailScreen(state = state, onBack = viewModel::closeDetail)
+            LeaseDetailScreen(
+                state = state,
+                onBack = viewModel::closeDetail,
+                onRetry = viewModel::retryConflict,
+                onDiscard = viewModel::discardLocalChange,
+            )
         }
         else -> {
             LeaseListScreen(
@@ -88,6 +109,7 @@ fun LeasesScreen(viewModel: LeasesViewModel = hiltViewModel()) {
                 onCreate = viewModel::openCreateForm,
                 onOpen = viewModel::openLease,
                 onRetry = viewModel::retryConflict,
+                onDiscard = viewModel::discardLocalChange,
             )
         }
     }
@@ -103,6 +125,7 @@ private fun LeaseListScreen(
     onCreate: () -> Unit,
     onOpen: (Lease) -> Unit,
     onRetry: (String) -> Unit,
+    onDiscard: (String) -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -195,6 +218,7 @@ private fun LeaseListScreen(
                         canWrite = state.canWrite,
                         onClick = { onOpen(lease) },
                         onRetry = { onRetry(lease.localId) },
+                        onDiscard = { onDiscard(lease.localId) },
                     )
                 }
             }
@@ -208,6 +232,7 @@ private fun LeaseCard(
     canWrite: Boolean,
     onClick: () -> Unit,
     onRetry: () -> Unit,
+    onDiscard: () -> Unit,
 ) {
     Card(modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
         Column(
@@ -245,12 +270,12 @@ private fun LeaseCard(
                 style = MaterialTheme.typography.bodySmall,
             )
             if (lease.syncStatus != SyncStatus.SYNCED) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    SyncStatusBadge(lease.syncStatus)
-                    if (lease.syncStatus == SyncStatus.FAILED_CONFLICT && canWrite) {
-                        TextButton(onClick = onRetry) { Text(stringResource(R.string.sync_retry)) }
-                    }
-                }
+                SyncStatusBadge(
+                    status = lease.syncStatus,
+                    canWrite = canWrite,
+                    onRetry = onRetry,
+                    onDiscard = onDiscard,
+                )
             }
         }
     }
@@ -260,6 +285,8 @@ private fun LeaseCard(
 private fun LeaseDetailScreen(
     state: LeasesUiState,
     onBack: () -> Unit,
+    onRetry: (String) -> Unit,
+    onDiscard: (String) -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -322,7 +349,20 @@ private fun LeaseDetailScreen(
                             stringResource(R.string.lease_auto_renew_label),
                         )
                     }
-                    SyncStatusBadge(lease.syncStatus)
+                    SyncStatusBadge(
+                        status = lease.syncStatus,
+                        canWrite = state.canWrite,
+                        onRetry = if (state.canWrite) {
+                            { onRetry(lease.localId) }
+                        } else {
+                            null
+                        },
+                        onDiscard = if (state.canWrite) {
+                            { onDiscard(lease.localId) }
+                        } else {
+                            null
+                        },
+                    )
                 }
             }
         }

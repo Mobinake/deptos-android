@@ -538,10 +538,12 @@ class FakePropertyRepository(initial: List<Property> = emptyList()) : PropertyRe
     val updated = mutableListOf<Pair<String, PropertyDraft>>()
     val deleted = mutableListOf<String>()
     val retried = mutableListOf<String>()
+    val discarded = mutableListOf<String>()
     var createResult: Result<Property>? = null
     var updateResult: Result<Property>? = null
     var deleteResult: Result<Unit>? = null
     var retryResult: Result<Unit>? = null
+    var discardResult: Result<Unit>? = null
     var createGate: CompletableDeferred<Unit>? = null
     var updateGate: CompletableDeferred<Unit>? = null
     var deleteGate: CompletableDeferred<Unit>? = null
@@ -624,6 +626,21 @@ class FakePropertyRepository(initial: List<Property> = emptyList()) : PropertyRe
         return Result.success(Unit)
     }
 
+    override suspend fun discardLocalChange(localId: String): Result<Unit> {
+        discarded += localId
+        discardResult?.let { return it }
+        items.value = items.value.mapNotNull { property ->
+            if (property.localId != localId) {
+                property
+            } else if (property.serverId == null) {
+                null
+            } else {
+                property.copy(syncStatus = SyncStatus.SYNCED)
+            }
+        }
+        return Result.success(Unit)
+    }
+
     override suspend fun pullDelta(): Result<Unit> = Result.success(Unit)
 
     override suspend fun applyPull(
@@ -643,10 +660,12 @@ class FakeLeaseRepository(initial: List<Lease> = emptyList()) : LeaseRepository 
     val updated = mutableListOf<Pair<String, LeaseDraft>>()
     val deleted = mutableListOf<String>()
     val retried = mutableListOf<String>()
+    val discarded = mutableListOf<String>()
     var createResult: Result<Lease>? = null
     var updateResult: Result<Lease>? = null
     var deleteResult: Result<Unit>? = null
     var retryResult: Result<Unit>? = null
+    var discardResult: Result<Unit>? = null
     var createGate: CompletableDeferred<Unit>? = null
     var updateGate: CompletableDeferred<Unit>? = null
     var deleteGate: CompletableDeferred<Unit>? = null
@@ -716,6 +735,21 @@ class FakeLeaseRepository(initial: List<Lease> = emptyList()) : LeaseRepository 
                 )
             } else {
                 it
+            }
+        }
+        return Result.success(Unit)
+    }
+
+    override suspend fun discardLocalChange(localId: String): Result<Unit> {
+        discarded += localId
+        discardResult?.let { return it }
+        items.value = items.value.mapNotNull { lease ->
+            if (lease.localId != localId) {
+                lease
+            } else if (lease.serverId == null) {
+                null
+            } else {
+                lease.copy(syncStatus = SyncStatus.SYNCED)
             }
         }
         return Result.success(Unit)
@@ -798,6 +832,7 @@ class FakeTenantRepository(initial: List<Tenant> = emptyList()) : TenantReposito
     val updated = mutableListOf<Pair<String, TenantDraft>>()
     val deleted = mutableListOf<String>()
     val retried = mutableListOf<String>()
+    val discarded = mutableListOf<String>()
     val deposits = mutableListOf<Pair<String, SecurityDepositDraft>>()
     val depositKeys = mutableListOf<String?>()
     val renewed = mutableListOf<String>()
@@ -807,6 +842,7 @@ class FakeTenantRepository(initial: List<Tenant> = emptyList()) : TenantReposito
     var updateResult: Result<Tenant>? = null
     var deleteResult: Result<Unit>? = null
     var retryResult: Result<Unit>? = null
+    var discardResult: Result<Unit>? = null
     var addDepositResult: Result<SecurityDeposit>? = null
     var renewResult: Result<Tenant>? = null
     var terminateResult: Result<TenantTerminationResult>? = null
@@ -921,6 +957,21 @@ class FakeTenantRepository(initial: List<Tenant> = emptyList()) : TenantReposito
                 )
             } else {
                 it
+            }
+        }
+        return Result.success(Unit)
+    }
+
+    override suspend fun discardLocalChange(localId: String): Result<Unit> {
+        discarded += localId
+        discardResult?.let { return it }
+        items.value = items.value.mapNotNull { tenant ->
+            if (tenant.localId != localId) {
+                tenant
+            } else if (tenant.serverId == null) {
+                null
+            } else {
+                tenant.copy(syncStatus = SyncStatus.SYNCED)
             }
         }
         return Result.success(Unit)

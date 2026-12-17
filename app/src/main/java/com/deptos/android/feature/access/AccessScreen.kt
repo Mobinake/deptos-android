@@ -13,7 +13,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -21,6 +20,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,6 +37,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.deptos.android.R
 import com.deptos.android.domain.model.RealmRole
+import com.deptos.android.ui.LocalAppSnackbar
 import com.deptos.android.ui.PasswordField
 import com.deptos.android.ui.messageText
 
@@ -54,6 +55,8 @@ fun AccessScreen(viewModel: AccessViewModel = hiltViewModel()) {
         onConfirmRemove = viewModel::confirmRemoveMember,
         onCancelRemove = viewModel::cancelRemoveMember,
         onRetry = viewModel::load,
+        onConsumeAdded = viewModel::consumeAdded,
+        onConsumeRemoved = viewModel::consumeRemoved,
     )
 }
 
@@ -69,7 +72,24 @@ fun AccessContent(
     onConfirmRemove: () -> Unit,
     onCancelRemove: () -> Unit,
     onRetry: () -> Unit,
+    onConsumeAdded: () -> Unit = {},
+    onConsumeRemoved: () -> Unit = {},
 ) {
+    val snackbar = LocalAppSnackbar.current
+    val addedMessage = stringResource(R.string.members_added)
+    val removedMessage = stringResource(R.string.members_removed)
+    LaunchedEffect(state.added) {
+        if (state.added) {
+            snackbar?.showSnackbar(addedMessage)
+            onConsumeAdded()
+        }
+    }
+    LaunchedEffect(state.removed) {
+        if (state.removed) {
+            snackbar?.showSnackbar(removedMessage)
+            onConsumeRemoved()
+        }
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -88,22 +108,6 @@ fun AccessContent(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-
-        if (state.added) {
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .semantics { liveRegion = LiveRegionMode.Polite },
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-            ) {
-                Text(
-                    text = stringResource(R.string.members_added),
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(12.dp),
-                )
-            }
-        }
 
         if (state.loading) {
             val loadingDescription = stringResource(R.string.loading_content_description)
@@ -169,10 +173,6 @@ fun AccessContent(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        }
-
-        if (state.removed) {
-            Text(text = stringResource(R.string.members_removed), color = MaterialTheme.colorScheme.primary)
         }
 
         if (!state.canManage) {

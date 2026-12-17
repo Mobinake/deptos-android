@@ -731,4 +731,60 @@
     <string name="rent_whatsapp_reminder">Recordatorio por WhatsApp</string>
     <string name="pdf_share_failed">No hay una aplicación para compartir el PDF.</string>
     <string name="whatsapp_unavailable">No se encontró WhatsApp en el dispositivo.</string>
+
+    <string name="property_saved">Propiedad guardada.</string>
+    <string name="property_deleted">Propiedad eliminada.</string>
+    <string name="lease_saved">Plantilla guardada.</string>
+    <string name="lease_deleted">Plantilla eliminada.</string>
+    <string name="tenant_saved">Inquilino guardado.</string>
+    <string name="tenant_deleted">Inquilino eliminado.</string>
+    <string name="tenant_renewed">Contrato renovado.</string>
+    <string name="tenant_terminated_ok">Contrato terminado.</string>
+    <string name="tenant_deposit_saved">Depósito registrado.</string>
+    <string name="rent_adjustments_saved">Ajustes guardados.</string>
+
+    <string name="sync_dialog_title">Estado de sincronización</string>
+    <string name="sync_pending_create_explanation">Guardado en el dispositivo. Se enviará al servidor cuando haya conexión.</string>
+    <string name="sync_pending_update_explanation">Tiene cambios locales. Se enviarán al servidor cuando haya conexión.</string>
+    <string name="sync_failed_conflict_explanation">El servidor rechazó este cambio por un conflicto. Podés reintentarlo o descartar el cambio local para conservar la versión del servidor.</string>
+    <string name="sync_discard_local">Descartar cambio local</string>
+    <string name="sync_close">Cerrar</string>
+    <string name="sync_discard_confirm_title">¿Descartar cambio local?</string>
+    <string name="sync_discard_confirm_message">Se perderán los cambios locales de este registro y se conservará la versión del servidor.</string>
+    <string name="sync_discard_confirm_button">Descartar</string>
+    <string name="sync_discard_cancel">Cancelar</string>
+
+    <string name="offline_control_requires_connection">Requiere conexión a internet.</string>
+    <string name="rent_online_controls_hint">Registrar pagos y ajustes requiere conexión a internet.</string>
+    <string name="tenant_offline_banner">Sin conexión. Podés consultar y editar; terminar contratos requiere internet.</string>
+    <string name="tenant_terminate_offline_hint">Terminar el contrato requiere conexión a internet.</string>
+
+    <string name="error_server">El servidor no pudo completar la solicitud. Intentá de nuevo en unos minutos.</string>
+    <string name="error_email_in_use">Ya existe una cuenta con ese email.</string>
+    <string name="error_member_exists">Ese colaborador ya tiene acceso a la organización.</string>
+    <string name="error_member_limit">Se alcanzó el límite de colaboradores de la organización.</string>
+    <string name="error_property_in_use">La propiedad tiene inquilinos asociados y no se puede eliminar.</string>
+    <string name="error_property_occupied">La propiedad ya está ocupada por otro inquilino.</string>
+    <string name="error_lease_in_use">La plantilla está en uso por un inquilino y no se puede eliminar.</string>
+    <string name="error_tenant_terminated">El contrato del inquilino ya está terminado.</string>
+    <string name="error_tenant_has_deposits">El inquilino tiene depósitos registrados y no se puede eliminar.</string>
+    <string name="error_tenant_has_payments">El inquilino tiene pagos registrados y no se puede eliminar.</string>
+    <string name="error_rent_has_payments">El período tiene pagos registrados y no se puede modificar.</string>
+    <string name="error_invalid_date_range">La fecha de fin no puede ser anterior a la fecha de inicio.</string>
+    <string name="error_refund_exceeds_balance">La devolución supera el saldo del depósito.</string>
+    <string name="error_invalid_renewal_term">No se puede renovar el contrato con la plantilla actual.</string>
+    <string name="error_smtp_not_configured">La organización no tiene el correo SMTP configurado.</string>
+    <string name="error_smtp_send_failed">No se pudo enviar el correo. Revisá la configuración SMTP.</string>
+    <string name="error_document_too_large">El archivo supera el tamaño máximo permitido.</string>
+    <string name="error_document_not_a_file">El documento seleccionado no es un archivo válido.</string>
+    <string name="error_document_file_required">Seleccioná un archivo para el documento.</string>
+    <string name="error_unsupported_file_type">El tipo de archivo no está permitido.</string>
+    <string name="error_conflict_stale_delete">El registro cambió en el servidor. Actualizá e intentá de nuevo.</string>
+    <string name="error_idempotency_conflict">La operación ya fue enviada con otros datos. Intentá de nuevo.</string>
+    <string name="error_idempotency_key_required">No se pudo completar la operación. Intentá de nuevo.</string>
+    <string name="error_tenant_pending_changes">Hay cambios pendientes de sincronizar. Esperá a que se sincronicen e intentá de nuevo.</string>
+    <string name="error_invalid_credentials">La contraseña actual es incorrecta.</string>
+    <string name="error_offline_terminate">Sin conexión a internet. Conectate para terminar el contrato.</string>
+    <string name="error_offline_payment">Sin conexión a internet. Conectate para registrar pagos.</string>
+    <string name="error_offline_adjustment">Sin conexión a internet. Conectate para editar ajustes.</string>
 </resources>

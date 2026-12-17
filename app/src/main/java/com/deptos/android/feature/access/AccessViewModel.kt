@@ -165,6 +165,14 @@ class AccessViewModel @Inject constructor(
         }
     }
 
+    fun consumeAdded() {
+        _uiState.update { it.copy(added = false) }
+    }
+
+    fun consumeRemoved() {
+        _uiState.update { it.copy(removed = false) }
+    }
+
     private fun canManage(): Boolean {
         val user = (auth.state.value as? SessionState.LoggedIn)?.user ?: return false
         return user.hasPermission(Permissions.REALM_MANAGE_MEMBERS)

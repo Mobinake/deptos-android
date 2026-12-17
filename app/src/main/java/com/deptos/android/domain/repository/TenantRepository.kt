@@ -23,6 +23,8 @@ interface TenantRepository {
 
     suspend fun retryConflict(localId: String): Result<Unit>
 
+    suspend fun discardLocalChange(localId: String): Result<Unit>
+
     suspend fun addDeposit(
         tenantLocalId: String,
         draft: SecurityDepositDraft,

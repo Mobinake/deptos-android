@@ -61,6 +61,8 @@ data class LeasesUiState(
     val nameError: Boolean = false,
     val termsError: Boolean = false,
     val deleting: Boolean = false,
+    val saved: Boolean = false,
+    val deleted: Boolean = false,
     val error: ApiFailure? = null,
 ) {
     val activeOnly: Boolean get() = activeFilter == LeaseStatusFilter.ACTIVE
@@ -253,6 +255,7 @@ class LeasesViewModel @Inject constructor(
                     _uiState.update { state ->
                         state.copy(
                             saving = false,
+                            saved = true,
                             formVisible = false,
                             detailVisible = false,
                             detailLease = null,
@@ -285,6 +288,7 @@ class LeasesViewModel @Inject constructor(
                     _uiState.update { state ->
                         state.copy(
                             deleting = false,
+                            deleted = true,
                             formVisible = false,
                             detailVisible = false,
                             detailLease = null,
@@ -308,6 +312,24 @@ class LeasesViewModel @Inject constructor(
                     _uiState.update { it.copy(error = failure as? ApiFailure) }
                 }
         }
+    }
+
+    fun discardLocalChange(localId: String) {
+        if (!_uiState.value.canWrite) return
+        viewModelScope.launch {
+            repository.discardLocalChange(localId)
+                .onFailure { failure ->
+                    _uiState.update { it.copy(error = failure as? ApiFailure) }
+                }
+        }
+    }
+
+    fun consumeSaved() {
+        _uiState.update { it.copy(saved = false) }
+    }
+
+    fun consumeDeleted() {
+        _uiState.update { it.copy(deleted = false) }
     }
 
     private fun observeList() {

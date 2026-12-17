@@ -244,6 +244,38 @@ class DefaultTenantRepository @Inject constructor(
         }
     }
 
+    override suspend fun discardLocalChange(localId: String): Result<Unit> = mutationMutex.withLock {
+        localCall {
+            val existing = dao.fullByLocalId(localId) ?: failNotFound()
+            val serverId = existing.tenant.serverId
+            if (serverId == null) {
+                val propertyIds = existing.properties.map { it.propertyId }
+                db.withTransaction {
+                    opDao.deleteForLocal(localId)
+                    dao.deleteByLocalId(localId)
+                    syncPropertyStatuses(db.propertyDao(), dao, propertyIds)
+                }
+                return@localCall
+            }
+            val remote = api.getTenant(serverId)
+            db.withTransaction {
+                opDao.deleteForLocal(localId)
+                val priorPropertyIds = existing.properties.map { it.propertyId }
+                dao.replaceWithChildren(
+                    entity = remote.toEntity(localId = localId, syncStatus = SyncStatus.SYNCED),
+                    contacts = remote.toContactEntities(localId),
+                    properties = remote.toPropertyEntities(localId),
+                    deposits = remote.toDepositEntities(localId),
+                )
+                syncPropertyStatuses(
+                    db.propertyDao(),
+                    dao,
+                    priorPropertyIds + remote.properties.map { it.propertyId },
+                )
+            }
+        }
+    }
+
     override suspend fun addDeposit(
         tenantLocalId: String,
         draft: SecurityDepositDraft,
