@@ -262,6 +262,88 @@ def test_documents_reject_invalid_mime_extension_and_missing_file(client) -> Non
     assert allowed.json()["mime_type"] == "image/png"
 
 
+def test_documents_download_missing_file_and_path_traversal_return_not_found(
+    client,
+    db_session: Session,
+    isolated_documents_dir: Path,
+    tmp_path: Path,
+) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+    created = upload_file_document(client, headers, name="Contrato")
+    assert created.status_code == 201, created.text
+    document_id = created.json()["id"]
+
+    row = db_session.get(Document, document_id)
+    assert row is not None
+    assert row.storage_name is not None
+    stored = isolated_documents_dir / row.storage_name
+    stored.unlink()
+    missing = client.get(f"/api/v1/documents/{document_id}/download", headers=headers)
+    assert missing.status_code == 404
+    assert missing.json()["error"]["code"] == "NOT_FOUND"
+
+    secret = tmp_path / "secreto.pdf"
+    secret_bytes = b"%PDF-1.4 secreto fuera de documents_dir"
+    secret.write_bytes(secret_bytes)
+    traversal = Document(
+        realm_id=row.realm_id,
+        tenant_id=None,
+        name="Traversal",
+        kind="file",
+        text=None,
+        mime_type="application/pdf",
+        file_size=len(secret_bytes),
+        storage_name="../secreto.pdf",
+        expiry_date=None,
+    )
+    db_session.add(traversal)
+    db_session.commit()
+    db_session.refresh(traversal)
+
+    blocked = client.get(f"/api/v1/documents/{traversal.id}/download", headers=headers)
+    assert blocked.status_code == 404
+    assert blocked.json()["error"]["code"] == "NOT_FOUND"
+    assert secret_bytes not in blocked.content
+    assert secret.is_file()
+
+
+def test_documents_upload_exactly_25_mb_is_accepted(
+    client,
+    db_session: Session,
+    isolated_documents_dir: Path,
+) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+    limit_bytes = 25 * 1024 * 1024
+    assert limit_bytes == 26214400
+    content = b"x" * limit_bytes
+
+    response = upload_file_document(
+        client,
+        headers,
+        name="En el limite",
+        filename="limite.pdf",
+        content=content,
+        mime_type="application/pdf",
+    )
+    assert response.status_code == 201, response.text
+    created = response.json()
+    assert created["file_size"] == 26214400
+
+    row = db_session.get(Document, created["id"])
+    assert row is not None
+    assert row.file_size == 26214400
+    assert row.storage_name is not None
+    stored = isolated_documents_dir / row.storage_name
+    assert stored.is_file()
+    assert stored.stat().st_size == 26214400
+
+    download = client.get(f"/api/v1/documents/{created['id']}/download", headers=headers)
+    assert download.status_code == 200
+    assert download.content == content
+
+
 def test_documents_reject_oversized_upload(client, isolated_documents_dir: Path) -> None:
     owner = signup_owner(client)
     headers = bearer(owner["access_token"])

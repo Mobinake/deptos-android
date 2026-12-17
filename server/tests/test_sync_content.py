@@ -120,6 +120,69 @@ def test_sync_pull_reports_soft_deleted_content_as_removed(client) -> None:
     assert pull["removed_document_ids"] == [document["id"]]
 
 
+def test_sync_pull_removed_content_respects_since(client) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+    template = create_template(client, headers)
+    document = create_text_document(client, headers)
+    assert client.delete(f"/api/v1/templates/{template['id']}", headers=headers).status_code == 204
+    assert (
+        client.delete(f"/api/v1/documents/{document['id']}", headers=headers).status_code == 204
+    )
+
+    now = datetime.now(UTC)
+    future_since = (now + timedelta(days=1)).isoformat().replace("+00:00", "Z")
+    future_pull = client.post(
+        "/api/v1/sync/pull",
+        headers=headers,
+        json={"since": future_since},
+    ).json()
+    assert future_pull["removed_template_ids"] == []
+    assert future_pull["removed_document_ids"] == []
+
+    past_since = (now - timedelta(days=1)).isoformat().replace("+00:00", "Z")
+    past_pull = client.post(
+        "/api/v1/sync/pull",
+        headers=headers,
+        json={"since": past_since},
+    ).json()
+    assert past_pull["removed_template_ids"] == [template["id"]]
+    assert past_pull["removed_document_ids"] == [document["id"]]
+
+
+def test_sync_push_document_create_is_idempotent(client) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+    operation = {
+        "idempotency_key": "doc-idem-1",
+        "entity_type": "document",
+        "operation": "create",
+        "payload": {
+            "name": "Documento idempotente",
+            "kind": "text",
+            "text": "Una sola vez",
+        },
+    }
+    first = client.post(
+        "/api/v1/sync/push",
+        headers=headers,
+        json={"operations": [operation]},
+    ).json()["results"][0]
+    second = client.post(
+        "/api/v1/sync/push",
+        headers=headers,
+        json={"operations": [operation]},
+    ).json()["results"][0]
+    assert first["status"] == "synced"
+    assert second["status"] == "synced"
+    assert second["entity_id"] == first["entity_id"]
+    assert second["entity_id"] is not None
+
+    listing = client.get("/api/v1/documents", headers=headers).json()
+    assert listing["total"] == 1
+    assert [item["id"] for item in listing["items"]] == [first["entity_id"]]
+
+
 def test_sync_pull_content_is_isolated_per_realm(client, db_session: Session) -> None:
     owner = signup_owner(client)
     headers = bearer(owner["access_token"])
