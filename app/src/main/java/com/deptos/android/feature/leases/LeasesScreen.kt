@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -28,14 +30,19 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -44,6 +51,8 @@ import com.deptos.android.R
 import com.deptos.android.domain.model.Lease
 import com.deptos.android.domain.model.LeaseTimeRange
 import com.deptos.android.domain.model.SyncStatus
+import com.deptos.android.ui.CollapsibleSection
+import com.deptos.android.ui.FormErrorScroller
 import com.deptos.android.ui.SyncStatusBadge
 import com.deptos.android.ui.label
 import com.deptos.android.ui.messageText
@@ -52,7 +61,6 @@ import com.deptos.android.ui.messageText
 fun LeasesScreen(viewModel: LeasesViewModel = hiltViewModel()) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     if (state.formVisible) {
-        BackHandler(enabled = true) { viewModel.closeForm() }
         LeaseFormScreen(
             state = state,
             onFormChange = viewModel::onFormChange,
@@ -179,6 +187,14 @@ private fun LeaseCard(
     }
 }
 
+private enum class LeaseFormSection(val titleRes: Int, val defaultExpanded: Boolean) {
+    GENERAL(R.string.lease_section_general, true),
+    CONDITIONS(R.string.lease_section_conditions, true),
+}
+
+private const val KEY_LEASE_NAME = "lease_name"
+private const val KEY_LEASE_TERMS = "lease_terms"
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LeaseFormScreen(
@@ -191,6 +207,38 @@ private fun LeaseFormScreen(
     val form = state.form
     val enabled = state.canWrite && !state.saving && !state.deleting
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
+    val initialForm = remember(state.editingLocalId) { state.form }
+    var showDiscardDialog by rememberSaveable { mutableStateOf(false) }
+    val hasChanges = form != initialForm
+    val defaultMask = LeaseFormSection.entries.fold(0) { mask, section ->
+        if (section.defaultExpanded) mask or (1 shl section.ordinal) else mask
+    }
+    var expandedMask by rememberSaveable(state.editingLocalId) { mutableStateOf(defaultMask) }
+    val errorScroller = remember { FormErrorScroller() }
+    val focusManager = LocalFocusManager.current
+    fun sectionExpanded(section: LeaseFormSection): Boolean = expandedMask and (1 shl section.ordinal) != 0
+    fun toggleSection(section: LeaseFormSection) {
+        expandedMask = expandedMask xor (1 shl section.ordinal)
+    }
+    fun expandSection(section: LeaseFormSection) {
+        expandedMask = expandedMask or (1 shl section.ordinal)
+    }
+    val requestBack = {
+        if (hasChanges) showDiscardDialog = true else onBack()
+    }
+    BackHandler(enabled = true) {
+        if (!state.saving && !state.deleting) requestBack()
+    }
+    val firstError = form.firstErrorField(state.nameError, state.termsError)
+    LaunchedEffect(firstError) {
+        val field = firstError ?: return@LaunchedEffect
+        val target = when (field) {
+            LeaseFormField.NAME -> LeaseFormSection.GENERAL to KEY_LEASE_NAME
+            LeaseFormField.NUMBER_OF_TERMS -> LeaseFormSection.CONDITIONS to KEY_LEASE_TERMS
+        }
+        expandSection(target.first)
+        errorScroller.scrollTo(target.second)
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -200,7 +248,9 @@ private fun LeaseFormScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack, enabled = !state.saving && !state.deleting) { Text(stringResource(R.string.lease_back)) }
+            TextButton(onClick = requestBack, enabled = !state.saving && !state.deleting) {
+                Text(stringResource(R.string.lease_back))
+            }
             Text(
                 text = stringResource(
                     if (state.editingLocalId == null) R.string.lease_new else R.string.lease_edit,
@@ -209,76 +259,112 @@ private fun LeaseFormScreen(
                 fontWeight = FontWeight.SemiBold,
             )
         }
-        OutlinedTextField(
-            value = form.name,
-            onValueChange = { onFormChange(form.copy(name = it)) },
-            label = { Text(stringResource(R.string.lease_name)) },
-            enabled = enabled,
-            singleLine = true,
-            isError = state.nameError,
-            supportingText = if (state.nameError) {
-                { Text(stringResource(R.string.lease_error_name)) }
-            } else {
-                null
-            },
-            modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-            value = form.description,
-            onValueChange = { onFormChange(form.copy(description = it)) },
-            label = { Text(stringResource(R.string.lease_description)) },
-            enabled = enabled,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-            value = form.numberOfTerms,
-            onValueChange = { onFormChange(form.copy(numberOfTerms = it)) },
-            label = { Text(stringResource(R.string.lease_number_of_terms)) },
-            enabled = enabled,
-            singleLine = true,
-            isError = state.termsError,
-            supportingText = if (state.termsError) {
-                { Text(stringResource(R.string.lease_error_terms)) }
-            } else {
-                null
-            },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Text(
-            text = stringResource(R.string.lease_time_range),
-            style = MaterialTheme.typography.labelLarge,
-        )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        CollapsibleSection(
+            title = stringResource(R.string.lease_section_general),
+            expanded = sectionExpanded(LeaseFormSection.GENERAL),
+            onToggle = { toggleSection(LeaseFormSection.GENERAL) },
+            hasError = state.nameError,
         ) {
-            LeaseTimeRange.entries.forEach { range ->
-                FilterChip(
-                    selected = form.timeRange == range.wire,
-                    onClick = { onFormChange(form.copy(timeRange = range.wire)) },
-                    label = { Text(range.label()) },
+            OutlinedTextField(
+                value = form.name,
+                onValueChange = { onFormChange(form.copy(name = it)) },
+                label = { Text(stringResource(R.string.lease_name)) },
+                enabled = enabled,
+                singleLine = true,
+                isError = state.nameError,
+                supportingText = if (state.nameError) {
+                    { Text(stringResource(R.string.lease_error_name)) }
+                } else {
+                    null
+                },
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Text,
+                    imeAction = ImeAction.Next,
+                ),
+                keyboardActions = KeyboardActions(
+                    onNext = { focusManager.moveFocus(FocusDirection.Next) },
+                    onDone = { focusManager.clearFocus() },
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .bringIntoViewRequester(errorScroller.requester(KEY_LEASE_NAME)),
+            )
+            OutlinedTextField(
+                value = form.description,
+                onValueChange = { onFormChange(form.copy(description = it)) },
+                label = { Text(stringResource(R.string.lease_description)) },
+                enabled = enabled,
+                maxLines = 3,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Text,
+                    imeAction = ImeAction.Done,
+                ),
+                keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        CollapsibleSection(
+            title = stringResource(R.string.lease_section_conditions),
+            expanded = sectionExpanded(LeaseFormSection.CONDITIONS),
+            onToggle = { toggleSection(LeaseFormSection.CONDITIONS) },
+            hasError = state.termsError,
+        ) {
+            OutlinedTextField(
+                value = form.numberOfTerms,
+                onValueChange = { onFormChange(form.copy(numberOfTerms = it)) },
+                label = { Text(stringResource(R.string.lease_number_of_terms)) },
+                enabled = enabled,
+                singleLine = true,
+                isError = state.termsError,
+                supportingText = if (state.termsError) {
+                    { Text(stringResource(R.string.lease_error_terms)) }
+                } else {
+                    null
+                },
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Number,
+                    imeAction = ImeAction.Done,
+                ),
+                keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .bringIntoViewRequester(errorScroller.requester(KEY_LEASE_TERMS)),
+            )
+            Text(
+                text = stringResource(R.string.lease_time_range),
+                style = MaterialTheme.typography.labelLarge,
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                LeaseTimeRange.entries.forEach { range ->
+                    FilterChip(
+                        selected = form.timeRange == range.wire,
+                        onClick = { onFormChange(form.copy(timeRange = range.wire)) },
+                        label = { Text(range.label()) },
+                        enabled = enabled,
+                    )
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(
+                    checked = form.active,
+                    onCheckedChange = { onFormChange(form.copy(active = it)) },
                     enabled = enabled,
                 )
+                Text(stringResource(R.string.lease_active))
             }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(
-                checked = form.active,
-                onCheckedChange = { onFormChange(form.copy(active = it)) },
-                enabled = enabled,
-            )
-            Text(stringResource(R.string.lease_active))
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(
-                checked = form.autoRenew,
-                onCheckedChange = { onFormChange(form.copy(autoRenew = it)) },
-                enabled = enabled,
-            )
-            Text(stringResource(R.string.lease_auto_renew))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(
+                    checked = form.autoRenew,
+                    onCheckedChange = { onFormChange(form.copy(autoRenew = it)) },
+                    enabled = enabled,
+                )
+                Text(stringResource(R.string.lease_auto_renew))
+            }
         }
         state.error?.let { error ->
             Text(text = error.messageText(), color = MaterialTheme.colorScheme.error)
@@ -327,6 +413,28 @@ private fun LeaseFormScreen(
             dismissButton = {
                 TextButton(onClick = { confirmDelete = false }) {
                     Text(stringResource(R.string.lease_cancel))
+                }
+            },
+        )
+    }
+    if (showDiscardDialog) {
+        AlertDialog(
+            onDismissRequest = { showDiscardDialog = false },
+            title = { Text(stringResource(R.string.form_discard_title)) },
+            text = { Text(stringResource(R.string.form_discard_message)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDiscardDialog = false
+                        onBack()
+                    },
+                ) {
+                    Text(stringResource(R.string.form_discard_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDiscardDialog = false }) {
+                    Text(stringResource(R.string.form_discard_cancel))
                 }
             },
         )

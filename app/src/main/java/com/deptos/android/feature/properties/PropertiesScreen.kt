@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -27,6 +29,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,8 +37,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -44,6 +50,8 @@ import com.deptos.android.R
 import com.deptos.android.domain.model.Property
 import com.deptos.android.domain.model.PropertyKind
 import com.deptos.android.domain.model.SyncStatus
+import com.deptos.android.ui.CollapsibleSection
+import com.deptos.android.ui.FormErrorScroller
 import com.deptos.android.ui.SyncStatusBadge
 import com.deptos.android.ui.label
 import com.deptos.android.ui.messageText
@@ -53,7 +61,6 @@ fun PropertiesScreen(viewModel: PropertiesViewModel = hiltViewModel()) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     when {
         state.formVisible -> {
-            BackHandler(enabled = true) { viewModel.closeForm() }
             PropertyFormScreen(
                 state = state,
                 onFormChange = viewModel::onFormChange,
@@ -217,6 +224,17 @@ private fun propertyStatusLabel(status: String): String = stringResource(
     },
 )
 
+private enum class PropertyFormSection(val titleRes: Int, val defaultExpanded: Boolean) {
+    GENERAL(R.string.property_section_general, true),
+    DETAILS(R.string.property_section_details, true),
+    CONTACT(R.string.property_section_contact, false),
+    LOCATION(R.string.property_section_location, false),
+}
+
+private const val KEY_PROPERTY_NAME = "property_name"
+private const val KEY_PROPERTY_SURFACE = "property_surface"
+private const val KEY_PROPERTY_PRICE = "property_price"
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PropertyFormScreen(
@@ -228,6 +246,38 @@ private fun PropertyFormScreen(
 ) {
     val form = state.form
     val enabled = state.canWrite && !state.saving
+    val initialForm = remember(state.editingLocalId) { state.form }
+    var showDiscardDialog by rememberSaveable { mutableStateOf(false) }
+    val hasChanges = form != initialForm
+    val defaultMask = PropertyFormSection.entries.fold(0) { mask, section ->
+        if (section.defaultExpanded) mask or (1 shl section.ordinal) else mask
+    }
+    var expandedMask by rememberSaveable(state.editingLocalId) { mutableStateOf(defaultMask) }
+    val errorScroller = remember { FormErrorScroller() }
+    fun sectionExpanded(section: PropertyFormSection): Boolean = expandedMask and (1 shl section.ordinal) != 0
+    fun toggleSection(section: PropertyFormSection) {
+        expandedMask = expandedMask xor (1 shl section.ordinal)
+    }
+    fun expandSection(section: PropertyFormSection) {
+        expandedMask = expandedMask or (1 shl section.ordinal)
+    }
+    val requestBack = {
+        if (hasChanges) showDiscardDialog = true else onBack()
+    }
+    BackHandler(enabled = true) {
+        if (!state.saving) requestBack()
+    }
+    val firstError = form.firstErrorField(state.nameError, state.surfaceError, state.priceError)
+    LaunchedEffect(firstError) {
+        val field = firstError ?: return@LaunchedEffect
+        val target = when (field) {
+            PropertyFormField.NAME -> PropertyFormSection.GENERAL to KEY_PROPERTY_NAME
+            PropertyFormField.SURFACE -> PropertyFormSection.DETAILS to KEY_PROPERTY_SURFACE
+            PropertyFormField.PRICE -> PropertyFormSection.DETAILS to KEY_PROPERTY_PRICE
+        }
+        expandSection(target.first)
+        errorScroller.scrollTo(target.second)
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -237,7 +287,9 @@ private fun PropertyFormScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack, enabled = !state.saving) { Text(stringResource(R.string.property_back)) }
+            TextButton(onClick = requestBack, enabled = !state.saving) {
+                Text(stringResource(R.string.property_back))
+            }
             Text(
                 text = stringResource(
                     if (state.editingLocalId == null) R.string.property_new else R.string.property_edit,
@@ -246,103 +298,145 @@ private fun PropertyFormScreen(
                 fontWeight = FontWeight.SemiBold,
             )
         }
-        PropertyField(
-            value = form.name,
-            label = stringResource(R.string.property_name),
-            enabled = enabled,
-            error = if (state.nameError) stringResource(R.string.property_error_name) else null,
-            onChange = { onFormChange(form.copy(name = it)) },
-        )
-        Text(
-            text = stringResource(R.string.property_kind),
-            style = MaterialTheme.typography.labelLarge,
-        )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        CollapsibleSection(
+            title = stringResource(R.string.property_section_general),
+            expanded = sectionExpanded(PropertyFormSection.GENERAL),
+            onToggle = { toggleSection(PropertyFormSection.GENERAL) },
+            hasError = state.nameError,
         ) {
-            PropertyKind.entries.forEach { kind ->
-                FilterChip(
-                    selected = form.kind == kind.wire,
-                    onClick = { onFormChange(form.copy(kind = kind.wire)) },
-                    label = { Text(kind.label()) },
-                    enabled = enabled,
-                )
+            PropertyField(
+                value = form.name,
+                label = stringResource(R.string.property_name),
+                enabled = enabled,
+                imeAction = ImeAction.Next,
+                error = if (state.nameError) stringResource(R.string.property_error_name) else null,
+                modifier = Modifier.bringIntoViewRequester(errorScroller.requester(KEY_PROPERTY_NAME)),
+                onChange = { onFormChange(form.copy(name = it)) },
+            )
+            Text(
+                text = stringResource(R.string.property_kind),
+                style = MaterialTheme.typography.labelLarge,
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                PropertyKind.entries.forEach { kind ->
+                    FilterChip(
+                        selected = form.kind == kind.wire,
+                        onClick = { onFormChange(form.copy(kind = kind.wire)) },
+                        label = { Text(kind.label()) },
+                        enabled = enabled,
+                    )
+                }
             }
+            PropertyField(
+                value = form.description,
+                label = stringResource(R.string.property_description),
+                enabled = enabled,
+                imeAction = ImeAction.Done,
+                onChange = { onFormChange(form.copy(description = it)) },
+            )
         }
-        PropertyField(
-            value = form.description,
-            label = stringResource(R.string.property_description),
-            enabled = enabled,
-            onChange = { onFormChange(form.copy(description = it)) },
-        )
-        PropertyField(
-            value = form.surface,
-            label = stringResource(R.string.property_surface),
-            enabled = enabled,
-            keyboardType = KeyboardType.Decimal,
-            error = if (state.surfaceError) stringResource(R.string.property_error_surface) else null,
-            onChange = { onFormChange(form.copy(surface = it)) },
-        )
-        PropertyField(
-            value = form.price,
-            label = stringResource(R.string.property_price),
-            enabled = enabled,
-            keyboardType = KeyboardType.Decimal,
-            error = if (state.priceError) stringResource(R.string.property_error_price) else null,
-            onChange = { onFormChange(form.copy(price = it)) },
-        )
-        PropertyField(
-            value = form.phone,
-            label = stringResource(R.string.property_phone),
-            enabled = enabled,
-            keyboardType = KeyboardType.Phone,
-            onChange = { onFormChange(form.copy(phone = it)) },
-        )
-        PropertyField(
-            value = form.digicode,
-            label = stringResource(R.string.property_digicode),
-            enabled = enabled,
-            onChange = { onFormChange(form.copy(digicode = it)) },
-        )
-        PropertyField(
-            value = form.street1,
-            label = stringResource(R.string.property_street1),
-            enabled = enabled,
-            onChange = { onFormChange(form.copy(street1 = it)) },
-        )
-        PropertyField(
-            value = form.street2,
-            label = stringResource(R.string.property_street2),
-            enabled = enabled,
-            onChange = { onFormChange(form.copy(street2 = it)) },
-        )
-        PropertyField(
-            value = form.zipCode,
-            label = stringResource(R.string.property_zip),
-            enabled = enabled,
-            onChange = { onFormChange(form.copy(zipCode = it)) },
-        )
-        PropertyField(
-            value = form.city,
-            label = stringResource(R.string.property_city),
-            enabled = enabled,
-            onChange = { onFormChange(form.copy(city = it)) },
-        )
-        PropertyField(
-            value = form.state,
-            label = stringResource(R.string.property_state),
-            enabled = enabled,
-            onChange = { onFormChange(form.copy(state = it)) },
-        )
-        PropertyField(
-            value = form.country,
-            label = stringResource(R.string.property_country),
-            enabled = enabled,
-            onChange = { onFormChange(form.copy(country = it)) },
-        )
+        CollapsibleSection(
+            title = stringResource(R.string.property_section_details),
+            expanded = sectionExpanded(PropertyFormSection.DETAILS),
+            onToggle = { toggleSection(PropertyFormSection.DETAILS) },
+            hasError = state.surfaceError || state.priceError,
+        ) {
+            PropertyField(
+                value = form.surface,
+                label = stringResource(R.string.property_surface),
+                enabled = enabled,
+                keyboardType = KeyboardType.Decimal,
+                imeAction = ImeAction.Next,
+                error = if (state.surfaceError) stringResource(R.string.property_error_surface) else null,
+                modifier = Modifier.bringIntoViewRequester(errorScroller.requester(KEY_PROPERTY_SURFACE)),
+                onChange = { onFormChange(form.copy(surface = it)) },
+            )
+            PropertyField(
+                value = form.price,
+                label = stringResource(R.string.property_price),
+                enabled = enabled,
+                keyboardType = KeyboardType.Decimal,
+                imeAction = ImeAction.Done,
+                error = if (state.priceError) stringResource(R.string.property_error_price) else null,
+                modifier = Modifier.bringIntoViewRequester(errorScroller.requester(KEY_PROPERTY_PRICE)),
+                onChange = { onFormChange(form.copy(price = it)) },
+            )
+        }
+        CollapsibleSection(
+            title = stringResource(R.string.property_section_contact),
+            expanded = sectionExpanded(PropertyFormSection.CONTACT),
+            onToggle = { toggleSection(PropertyFormSection.CONTACT) },
+        ) {
+            PropertyField(
+                value = form.phone,
+                label = stringResource(R.string.property_phone),
+                enabled = enabled,
+                keyboardType = KeyboardType.Phone,
+                imeAction = ImeAction.Next,
+                onChange = { onFormChange(form.copy(phone = it)) },
+            )
+            PropertyField(
+                value = form.digicode,
+                label = stringResource(R.string.property_digicode),
+                enabled = enabled,
+                imeAction = ImeAction.Done,
+                onChange = { onFormChange(form.copy(digicode = it)) },
+            )
+        }
+        CollapsibleSection(
+            title = stringResource(R.string.property_section_location),
+            expanded = sectionExpanded(PropertyFormSection.LOCATION),
+            onToggle = { toggleSection(PropertyFormSection.LOCATION) },
+        ) {
+            PropertyField(
+                value = form.street1,
+                label = stringResource(R.string.property_street1),
+                enabled = enabled,
+                imeAction = ImeAction.Next,
+                onChange = { onFormChange(form.copy(street1 = it)) },
+            )
+            PropertyField(
+                value = form.street2,
+                label = stringResource(R.string.property_street2),
+                enabled = enabled,
+                imeAction = ImeAction.Next,
+                onChange = { onFormChange(form.copy(street2 = it)) },
+            )
+            PropertyField(
+                value = form.zipCode,
+                label = stringResource(R.string.property_zip),
+                enabled = enabled,
+                keyboardType = KeyboardType.Number,
+                imeAction = ImeAction.Next,
+                onChange = { onFormChange(form.copy(zipCode = it)) },
+            )
+            PropertyField(
+                value = form.city,
+                label = stringResource(R.string.property_city),
+                enabled = enabled,
+                imeAction = ImeAction.Next,
+                onChange = { onFormChange(form.copy(city = it)) },
+            )
+            PropertyField(
+                value = form.state,
+                label = stringResource(R.string.property_state),
+                enabled = enabled,
+                imeAction = ImeAction.Next,
+                onChange = { onFormChange(form.copy(state = it)) },
+            )
+            PropertyField(
+                value = form.country,
+                label = stringResource(R.string.property_country),
+                enabled = enabled,
+                imeAction = ImeAction.Done,
+                onChange = { onFormChange(form.copy(country = it)) },
+            )
+        }
         state.error?.let { error ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -366,6 +460,28 @@ private fun PropertyFormScreen(
                 )
             }
         }
+    }
+    if (showDiscardDialog) {
+        AlertDialog(
+            onDismissRequest = { showDiscardDialog = false },
+            title = { Text(stringResource(R.string.form_discard_title)) },
+            text = { Text(stringResource(R.string.form_discard_message)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDiscardDialog = false
+                        onBack()
+                    },
+                ) {
+                    Text(stringResource(R.string.form_discard_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDiscardDialog = false }) {
+                    Text(stringResource(R.string.form_discard_cancel))
+                }
+            },
+        )
     }
 }
 
@@ -495,9 +611,12 @@ private fun PropertyField(
     label: String,
     enabled: Boolean,
     keyboardType: KeyboardType = KeyboardType.Text,
+    imeAction: ImeAction = ImeAction.Next,
     error: String? = null,
+    modifier: Modifier = Modifier,
     onChange: (String) -> Unit,
 ) {
+    val focusManager = LocalFocusManager.current
     OutlinedTextField(
         value = value,
         onValueChange = onChange,
@@ -506,7 +625,11 @@ private fun PropertyField(
         singleLine = true,
         isError = error != null,
         supportingText = error?.let { { Text(it) } },
-        keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
-        modifier = Modifier.fillMaxWidth(),
+        keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),
+        keyboardActions = KeyboardActions(
+            onNext = { focusManager.moveFocus(FocusDirection.Next) },
+            onDone = { focusManager.clearFocus() },
+        ),
+        modifier = modifier.fillMaxWidth(),
     )
 }
