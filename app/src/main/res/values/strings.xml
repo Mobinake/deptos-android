@@ -446,4 +446,12 @@
     <string name="onboarding_done_title">Organización lista</string>
     <string name="onboarding_done_body">Ya podés empezar a trabajar. Los datos fiscales, societarios y bancarios se pueden completar o editar cuando quieras desde Configuración → Organización.</string>
     <string name="onboarding_continue">Continuar</string>
+
+    <string name="text_show">Mostrar</string>
+    <string name="text_hide">Ocultar</string>
+    <string name="text_show_description">Mostrar contraseña</string>
+    <string name="text_hide_description">Ocultar contraseña</string>
+    <string name="loading_content_description">Cargando…</string>
+    <string name="rents_period_prev_year">Año anterior</string>
+    <string name="rents_period_next_year">Año siguiente</string>
 </resources>

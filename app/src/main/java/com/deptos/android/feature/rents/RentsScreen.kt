@@ -48,6 +48,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -204,7 +208,9 @@ private fun RentsListScreen(
                     Text(
                         text = error.messageText(),
                         color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .semantics { liveRegion = LiveRegionMode.Polite },
                     )
                     TextButton(onClick = onClearError) {
                         Text(stringResource(R.string.rent_cancel))
@@ -213,7 +219,12 @@ private fun RentsListScreen(
             }
 
             if (state.loading) {
-                CircularProgressIndicator(modifier = Modifier.padding(16.dp))
+                val loadingDescription = stringResource(R.string.loading_content_description)
+                CircularProgressIndicator(
+                    modifier = Modifier
+                        .padding(16.dp)
+                        .semantics { contentDescription = loadingDescription },
+                )
             } else if (state.rents.isEmpty()) {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
@@ -317,7 +328,10 @@ private fun PeriodPickerDialog(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(onClick = { if (selectedYear > 1970) selectedYear -= 1 }) {
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = null)
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                            contentDescription = stringResource(R.string.rents_period_prev_year),
+                        )
                     }
                     Text(
                         text = selectedYear.toString(),
@@ -325,7 +339,10 @@ private fun PeriodPickerDialog(
                         fontWeight = FontWeight.Bold,
                     )
                     IconButton(onClick = { if (selectedYear < 2100) selectedYear += 1 }) {
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = stringResource(R.string.rents_period_next_year),
+                        )
                     }
                 }
                 for (rowIndex in 0..2) {
@@ -587,7 +604,9 @@ private fun RentDetailScreen(
                     Text(
                         text = error.messageText(),
                         color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .semantics { liveRegion = LiveRegionMode.Polite },
                     )
                     TextButton(onClick = onClearError) {
                         Text(stringResource(R.string.rent_cancel))
@@ -597,7 +616,12 @@ private fun RentDetailScreen(
 
             if (detail == null) {
                 if (state.detailRefreshing) {
-                    CircularProgressIndicator(modifier = Modifier.padding(16.dp))
+                    val loadingDescription = stringResource(R.string.loading_content_description)
+                    CircularProgressIndicator(
+                        modifier = Modifier
+                            .padding(16.dp)
+                            .semantics { contentDescription = loadingDescription },
+                    )
                 } else {
                     Text(
                         text = stringResource(R.string.rent_not_found),
@@ -874,7 +898,9 @@ private fun OfflineNoticeBanner(text: String) {
             text = text,
             color = MaterialTheme.colorScheme.onErrorContainer,
             style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier
+                .padding(12.dp)
+                .semantics { liveRegion = LiveRegionMode.Polite },
         )
     }
 }
@@ -974,6 +1000,7 @@ private fun RecordPaymentDialog(
                         text = error.messageText(),
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     )
                 }
             }
@@ -1052,6 +1079,7 @@ private fun RentAdjustmentsDialog(
                         text = error.messageText(),
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     )
                 }
             }

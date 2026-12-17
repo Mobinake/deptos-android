@@ -27,6 +27,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -156,7 +160,12 @@ fun OrganizationFormContent(
         header()
 
         if (state.loading) {
-            CircularProgressIndicator(modifier = Modifier.padding(top = 12.dp))
+            val loadingDescription = stringResource(R.string.loading_content_description)
+            CircularProgressIndicator(
+                modifier = Modifier
+                    .padding(top = 12.dp)
+                    .semantics { contentDescription = loadingDescription },
+            )
         }
 
         if (compact) {
@@ -545,7 +554,11 @@ fun OrganizationFormContent(
         }
 
         state.error?.let { error ->
-            Text(text = error.messageText(), color = MaterialTheme.colorScheme.error)
+            Text(
+                text = error.messageText(),
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
         }
         if (state.saved) {
             Text(text = stringResource(R.string.org_saved), color = MaterialTheme.colorScheme.primary)
