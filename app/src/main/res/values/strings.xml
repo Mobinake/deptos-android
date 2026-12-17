@@ -552,4 +552,6 @@
     <string name="help_faq_roles_body">Puede operar propiedades, contratos, inquilinos, alquileres y ver la organización, pero no puede editar la organización, invitar o quitar colaboradores ni cambiar el correo (SMTP).</string>
     <string name="help_faq_data_title">¿Cómo empiezo si mi organización ya tiene datos?</string>
     <string name="help_faq_data_body">Si ya hay datos en el servidor, tocá Actualizar en Propiedades, Contratos, Inquilinos y Alquileres para descargarlos al dispositivo. La tarjeta Primeros pasos te mostrará qué falta completar.</string>
+    <string name="rent_view_tenant">Ver inquilino</string>
+    <string name="rent_view_property">Ver propiedad</string>
 </resources>

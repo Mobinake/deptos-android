@@ -15,6 +15,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
@@ -56,6 +57,7 @@ class LeasesViewModel @Inject constructor(
 
     init {
         observeList()
+        openRouteLease()
     }
 
     fun onActiveOnlyChange(value: Boolean) {
@@ -217,6 +219,38 @@ class LeasesViewModel @Inject constructor(
         }
     }
 
+    private fun openRouteLease() {
+        val localId = savedStateHandle.get<String>(OPEN_LOCAL_ID_KEY)?.takeIf { it.isNotBlank() }
+        val serverId = savedStateHandle.get<Int>(OPEN_SERVER_ID_KEY)
+        if (localId == null && serverId == null) return
+        savedStateHandle[OPEN_LOCAL_ID_KEY] = null
+        savedStateHandle[OPEN_SERVER_ID_KEY] = null
+        viewModelScope.launch {
+            val resolved = serverId?.let { repository.findLocalIdByServerId(it) } ?: localId ?: return@launch
+            val lease = repository.observeLease(resolved).first() ?: return@launch
+            openLeaseDetail(lease)
+        }
+    }
+
+    private fun openLeaseDetail(lease: Lease) {
+        val current = _uiState.value
+        if (current.saving || current.deleting) return
+        val form = lease.toForm()
+        savedStateHandle[FORM_KEY] = json.encodeToString(form)
+        savedStateHandle[FORM_VISIBLE_KEY] = true
+        savedStateHandle[EDITING_KEY] = lease.localId
+        _uiState.update {
+            it.copy(
+                form = form,
+                formVisible = true,
+                editingLocalId = lease.localId,
+                nameError = false,
+                termsError = false,
+                error = null,
+            )
+        }
+    }
+
     private fun restoreForm(): LeaseForm =
         savedStateHandle.get<String>(FORM_KEY)
             ?.let { encoded -> runCatching { json.decodeFromString<LeaseForm>(encoded) }.getOrNull() }
@@ -232,6 +266,8 @@ class LeasesViewModel @Inject constructor(
         const val FORM_KEY = "lease_form"
         const val FORM_VISIBLE_KEY = "lease_form_visible"
         const val EDITING_KEY = "lease_editing_local_id"
+        const val OPEN_LOCAL_ID_KEY = "openLocalId"
+        const val OPEN_SERVER_ID_KEY = "openServerId"
         val TERMS_RANGE = 1..1200
     }
 }
