@@ -1,0 +1,40 @@
+name: Solicitud de funcionalidad
+description: Proponer una nueva funcionalidad o mejora para deptos-android
+title: "[Feat]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problema o necesidad
+      description: Qué necesidad de negocio o técnica motiva esta propuesta.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Propuesta
+      description: Descripción clara de la solución o comportamiento deseado.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance_criteria
+    attributes:
+      label: Criterios de aceptación
+      description: Lista verificable de condiciones para considerar completo el cambio.
+      placeholder: |
+        - [ ] Criterio 1
+        - [ ] Criterio 2
+    validations:
+      required: true
+  - type: dropdown
+    id: scope
+    attributes:
+      label: Alcance estimado
+      options:
+        - Android (app/)
+        - Server (server/)
+        - Full-stack (app/ + server/)
+        - CI / Infraestructura / Docs
+    validations:
+      required: true

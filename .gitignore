@@ -38,3 +38,6 @@ captures/
 Thumbs.db
 *.swp
 *~
+
+# Artefactos y salidas locales
+artifacts/
