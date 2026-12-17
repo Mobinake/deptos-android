@@ -780,7 +780,9 @@ private fun TerminationSettlementDialog(
         title = { Text(stringResource(R.string.tenant_settlement_title)) },
         text = {
             Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .imePadding(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 SettlementRow(
@@ -936,7 +938,9 @@ private fun DepositDialog(
         title = { Text(stringResource(R.string.tenant_deposit_add)) },
         text = {
             Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .imePadding(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(stringResource(R.string.tenant_deposit_kind), style = MaterialTheme.typography.labelLarge)

@@ -87,6 +87,7 @@ class DefaultTenantRepository @Inject constructor(
                     properties = draft.toPropertyEntities(localId),
                     deposits = emptyList(),
                 )
+                syncPropertyStatuses(db.propertyDao(), dao, draft.properties.map { it.propertyId })
                 enqueue(
                     localId = localId,
                     operation = SyncOperation.CREATE,
@@ -114,11 +115,13 @@ class DefaultTenantRepository @Inject constructor(
                     syncStatus = targetStatus.wire,
                     updatedAt = nowIso(),
                 )
+                val affectedPropertyIds = existing.properties.map { it.propertyId } + draft.properties.map { it.propertyId }
                 dao.replaceEditableChildren(
                     entity = changed,
                     contacts = draft.toContactEntities(localId),
                     properties = draft.toPropertyEntities(localId),
                 )
+                syncPropertyStatuses(db.propertyDao(), dao, affectedPropertyIds)
                 val createPayload = json.encodeToString(draft.toWriteDto())
                 val delta = draft.toPatchJson(json, existing)
                 val ops = opDao.opsForLocal(localId)
@@ -165,6 +168,7 @@ class DefaultTenantRepository @Inject constructor(
         localCall {
             db.withTransaction {
                 val existing = dao.fullByLocalId(localId) ?: failNotFound()
+                val affectedPropertyIds = existing.properties.map { it.propertyId }
                 if (existing.tenant.serverId == null) {
                     val createOp = opDao.opsForLocal(localId)
                         .firstOrNull { it.operation == SyncOperation.CREATE.wire }
@@ -190,6 +194,7 @@ class DefaultTenantRepository @Inject constructor(
                     )
                     dao.deleteByLocalId(localId)
                 }
+                syncPropertyStatuses(db.propertyDao(), dao, affectedPropertyIds)
             }
             syncTrigger.requestSync()
         }
@@ -218,6 +223,7 @@ class DefaultTenantRepository @Inject constructor(
                 } else if (pending.operation == SyncOperation.DELETE.wire) {
                     opDao.update(pending.copy(retryCount = 0, lastError = null))
                     dao.deleteByLocalId(localId)
+                    syncPropertyStatuses(db.propertyDao(), dao, existing.properties.map { it.propertyId })
                 } else {
                     val status = if (existing.tenant.serverId == null) {
                         SyncStatus.PENDING_CREATE
@@ -394,6 +400,11 @@ class DefaultTenantRepository @Inject constructor(
                                 deposits = dto.toDepositEntities(tenantLocalId),
                             )
                             opDao.deleteForLocal(tenantLocalId)
+                            syncPropertyStatuses(
+                                db.propertyDao(),
+                                dao,
+                                latest.properties.map { it.propertyId } + dto.properties.map { it.propertyId },
+                            )
                         }
                     }
                     db.localMetaDao().bump(LocalMetaKeys.TENANT_ONLINE_EPOCH)
@@ -498,6 +509,12 @@ class DefaultTenantRepository @Inject constructor(
                             )
                         }
                     }
+
+                    val releasedIds = response.releasedProperties.map { it.propertyId }.toSet()
+                    val remainingIds = response.tenant.properties
+                        .map { it.propertyId }
+                        .filterNot { it in releasedIds }
+                    syncPropertyStatuses(propertyDao, dao, remainingIds)
 
                     val rentDao = db.rentDao()
                     rentDao.deleteFutureRentsForTenant(
@@ -629,17 +646,28 @@ class DefaultTenantRepository @Inject constructor(
                             properties = dto.toPropertyEntities(localId),
                             deposits = dto.toDepositEntities(localId),
                         )
+                        syncPropertyStatuses(db.propertyDao(), dao, dto.properties.map { it.propertyId })
                     }
                     SyncStatus.fromWire(existing.syncStatus) == SyncStatus.SYNCED -> {
                         val localId = existing.localId
+                        val priorPropertyIds = dao.propertiesFor(localId).map { it.propertyId }
                         dao.replaceWithChildren(
                             entity = dto.toEntity(localId = localId, syncStatus = SyncStatus.SYNCED),
                             contacts = dto.toContactEntities(localId),
                             properties = dto.toPropertyEntities(localId),
                             deposits = dto.toDepositEntities(localId),
                         )
+                        syncPropertyStatuses(
+                            db.propertyDao(),
+                            dao,
+                            priorPropertyIds + dto.properties.map { it.propertyId },
+                        )
                     }
-                    else -> Unit
+                    else -> syncPropertyStatuses(
+                        db.propertyDao(),
+                        dao,
+                        dao.propertiesFor(existing.localId).map { it.propertyId },
+                    )
                 }
             }
         }
@@ -650,7 +678,9 @@ class DefaultTenantRepository @Inject constructor(
         if (SyncStatus.fromWire(existing.syncStatus) != SyncStatus.SYNCED) return
         if (opDao.latestForLocal(existing.localId) != null) return
         if (hasPendingDelete(serverId)) return
+        val propertyIds = dao.propertiesFor(existing.localId).map { it.propertyId }
         dao.deleteByLocalId(existing.localId)
+        syncPropertyStatuses(db.propertyDao(), dao, propertyIds)
     }
 
     private suspend fun hasPendingDelete(serverId: Int): Boolean =

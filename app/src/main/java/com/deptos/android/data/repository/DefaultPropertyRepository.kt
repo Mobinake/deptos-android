@@ -260,7 +260,9 @@ class DefaultPropertyRepository @Inject constructor(
                 SyncStatus.fromWire(existing.syncStatus) == SyncStatus.SYNCED -> dao.upsert(
                     dto.toEntity(localId = existing.localId, syncStatus = SyncStatus.SYNCED),
                 )
-                else -> Unit
+                else -> if (existing.status != dto.status) {
+                    dao.upsert(existing.copy(status = dto.status))
+                }
             }
         }
     }

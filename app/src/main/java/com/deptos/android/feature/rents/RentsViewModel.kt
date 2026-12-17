@@ -459,6 +459,7 @@ class RentsViewModel @Inject constructor(
                             error = null,
                         )
                     }
+                    viewModelScope.launch { repository.refreshTenantRents(tenantId) }
                 }
                 .onFailure { failure ->
                     _uiState.update {

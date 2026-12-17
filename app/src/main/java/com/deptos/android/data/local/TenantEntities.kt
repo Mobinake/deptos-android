@@ -208,6 +208,18 @@ interface TenantDao {
     @Query("SELECT * FROM tenant_properties WHERE tenant_local_id = :tenantLocalId ORDER BY id ASC")
     suspend fun propertiesFor(tenantLocalId: String): List<TenantPropertyEntity>
 
+    @Query(
+        """
+        SELECT DISTINCT tp.property_id
+        FROM tenant_properties tp
+        INNER JOIN tenants t ON t.local_id = tp.tenant_local_id
+        WHERE t.termination_date IS NULL
+          AND t.status = 'active'
+          AND tp.property_id IN (:propertyIds)
+        """,
+    )
+    suspend fun activeOccupiedPropertyIds(propertyIds: List<Int>): List<Int>
+
     @Query("SELECT * FROM security_deposits WHERE tenant_local_id = :tenantLocalId ORDER BY id ASC")
     suspend fun depositsFor(tenantLocalId: String): List<SecurityDepositEntity>
 

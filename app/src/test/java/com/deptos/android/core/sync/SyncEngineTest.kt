@@ -2372,4 +2372,61 @@ class SyncEngineTest {
         assertEquals(1, stored?.tenant?.renewalCount)
         assertEquals("2026-12-16T10:00:00Z", stored?.tenant?.lastRenewedAt)
     }
+
+    @Test
+    fun `sync pull actualiza PropertyEntity status desde el servidor incluso con edicion pendiente`() = runBlocking {
+        database.propertyDao().upsert(
+            PropertyEntity(
+                localId = "prop-10",
+                serverId = 10,
+                name = "Depto 10",
+                type = "apartment",
+                status = "vacant",
+                syncStatus = SyncStatus.SYNCED.wire,
+                createdAt = "2026-12-01T10:00:00Z",
+                updatedAt = "2026-12-01T10:00:00Z",
+            ),
+        )
+        database.propertyDao().upsert(
+            PropertyEntity(
+                localId = "prop-11",
+                serverId = 11,
+                name = "Depto 11 pendiente",
+                type = "apartment",
+                status = "vacant",
+                syncStatus = SyncStatus.PENDING_UPDATE.wire,
+                createdAt = "2026-12-01T10:00:00Z",
+                updatedAt = "2026-12-01T10:00:00Z",
+            ),
+        )
+
+        enqueuePullResponses(
+            propertyItems = """
+                {
+                  "id": 10,
+                  "name": "Depto 10",
+                  "type": "apartment",
+                  "status": "occupied",
+                  "created_at": "2026-12-01T10:00:00Z",
+                  "updated_at": "2026-12-02T10:00:00Z"
+                },
+                {
+                  "id": 11,
+                  "name": "Depto 11 servidor",
+                  "type": "apartment",
+                  "status": "occupied",
+                  "created_at": "2026-12-01T10:00:00Z",
+                  "updated_at": "2026-12-02T10:00:00Z"
+                }
+            """.trimIndent(),
+        )
+
+        assertFalse(engine.sync())
+
+        assertEquals("occupied", database.propertyDao().byServerId(10)?.status)
+        val pendingProp = database.propertyDao().byServerId(11)
+        assertEquals("occupied", pendingProp?.status)
+        assertEquals("Depto 11 pendiente", pendingProp?.name)
+        assertEquals(SyncStatus.PENDING_UPDATE.wire, pendingProp?.syncStatus)
+    }
 }

@@ -1796,4 +1796,115 @@ class TenantRepositoryTest {
         assertEquals("TENANT_TERMINATED", failure.code)
         assertTrue(failure.message.orEmpty().contains("terminado"))
     }
+
+    @Test
+    fun `crear editar y borrar inquilino actualiza status occupied y vacant en PropertyEntity`() = runBlocking {
+        database.propertyDao().upsert(
+            PropertyEntity(
+                localId = "prop-5",
+                serverId = 5,
+                name = "Depto 5",
+                type = "apartment",
+                status = "vacant",
+                syncStatus = SyncStatus.SYNCED.wire,
+                createdAt = "2026-01-01T00:00:00Z",
+                updatedAt = "2026-01-01T00:00:00Z",
+            ),
+        )
+        database.propertyDao().upsert(
+            PropertyEntity(
+                localId = "prop-6",
+                serverId = 6,
+                name = "Depto 6",
+                type = "apartment",
+                status = "vacant",
+                syncStatus = SyncStatus.SYNCED.wire,
+                createdAt = "2026-01-01T00:00:00Z",
+                updatedAt = "2026-01-01T00:00:00Z",
+            ),
+        )
+
+        val created = repository.create(
+            TenantDraft(
+                leaseId = 3,
+                name = "Inquilino Activo",
+                beginDate = "2026-01-01",
+                endDate = "2026-12-31",
+                properties = listOf(TenantPropertyDraft(propertyId = 5, rent = "1500000.00")),
+            ),
+        ).getOrThrow()
+
+        assertEquals("occupied", database.propertyDao().byServerId(5)?.status)
+        assertEquals("vacant", database.propertyDao().byServerId(6)?.status)
+
+        repository.update(
+            created.localId,
+            TenantDraft(
+                leaseId = 3,
+                name = "Inquilino Activo",
+                beginDate = "2026-01-01",
+                endDate = "2026-12-31",
+                properties = listOf(TenantPropertyDraft(propertyId = 6, rent = "1600000.00")),
+            ),
+        ).getOrThrow()
+
+        assertEquals("vacant", database.propertyDao().byServerId(5)?.status)
+        assertEquals("occupied", database.propertyDao().byServerId(6)?.status)
+
+        repository.delete(created.localId).getOrThrow()
+
+        assertEquals("vacant", database.propertyDao().byServerId(6)?.status)
+    }
+
+    @Test
+    fun `pull sync de inquilino actualiza status occupied al asignar y vacant al terminar o borrar`() = runBlocking {
+        database.propertyDao().upsert(
+            PropertyEntity(
+                localId = "prop-9",
+                serverId = 9,
+                name = "Depto 9",
+                type = "apartment",
+                status = "vacant",
+                syncStatus = SyncStatus.SYNCED.wire,
+                createdAt = "2026-01-01T00:00:00Z",
+                updatedAt = "2026-01-01T00:00:00Z",
+            ),
+        )
+
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = syncPullJson(
+                    serverTime = "2026-12-03T09:00:00Z",
+                    tenantsJson = tenantJson(
+                        id = 22,
+                        name = "Inquilino Pull",
+                        propertiesJson = """[{"id":5,"property_id":9,"rent":"2000.00","expenses":[],"entry_date":null,"exit_date":null}]""",
+                    ),
+                ),
+            ),
+        )
+        repository.pullDelta().getOrThrow()
+        assertEquals("occupied", database.propertyDao().byServerId(9)?.status)
+
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = syncPullJson(
+                    serverTime = "2026-12-04T09:00:00Z",
+                    tenantsJson = tenantJson(
+                        id = 22,
+                        name = "Inquilino Pull",
+                        status = "terminated",
+                        terminationDate = "2026-12-04",
+                        propertiesJson = """[{"id":5,"property_id":9,"rent":"2000.00","expenses":[],"entry_date":null,"exit_date":"2026-12-04"}]""",
+                    ),
+                ),
+            ),
+        )
+        repository.pullDelta().getOrThrow()
+        assertEquals("vacant", database.propertyDao().byServerId(9)?.status)
+    }
 }
