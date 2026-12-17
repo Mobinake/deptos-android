@@ -554,4 +554,18 @@
     <string name="help_faq_data_body">Si ya hay datos en el servidor, tocá Actualizar en Propiedades, Contratos, Inquilinos y Alquileres para descargarlos al dispositivo. La tarjeta Primeros pasos te mostrará qué falta completar.</string>
     <string name="rent_view_tenant">Ver inquilino</string>
     <string name="rent_view_property">Ver propiedad</string>
+
+    <string name="form_discard_title">¿Descartar cambios sin guardar?</string>
+    <string name="form_discard_message">Se perderán los cambios que no guardaste.</string>
+    <string name="form_discard_confirm">Descartar</string>
+    <string name="form_discard_cancel">Seguir editando</string>
+    <string name="property_section_general">Datos generales</string>
+    <string name="property_section_details">Características</string>
+    <string name="property_section_contact">Contacto y acceso</string>
+    <string name="property_section_location">Ubicación</string>
+    <string name="lease_section_general">Datos generales</string>
+    <string name="lease_section_conditions">Condiciones</string>
+    <string name="tenant_error_contact_name">Ingresá un nombre para el contacto.</string>
+    <string name="tenant_error_property_select">Elegí una propiedad válida.</string>
+    <string name="tenant_error_date">Fecha inválida (AAAA-MM-DD).</string>
 </resources>

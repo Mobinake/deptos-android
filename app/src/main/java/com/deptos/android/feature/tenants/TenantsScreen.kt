@@ -13,8 +13,10 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -36,10 +38,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -47,6 +52,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -61,6 +67,8 @@ import com.deptos.android.domain.model.SyncStatus
 import com.deptos.android.domain.model.Tenant
 import com.deptos.android.domain.model.TenantStatus
 import com.deptos.android.domain.model.TenantTerminationResult
+import com.deptos.android.ui.CollapsibleSection
+import com.deptos.android.ui.FormErrorScroller
 import com.deptos.android.ui.SyncStatusBadge
 import com.deptos.android.ui.label
 import com.deptos.android.ui.messageText
@@ -75,7 +83,6 @@ fun TenantsScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     when {
         state.formVisible -> {
-            BackHandler(enabled = true) { viewModel.closeForm() }
             TenantFormScreen(
                 state = state,
                 onFormChange = viewModel::onFormChange,
@@ -1016,6 +1023,47 @@ private fun DepositDialog(
     )
 }
 
+private enum class TenantFormSection(val titleRes: Int, val defaultExpanded: Boolean) {
+    PERSONAL(R.string.tenant_section_personal, true),
+    ADDRESS(R.string.tenant_section_address, false),
+    DATES(R.string.tenant_section_dates, true),
+    LEASE(R.string.tenant_section_lease, true),
+    BILLING(R.string.tenant_section_billing, true),
+    CONTACTS(R.string.tenant_section_contacts, false),
+    PROPERTIES(R.string.tenant_section_properties, true),
+}
+
+private const val KEY_TENANT_NAME = "tenant_name"
+private const val KEY_TENANT_CAPITAL = "tenant_capital"
+private const val KEY_TENANT_BEGIN_DATE = "tenant_begin_date"
+private const val KEY_TENANT_LEASE_ID = "tenant_lease_id"
+private const val KEY_TENANT_VAT_RATIO = "tenant_vat_ratio"
+private const val KEY_TENANT_DISCOUNT = "tenant_discount"
+private const val KEY_TENANT_DEPOSIT = "tenant_deposit"
+private const val KEY_TENANT_CONTACT_ADD = "tenant_contact_add"
+private const val KEY_TENANT_PROPERTY_ADD = "tenant_property_add"
+
+private fun tenantContactKey(index: Int, field: String): String = "tenant_contact_${index}_$field"
+
+private fun tenantPropertyKey(index: Int, field: String): String = "tenant_property_${index}_$field"
+
+private fun tenantExpenseKey(propertyIndex: Int, expenseIndex: Int, field: String): String =
+    "tenant_property_${propertyIndex}_expense_${expenseIndex}_$field"
+
+private fun firstPropertyRentError(form: TenantForm): String? {
+    form.properties.forEachIndexed { index, property ->
+        if (property.hasRentValueError()) return tenantPropertyKey(index, "rent")
+        if (property.hasEntryDateError()) return tenantPropertyKey(index, "entry")
+        if (property.hasExitDateError()) return tenantPropertyKey(index, "exit")
+        property.expenses.forEachIndexed { expenseIndex, expense ->
+            if (expense.hasAmountError()) return tenantExpenseKey(index, expenseIndex, "amount")
+            if (expense.hasBeginDateError()) return tenantExpenseKey(index, expenseIndex, "begin")
+            if (expense.hasEndDateError()) return tenantExpenseKey(index, expenseIndex, "end")
+        }
+    }
+    return null
+}
+
 @Composable
 private fun TenantFormScreen(
     state: TenantsUiState,
@@ -1026,6 +1074,61 @@ private fun TenantFormScreen(
 ) {
     val form = state.form
     val enabled = state.canWrite && !state.saving && !state.deleting
+    val initialForm = remember(state.editingLocalId) { state.form }
+    var showDiscardDialog by rememberSaveable { mutableStateOf(false) }
+    val hasChanges = form != initialForm
+    val defaultMask = TenantFormSection.entries.fold(0) { mask, section ->
+        if (section.defaultExpanded) mask or (1 shl section.ordinal) else mask
+    }
+    var expandedMask by rememberSaveable(state.editingLocalId) { mutableStateOf(defaultMask) }
+    val errorScroller = remember { FormErrorScroller() }
+    fun sectionExpanded(section: TenantFormSection): Boolean = expandedMask and (1 shl section.ordinal) != 0
+    fun toggleSection(section: TenantFormSection) {
+        expandedMask = expandedMask xor (1 shl section.ordinal)
+    }
+    fun expandSection(section: TenantFormSection) {
+        expandedMask = expandedMask or (1 shl section.ordinal)
+    }
+    val requestBack = {
+        if (hasChanges) showDiscardDialog = true else onBack()
+    }
+    BackHandler(enabled = true) {
+        if (!state.saving && !state.deleting) requestBack()
+    }
+    val contactErrorIndices = if (state.contactsError) form.contactNameErrorIndices() else emptySet()
+    val propertyIdErrorIndices = if (state.propertiesError) form.propertyIdErrorIndices() else emptySet()
+    val firstError: Pair<TenantFormSection, String>? = when {
+        state.nameError -> TenantFormSection.PERSONAL to KEY_TENANT_NAME
+        state.capitalError -> TenantFormSection.PERSONAL to KEY_TENANT_CAPITAL
+        state.datesError -> TenantFormSection.DATES to KEY_TENANT_BEGIN_DATE
+        state.leaseError -> TenantFormSection.LEASE to KEY_TENANT_LEASE_ID
+        state.vatRatioError -> TenantFormSection.BILLING to KEY_TENANT_VAT_RATIO
+        state.discountError -> TenantFormSection.BILLING to KEY_TENANT_DISCOUNT
+        state.expectedDepositError -> TenantFormSection.BILLING to KEY_TENANT_DEPOSIT
+        state.contactsError -> {
+            val index = contactErrorIndices.minOrNull()
+            TenantFormSection.CONTACTS to
+                (index?.let { tenantContactKey(it, "name") } ?: KEY_TENANT_CONTACT_ADD)
+        }
+        state.propertiesError -> {
+            val index = propertyIdErrorIndices.minOrNull()
+            if (index != null) {
+                TenantFormSection.PROPERTIES to tenantPropertyKey(index, "id")
+            } else {
+                TenantFormSection.PROPERTIES to KEY_TENANT_PROPERTY_ADD
+            }
+        }
+        state.propertyRentError -> {
+            val key = firstPropertyRentError(form)
+            TenantFormSection.PROPERTIES to (key ?: KEY_TENANT_PROPERTY_ADD)
+        }
+        else -> null
+    }
+    LaunchedEffect(firstError) {
+        val target = firstError ?: return@LaunchedEffect
+        expandSection(target.first)
+        errorScroller.scrollTo(target.second)
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1035,420 +1138,485 @@ private fun TenantFormScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack, enabled = !state.saving) { Text(stringResource(R.string.tenant_back)) }
+            TextButton(onClick = requestBack, enabled = !state.saving) {
+                Text(stringResource(R.string.tenant_back))
+            }
             Text(
                 text = stringResource(if (state.editingLocalId == null) R.string.tenant_new else R.string.tenant_edit),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
             )
         }
-        SectionTitle(stringResource(R.string.tenant_section_personal))
-        TenantField(
-            value = form.name,
-            label = stringResource(R.string.tenant_name),
-            enabled = enabled,
-            error = if (state.nameError) stringResource(R.string.tenant_error_name) else null,
-        ) { onFormChange(form.copy(name = it)) }
-        TenantField(
-            value = form.reference,
-            label = stringResource(R.string.tenant_reference),
-            enabled = enabled,
-        ) { onFormChange(form.copy(reference = it)) }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.toggleable(
-                value = form.isCompany,
-                enabled = enabled,
-                role = Role.Checkbox,
-                onValueChange = { onFormChange(form.copy(isCompany = it)) },
-            ),
+        CollapsibleSection(
+            title = stringResource(R.string.tenant_section_personal),
+            expanded = sectionExpanded(TenantFormSection.PERSONAL),
+            onToggle = { toggleSection(TenantFormSection.PERSONAL) },
+            hasError = state.nameError || (form.isCompany && state.capitalError),
         ) {
-            Checkbox(
-                checked = form.isCompany,
-                onCheckedChange = null,
+            TenantField(
+                value = form.name,
+                label = stringResource(R.string.tenant_name),
                 enabled = enabled,
-            )
-            Text(stringResource(R.string.tenant_is_company))
-        }
-        TenantField(form.company, stringResource(R.string.tenant_company), enabled) {
-            onFormChange(form.copy(company = it))
-        }
-        TenantField(form.manager, stringResource(R.string.tenant_manager), enabled) {
-            onFormChange(form.copy(manager = it))
-        }
-        TenantField(form.legalForm, stringResource(R.string.tenant_legal_form), enabled) {
-            onFormChange(form.copy(legalForm = it))
-        }
-        TenantField(form.taxId, stringResource(R.string.tenant_tax_id), enabled) {
-            onFormChange(form.copy(taxId = it))
-        }
-        TenantField(
-            value = form.capital,
-            label = stringResource(R.string.tenant_capital),
-            enabled = enabled,
-            keyboardType = KeyboardType.Decimal,
-            error = if (state.capitalError) stringResource(R.string.tenant_error_capital) else null,
-        ) { onFormChange(form.copy(capital = it)) }
-
-        SectionTitle(stringResource(R.string.tenant_section_address))
-        TenantField(form.street1, stringResource(R.string.tenant_street1), enabled) {
-            onFormChange(form.copy(street1 = it))
-        }
-        TenantField(form.street2, stringResource(R.string.tenant_street2), enabled) {
-            onFormChange(form.copy(street2 = it))
-        }
-        TenantField(form.zipCode, stringResource(R.string.tenant_zip), enabled) {
-            onFormChange(form.copy(zipCode = it))
-        }
-        TenantField(form.city, stringResource(R.string.tenant_city), enabled) {
-            onFormChange(form.copy(city = it))
-        }
-        TenantField(form.state, stringResource(R.string.tenant_state), enabled) {
-            onFormChange(form.copy(state = it))
-        }
-        TenantField(form.country, stringResource(R.string.tenant_country), enabled) {
-            onFormChange(form.copy(country = it))
-        }
-
-        SectionTitle(stringResource(R.string.tenant_section_dates))
-        TenantField(
-            value = form.beginDate,
-            label = stringResource(R.string.tenant_begin_date),
-            enabled = enabled,
-            error = if (state.datesError) stringResource(R.string.tenant_error_dates) else null,
-        ) { onFormChange(form.copy(beginDate = it)) }
-        TenantField(
-            value = form.endDate,
-            label = stringResource(R.string.tenant_end_date),
-            enabled = enabled,
-            error = if (state.datesError) stringResource(R.string.tenant_error_dates) else null,
-        ) { onFormChange(form.copy(endDate = it)) }
-
-        SectionTitle(stringResource(R.string.tenant_section_lease))
-        TenantField(
-            value = form.leaseId,
-            label = stringResource(R.string.tenant_lease),
-            enabled = enabled,
-            keyboardType = KeyboardType.Number,
-            error = if (state.leaseError) stringResource(R.string.tenant_error_lease) else null,
-        ) { onFormChange(form.copy(leaseId = it)) }
-        if (state.leases.isNotEmpty()) {
+                imeAction = ImeAction.Next,
+                error = if (state.nameError) stringResource(R.string.tenant_error_name) else null,
+                modifier = Modifier.bringIntoViewRequester(errorScroller.requester(KEY_TENANT_NAME)),
+            ) { onFormChange(form.copy(name = it)) }
+            TenantField(
+                value = form.reference,
+                label = stringResource(R.string.tenant_reference),
+                enabled = enabled,
+                imeAction = if (form.isCompany) ImeAction.Next else ImeAction.Done,
+            ) { onFormChange(form.copy(reference = it)) }
             Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.toggleable(
+                    value = form.isCompany,
+                    enabled = enabled,
+                    role = Role.Checkbox,
+                    onValueChange = { onFormChange(form.withCompany(it)) },
+                ),
             ) {
-                state.leases.filter { it.serverId != null }.forEach { lease ->
-                    val leaseServerId = lease.serverId?.toString().orEmpty()
-                    FilterChip(
-                        selected = form.leaseId == leaseServerId,
-                        onClick = { onFormChange(form.copy(leaseId = leaseServerId)) },
-                        label = { Text(lease.name) },
-                        enabled = enabled,
-                    )
+                Checkbox(
+                    checked = form.isCompany,
+                    onCheckedChange = null,
+                    enabled = enabled,
+                )
+                Text(stringResource(R.string.tenant_is_company))
+            }
+            if (form.isCompany) {
+                TenantField(
+                    value = form.company,
+                    label = stringResource(R.string.tenant_company),
+                    enabled = enabled,
+                    imeAction = ImeAction.Next,
+                ) { onFormChange(form.copy(company = it)) }
+                TenantField(
+                    value = form.manager,
+                    label = stringResource(R.string.tenant_manager),
+                    enabled = enabled,
+                    imeAction = ImeAction.Next,
+                ) { onFormChange(form.copy(manager = it)) }
+                TenantField(
+                    value = form.legalForm,
+                    label = stringResource(R.string.tenant_legal_form),
+                    enabled = enabled,
+                    imeAction = ImeAction.Next,
+                ) { onFormChange(form.copy(legalForm = it)) }
+                TenantField(
+                    value = form.taxId,
+                    label = stringResource(R.string.tenant_tax_id),
+                    enabled = enabled,
+                    imeAction = ImeAction.Next,
+                ) { onFormChange(form.copy(taxId = it)) }
+                TenantField(
+                    value = form.capital,
+                    label = stringResource(R.string.tenant_capital),
+                    enabled = enabled,
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Done,
+                    error = if (state.capitalError) stringResource(R.string.tenant_error_capital) else null,
+                    modifier = Modifier.bringIntoViewRequester(errorScroller.requester(KEY_TENANT_CAPITAL)),
+                ) { onFormChange(form.copy(capital = it)) }
+            }
+        }
+        CollapsibleSection(
+            title = stringResource(R.string.tenant_section_address),
+            expanded = sectionExpanded(TenantFormSection.ADDRESS),
+            onToggle = { toggleSection(TenantFormSection.ADDRESS) },
+        ) {
+            TenantField(
+                value = form.street1,
+                label = stringResource(R.string.tenant_street1),
+                enabled = enabled,
+                imeAction = ImeAction.Next,
+            ) { onFormChange(form.copy(street1 = it)) }
+            TenantField(
+                value = form.street2,
+                label = stringResource(R.string.tenant_street2),
+                enabled = enabled,
+                imeAction = ImeAction.Next,
+            ) { onFormChange(form.copy(street2 = it)) }
+            TenantField(
+                value = form.zipCode,
+                label = stringResource(R.string.tenant_zip),
+                enabled = enabled,
+                keyboardType = KeyboardType.Number,
+                imeAction = ImeAction.Next,
+            ) { onFormChange(form.copy(zipCode = it)) }
+            TenantField(
+                value = form.city,
+                label = stringResource(R.string.tenant_city),
+                enabled = enabled,
+                imeAction = ImeAction.Next,
+            ) { onFormChange(form.copy(city = it)) }
+            TenantField(
+                value = form.state,
+                label = stringResource(R.string.tenant_state),
+                enabled = enabled,
+                imeAction = ImeAction.Next,
+            ) { onFormChange(form.copy(state = it)) }
+            TenantField(
+                value = form.country,
+                label = stringResource(R.string.tenant_country),
+                enabled = enabled,
+                imeAction = ImeAction.Done,
+            ) { onFormChange(form.copy(country = it)) }
+        }
+        CollapsibleSection(
+            title = stringResource(R.string.tenant_section_dates),
+            expanded = sectionExpanded(TenantFormSection.DATES),
+            onToggle = { toggleSection(TenantFormSection.DATES) },
+            hasError = state.datesError,
+        ) {
+            TenantField(
+                value = form.beginDate,
+                label = stringResource(R.string.tenant_begin_date),
+                enabled = enabled,
+                imeAction = ImeAction.Next,
+                error = if (state.datesError) stringResource(R.string.tenant_error_dates) else null,
+                modifier = Modifier.bringIntoViewRequester(errorScroller.requester(KEY_TENANT_BEGIN_DATE)),
+            ) { onFormChange(form.copy(beginDate = it)) }
+            TenantField(
+                value = form.endDate,
+                label = stringResource(R.string.tenant_end_date),
+                enabled = enabled,
+                imeAction = ImeAction.Done,
+                error = if (state.datesError) stringResource(R.string.tenant_error_dates) else null,
+            ) { onFormChange(form.copy(endDate = it)) }
+        }
+        CollapsibleSection(
+            title = stringResource(R.string.tenant_section_lease),
+            expanded = sectionExpanded(TenantFormSection.LEASE),
+            onToggle = { toggleSection(TenantFormSection.LEASE) },
+            hasError = state.leaseError,
+        ) {
+            TenantField(
+                value = form.leaseId,
+                label = stringResource(R.string.tenant_lease),
+                enabled = enabled,
+                keyboardType = KeyboardType.Number,
+                imeAction = ImeAction.Done,
+                error = if (state.leaseError) stringResource(R.string.tenant_error_lease) else null,
+                modifier = Modifier.bringIntoViewRequester(errorScroller.requester(KEY_TENANT_LEASE_ID)),
+            ) { onFormChange(form.copy(leaseId = it)) }
+            if (state.leases.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    state.leases.filter { it.serverId != null }.forEach { lease ->
+                        val leaseServerId = lease.serverId?.toString().orEmpty()
+                        FilterChip(
+                            selected = form.leaseId == leaseServerId,
+                            onClick = { onFormChange(form.copy(leaseId = leaseServerId)) },
+                            label = { Text(lease.name) },
+                            enabled = enabled,
+                        )
+                    }
                 }
             }
         }
-
-        SectionTitle(stringResource(R.string.tenant_section_billing))
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.toggleable(
-                value = form.isVat,
-                enabled = enabled,
-                role = Role.Checkbox,
-                onValueChange = { onFormChange(form.copy(isVat = it)) },
-            ),
+        CollapsibleSection(
+            title = stringResource(R.string.tenant_section_billing),
+            expanded = sectionExpanded(TenantFormSection.BILLING),
+            onToggle = { toggleSection(TenantFormSection.BILLING) },
+            hasError = state.vatRatioError || state.discountError || state.expectedDepositError,
         ) {
-            Checkbox(
-                checked = form.isVat,
-                onCheckedChange = null,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.toggleable(
+                    value = form.isVat,
+                    enabled = enabled,
+                    role = Role.Checkbox,
+                    onValueChange = { onFormChange(form.withVat(it)) },
+                ),
+            ) {
+                Checkbox(
+                    checked = form.isVat,
+                    onCheckedChange = null,
+                    enabled = enabled,
+                )
+                Text(stringResource(R.string.tenant_is_vat))
+            }
+            if (form.isVat) {
+                TenantField(
+                    value = form.vatRatio,
+                    label = stringResource(R.string.tenant_vat_ratio),
+                    enabled = enabled,
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Next,
+                    error = if (state.vatRatioError) stringResource(R.string.tenant_error_vat) else null,
+                    modifier = Modifier.bringIntoViewRequester(errorScroller.requester(KEY_TENANT_VAT_RATIO)),
+                ) { onFormChange(form.copy(vatRatio = it)) }
+            }
+            TenantField(
+                value = form.discount,
+                label = stringResource(R.string.tenant_discount),
                 enabled = enabled,
-            )
-            Text(stringResource(R.string.tenant_is_vat))
+                keyboardType = KeyboardType.Decimal,
+                imeAction = ImeAction.Next,
+                error = if (state.discountError) stringResource(R.string.tenant_error_discount) else null,
+                modifier = Modifier.bringIntoViewRequester(errorScroller.requester(KEY_TENANT_DISCOUNT)),
+            ) { onFormChange(form.copy(discount = it)) }
+            TenantField(
+                value = form.expectedSecurityDeposit,
+                label = stringResource(R.string.tenant_expected_deposit),
+                enabled = enabled,
+                keyboardType = KeyboardType.Decimal,
+                imeAction = ImeAction.Done,
+                error = if (state.expectedDepositError) {
+                    stringResource(R.string.tenant_error_deposit)
+                } else {
+                    null
+                },
+                modifier = Modifier.bringIntoViewRequester(errorScroller.requester(KEY_TENANT_DEPOSIT)),
+            ) { onFormChange(form.copy(expectedSecurityDeposit = it)) }
         }
-        TenantField(
-            value = form.vatRatio,
-            label = stringResource(R.string.tenant_vat_ratio),
-            enabled = enabled,
-            keyboardType = KeyboardType.Decimal,
-            error = if (state.vatRatioError) stringResource(R.string.tenant_error_vat) else null,
-        ) { onFormChange(form.copy(vatRatio = it)) }
-        TenantField(
-            value = form.discount,
-            label = stringResource(R.string.tenant_discount),
-            enabled = enabled,
-            keyboardType = KeyboardType.Decimal,
-            error = if (state.discountError) stringResource(R.string.tenant_error_discount) else null,
-        ) { onFormChange(form.copy(discount = it)) }
-        TenantField(
-            value = form.expectedSecurityDeposit,
-            label = stringResource(R.string.tenant_expected_deposit),
-            enabled = enabled,
-            keyboardType = KeyboardType.Decimal,
-            error = if (state.expectedDepositError) {
-                stringResource(R.string.tenant_error_deposit)
-            } else {
-                null
-            },
-        ) { onFormChange(form.copy(expectedSecurityDeposit = it)) }
-
-        SectionTitle(stringResource(R.string.tenant_section_contacts))
-        if (state.contactsError) {
-            ErrorText(stringResource(R.string.tenant_error_contacts))
-        }
-        form.contacts.forEachIndexed { index, contact ->
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    TenantField(contact.name, stringResource(R.string.tenant_contact_name), enabled) { value ->
-                        onFormChange(
-                            form.copy(
-                                contacts = form.contacts.mapIndexed { i, item ->
-                                    if (i == index) item.copy(name = value) else item
-                                },
-                            ),
-                        )
-                    }
-                    TenantField(contact.email, stringResource(R.string.tenant_contact_email), enabled) { value ->
-                        onFormChange(
-                            form.copy(
-                                contacts = form.contacts.mapIndexed { i, item ->
-                                    if (i == index) item.copy(email = value) else item
-                                },
-                            ),
-                        )
-                    }
-                    TenantField(contact.phone1, stringResource(R.string.tenant_contact_phone1), enabled) { value ->
-                        onFormChange(
-                            form.copy(
-                                contacts = form.contacts.mapIndexed { i, item ->
-                                    if (i == index) item.copy(phone1 = value) else item
-                                },
-                            ),
-                        )
-                    }
-                    TenantField(contact.phone2, stringResource(R.string.tenant_contact_phone2), enabled) { value ->
-                        onFormChange(
-                            form.copy(
-                                contacts = form.contacts.mapIndexed { i, item ->
-                                    if (i == index) item.copy(phone2 = value) else item
-                                },
-                            ),
-                        )
-                    }
-                    TextButton(
-                        enabled = enabled,
-                        onClick = {
-                            onFormChange(
-                                form.copy(contacts = form.contacts.filterIndexed { i, _ -> i != index }),
-                            )
-                        },
+        CollapsibleSection(
+            title = stringResource(R.string.tenant_section_contacts),
+            expanded = sectionExpanded(TenantFormSection.CONTACTS),
+            onToggle = { toggleSection(TenantFormSection.CONTACTS) },
+            hasError = state.contactsError,
+        ) {
+            if (state.contactsError) {
+                ErrorText(stringResource(R.string.tenant_error_contacts))
+            }
+            form.contacts.forEachIndexed { index, contact ->
+                val nameError = state.contactsError && contact.hasNameError()
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Text(stringResource(R.string.tenant_contact_remove), color = MaterialTheme.colorScheme.error)
-                    }
-                }
-            }
-        }
-        TextButton(
-            enabled = enabled,
-            onClick = { onFormChange(form.copy(contacts = form.contacts + TenantContactForm())) },
-        ) {
-            Text(stringResource(R.string.tenant_contact_add))
-        }
-
-        SectionTitle(stringResource(R.string.tenant_section_properties))
-        if (state.propertiesError) {
-            ErrorText(stringResource(R.string.tenant_error_properties))
-        }
-        if (state.propertyRentError) {
-            ErrorText(stringResource(R.string.tenant_error_property_rent))
-        }
-        form.properties.forEachIndexed { index, property ->
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    TenantField(
-                        value = property.propertyId,
-                        label = stringResource(R.string.tenant_property_select),
-                        enabled = enabled,
-                        keyboardType = KeyboardType.Number,
-                    ) { value ->
-                        onFormChange(
-                            form.copy(
-                                properties = form.properties.mapIndexed { i, item ->
-                                    if (i == index) item.copy(propertyId = value) else item
-                                },
+                        TenantField(
+                            value = contact.name,
+                            label = stringResource(R.string.tenant_contact_name),
+                            enabled = enabled,
+                            imeAction = ImeAction.Next,
+                            error = if (nameError) stringResource(R.string.tenant_error_contact_name) else null,
+                            modifier = Modifier.bringIntoViewRequester(
+                                errorScroller.requester(tenantContactKey(index, "name")),
                             ),
-                        )
-                    }
-                    val available = state.properties.filter { it.serverId != null }
-                    if (available.isEmpty()) {
-                        MutedText(stringResource(R.string.tenant_property_unavailable))
-                    } else {
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            available.forEach { option ->
-                                val serverId = option.serverId.toString()
-                                FilterChip(
-                                    selected = property.propertyId == serverId,
-                                    onClick = {
-                                        onFormChange(
-                                            form.copy(
-                                                properties = form.properties.mapIndexed { i, item ->
-                                                    if (i == index) item.copy(propertyId = serverId) else item
-                                                },
-                                            ),
-                                        )
+                        ) { value ->
+                            onFormChange(
+                                form.copy(
+                                    contacts = form.contacts.mapIndexed { i, item ->
+                                        if (i == index) item.copy(name = value) else item
                                     },
-                                    label = { Text(option.name) },
-                                    enabled = enabled,
+                                ),
+                            )
+                        }
+                        TenantField(
+                            value = contact.email,
+                            label = stringResource(R.string.tenant_contact_email),
+                            enabled = enabled,
+                            keyboardType = KeyboardType.Email,
+                            imeAction = ImeAction.Next,
+                        ) { value ->
+                            onFormChange(
+                                form.copy(
+                                    contacts = form.contacts.mapIndexed { i, item ->
+                                        if (i == index) item.copy(email = value) else item
+                                    },
+                                ),
+                            )
+                        }
+                        TenantField(
+                            value = contact.phone1,
+                            label = stringResource(R.string.tenant_contact_phone1),
+                            enabled = enabled,
+                            keyboardType = KeyboardType.Phone,
+                            imeAction = ImeAction.Next,
+                        ) { value ->
+                            onFormChange(
+                                form.copy(
+                                    contacts = form.contacts.mapIndexed { i, item ->
+                                        if (i == index) item.copy(phone1 = value) else item
+                                    },
+                                ),
+                            )
+                        }
+                        TenantField(
+                            value = contact.phone2,
+                            label = stringResource(R.string.tenant_contact_phone2),
+                            enabled = enabled,
+                            keyboardType = KeyboardType.Phone,
+                            imeAction = ImeAction.Done,
+                        ) { value ->
+                            onFormChange(
+                                form.copy(
+                                    contacts = form.contacts.mapIndexed { i, item ->
+                                        if (i == index) item.copy(phone2 = value) else item
+                                    },
+                                ),
+                            )
+                        }
+                        TextButton(
+                            enabled = enabled,
+                            onClick = {
+                                onFormChange(
+                                    form.copy(contacts = form.contacts.filterIndexed { i, _ -> i != index }),
                                 )
-                            }
+                            },
+                        ) {
+                            Text(stringResource(R.string.tenant_contact_remove), color = MaterialTheme.colorScheme.error)
                         }
                     }
-                    TenantField(
-                        value = property.rent,
-                        label = stringResource(R.string.tenant_property_rent),
-                        enabled = enabled,
-                        keyboardType = KeyboardType.Decimal,
-                    ) { value ->
-                        onFormChange(
-                            form.copy(
-                                properties = form.properties.mapIndexed { i, item ->
-                                    if (i == index) item.copy(rent = value) else item
-                                },
+                }
+            }
+            TextButton(
+                enabled = enabled,
+                modifier = Modifier.bringIntoViewRequester(errorScroller.requester(KEY_TENANT_CONTACT_ADD)),
+                onClick = { onFormChange(form.copy(contacts = form.contacts + TenantContactForm())) },
+            ) {
+                Text(stringResource(R.string.tenant_contact_add))
+            }
+        }
+        CollapsibleSection(
+            title = stringResource(R.string.tenant_section_properties),
+            expanded = sectionExpanded(TenantFormSection.PROPERTIES),
+            onToggle = { toggleSection(TenantFormSection.PROPERTIES) },
+            hasError = state.propertiesError || state.propertyRentError,
+        ) {
+            if (state.propertiesError) {
+                ErrorText(stringResource(R.string.tenant_error_properties))
+            }
+            if (state.propertyRentError) {
+                ErrorText(stringResource(R.string.tenant_error_property_rent))
+            }
+            form.properties.forEachIndexed { index, property ->
+                val idError = state.propertiesError && property.hasIdError()
+                val rentError = state.propertyRentError && property.hasRentValueError()
+                val entryError = state.propertyRentError && property.hasEntryDateError()
+                val exitError = state.propertyRentError && property.hasExitDateError()
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        TenantField(
+                            value = property.propertyId,
+                            label = stringResource(R.string.tenant_property_select),
+                            enabled = enabled,
+                            keyboardType = KeyboardType.Number,
+                            imeAction = ImeAction.Next,
+                            error = if (idError) stringResource(R.string.tenant_error_property_select) else null,
+                            modifier = Modifier.bringIntoViewRequester(
+                                errorScroller.requester(tenantPropertyKey(index, "id")),
                             ),
-                        )
-                    }
-                    TenantField(
-                        value = property.entryDate,
-                        label = stringResource(R.string.tenant_property_entry_date),
-                        enabled = enabled,
-                    ) { value ->
-                        onFormChange(
-                            form.copy(
-                                properties = form.properties.mapIndexed { i, item ->
-                                    if (i == index) item.copy(entryDate = value) else item
-                                },
+                        ) { value ->
+                            onFormChange(
+                                form.copy(
+                                    properties = form.properties.mapIndexed { i, item ->
+                                        if (i == index) item.copy(propertyId = value) else item
+                                    },
+                                ),
+                            )
+                        }
+                        val available = state.properties.filter { it.serverId != null }
+                        if (available.isEmpty()) {
+                            MutedText(stringResource(R.string.tenant_property_unavailable))
+                        } else {
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                available.forEach { option ->
+                                    val serverId = option.serverId.toString()
+                                    FilterChip(
+                                        selected = property.propertyId == serverId,
+                                        onClick = {
+                                            onFormChange(
+                                                form.copy(
+                                                    properties = form.properties.mapIndexed { i, item ->
+                                                        if (i == index) item.copy(propertyId = serverId) else item
+                                                    },
+                                                ),
+                                            )
+                                        },
+                                        label = { Text(option.name) },
+                                        enabled = enabled,
+                                    )
+                                }
+                            }
+                        }
+                        TenantField(
+                            value = property.rent,
+                            label = stringResource(R.string.tenant_property_rent),
+                            enabled = enabled,
+                            keyboardType = KeyboardType.Decimal,
+                            imeAction = ImeAction.Next,
+                            error = if (rentError) stringResource(R.string.tenant_error_property_rent) else null,
+                            modifier = Modifier.bringIntoViewRequester(
+                                errorScroller.requester(tenantPropertyKey(index, "rent")),
                             ),
-                        )
-                    }
-                    TenantField(
-                        value = property.exitDate,
-                        label = stringResource(R.string.tenant_property_exit_date),
-                        enabled = enabled,
-                    ) { value ->
-                        onFormChange(
-                            form.copy(
-                                properties = form.properties.mapIndexed { i, item ->
-                                    if (i == index) item.copy(exitDate = value) else item
-                                },
+                        ) { value ->
+                            onFormChange(
+                                form.copy(
+                                    properties = form.properties.mapIndexed { i, item ->
+                                        if (i == index) item.copy(rent = value) else item
+                                    },
+                                ),
+                            )
+                        }
+                        TenantField(
+                            value = property.entryDate,
+                            label = stringResource(R.string.tenant_property_entry_date),
+                            enabled = enabled,
+                            imeAction = ImeAction.Next,
+                            error = if (entryError) stringResource(R.string.tenant_error_date) else null,
+                            modifier = Modifier.bringIntoViewRequester(
+                                errorScroller.requester(tenantPropertyKey(index, "entry")),
                             ),
+                        ) { value ->
+                            onFormChange(
+                                form.copy(
+                                    properties = form.properties.mapIndexed { i, item ->
+                                        if (i == index) item.copy(entryDate = value) else item
+                                    },
+                                ),
+                            )
+                        }
+                        TenantField(
+                            value = property.exitDate,
+                            label = stringResource(R.string.tenant_property_exit_date),
+                            enabled = enabled,
+                            imeAction = ImeAction.Next,
+                            error = if (exitError) stringResource(R.string.tenant_error_date) else null,
+                            modifier = Modifier.bringIntoViewRequester(
+                                errorScroller.requester(tenantPropertyKey(index, "exit")),
+                            ),
+                        ) { value ->
+                            onFormChange(
+                                form.copy(
+                                    properties = form.properties.mapIndexed { i, item ->
+                                        if (i == index) item.copy(exitDate = value) else item
+                                    },
+                                ),
+                            )
+                        }
+                        Text(
+                            stringResource(R.string.tenant_property_expenses),
+                            style = MaterialTheme.typography.labelLarge,
                         )
-                    }
-                    Text(
-                        stringResource(R.string.tenant_property_expenses),
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                    property.expenses.forEachIndexed { expenseIndex, expense ->
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            TenantField(expense.title, stringResource(R.string.tenant_expense_title), enabled) { v ->
-                                onFormChange(
-                                    form.copy(
-                                        properties = form.properties.mapIndexed { i, item ->
-                                            if (i == index) {
-                                                item.copy(
-                                                    expenses = item.expenses.mapIndexed { j, row ->
-                                                        if (j == expenseIndex) row.copy(title = v) else row
-                                                    },
-                                                )
-                                            } else {
-                                                item
-                                            }
-                                        },
-                                    ),
-                                )
-                            }
-                            TenantField(
-                                value = expense.amount,
-                                label = stringResource(R.string.tenant_expense_amount),
-                                enabled = enabled,
-                                keyboardType = KeyboardType.Decimal,
-                            ) { v ->
-                                onFormChange(
-                                    form.copy(
-                                        properties = form.properties.mapIndexed { i, item ->
-                                            if (i == index) {
-                                                item.copy(
-                                                    expenses = item.expenses.mapIndexed { j, row ->
-                                                        if (j == expenseIndex) row.copy(amount = v) else row
-                                                    },
-                                                )
-                                            } else {
-                                                item
-                                            }
-                                        },
-                                    ),
-                                )
-                            }
-                            TenantField(
-                                value = expense.beginDate,
-                                label = stringResource(R.string.tenant_expense_begin_date),
-                                enabled = enabled,
-                            ) { v ->
-                                onFormChange(
-                                    form.copy(
-                                        properties = form.properties.mapIndexed { i, item ->
-                                            if (i == index) {
-                                                item.copy(
-                                                    expenses = item.expenses.mapIndexed { j, row ->
-                                                        if (j == expenseIndex) row.copy(beginDate = v) else row
-                                                    },
-                                                )
-                                            } else {
-                                                item
-                                            }
-                                        },
-                                    ),
-                                )
-                            }
-                            TenantField(
-                                value = expense.endDate,
-                                label = stringResource(R.string.tenant_expense_end_date),
-                                enabled = enabled,
-                            ) { v ->
-                                onFormChange(
-                                    form.copy(
-                                        properties = form.properties.mapIndexed { i, item ->
-                                            if (i == index) {
-                                                item.copy(
-                                                    expenses = item.expenses.mapIndexed { j, row ->
-                                                        if (j == expenseIndex) row.copy(endDate = v) else row
-                                                    },
-                                                )
-                                            } else {
-                                                item
-                                            }
-                                        },
-                                    ),
-                                )
-                            }
-                            TextButton(
-                                enabled = enabled,
-                                onClick = {
+                        property.expenses.forEachIndexed { expenseIndex, expense ->
+                            val amountError = state.propertyRentError && expense.hasAmountError()
+                            val beginError = state.propertyRentError && expense.hasBeginDateError()
+                            val endError = state.propertyRentError && expense.hasEndDateError()
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                TenantField(
+                                    value = expense.title,
+                                    label = stringResource(R.string.tenant_expense_title),
+                                    enabled = enabled,
+                                    imeAction = ImeAction.Next,
+                                ) { v ->
                                     onFormChange(
                                         form.copy(
                                             properties = form.properties.mapIndexed { i, item ->
                                                 if (i == index) {
                                                     item.copy(
-                                                        expenses = item.expenses.filterIndexed { j, _ ->
-                                                            j != expenseIndex
+                                                        expenses = item.expenses.mapIndexed { j, row ->
+                                                            if (j == expenseIndex) row.copy(title = v) else row
                                                         },
                                                     )
                                                 } else {
@@ -1457,54 +1625,157 @@ private fun TenantFormScreen(
                                             },
                                         ),
                                     )
-                                },
-                            ) {
-                                Text(
-                                    stringResource(R.string.tenant_expense_remove),
-                                    color = MaterialTheme.colorScheme.error,
-                                )
+                                }
+                                TenantField(
+                                    value = expense.amount,
+                                    label = stringResource(R.string.tenant_expense_amount),
+                                    enabled = enabled,
+                                    keyboardType = KeyboardType.Decimal,
+                                    imeAction = ImeAction.Next,
+                                    error = if (amountError) {
+                                        stringResource(R.string.tenant_error_property_rent)
+                                    } else {
+                                        null
+                                    },
+                                    modifier = Modifier.bringIntoViewRequester(
+                                        errorScroller.requester(tenantExpenseKey(index, expenseIndex, "amount")),
+                                    ),
+                                ) { v ->
+                                    onFormChange(
+                                        form.copy(
+                                            properties = form.properties.mapIndexed { i, item ->
+                                                if (i == index) {
+                                                    item.copy(
+                                                        expenses = item.expenses.mapIndexed { j, row ->
+                                                            if (j == expenseIndex) row.copy(amount = v) else row
+                                                        },
+                                                    )
+                                                } else {
+                                                    item
+                                                }
+                                            },
+                                        ),
+                                    )
+                                }
+                                TenantField(
+                                    value = expense.beginDate,
+                                    label = stringResource(R.string.tenant_expense_begin_date),
+                                    enabled = enabled,
+                                    imeAction = ImeAction.Next,
+                                    error = if (beginError) stringResource(R.string.tenant_error_date) else null,
+                                    modifier = Modifier.bringIntoViewRequester(
+                                        errorScroller.requester(tenantExpenseKey(index, expenseIndex, "begin")),
+                                    ),
+                                ) { v ->
+                                    onFormChange(
+                                        form.copy(
+                                            properties = form.properties.mapIndexed { i, item ->
+                                                if (i == index) {
+                                                    item.copy(
+                                                        expenses = item.expenses.mapIndexed { j, row ->
+                                                            if (j == expenseIndex) row.copy(beginDate = v) else row
+                                                        },
+                                                    )
+                                                } else {
+                                                    item
+                                                }
+                                            },
+                                        ),
+                                    )
+                                }
+                                TenantField(
+                                    value = expense.endDate,
+                                    label = stringResource(R.string.tenant_expense_end_date),
+                                    enabled = enabled,
+                                    imeAction = ImeAction.Done,
+                                    error = if (endError) stringResource(R.string.tenant_error_date) else null,
+                                    modifier = Modifier.bringIntoViewRequester(
+                                        errorScroller.requester(tenantExpenseKey(index, expenseIndex, "end")),
+                                    ),
+                                ) { v ->
+                                    onFormChange(
+                                        form.copy(
+                                            properties = form.properties.mapIndexed { i, item ->
+                                                if (i == index) {
+                                                    item.copy(
+                                                        expenses = item.expenses.mapIndexed { j, row ->
+                                                            if (j == expenseIndex) row.copy(endDate = v) else row
+                                                        },
+                                                    )
+                                                } else {
+                                                    item
+                                                }
+                                            },
+                                        ),
+                                    )
+                                }
+                                TextButton(
+                                    enabled = enabled,
+                                    onClick = {
+                                        onFormChange(
+                                            form.copy(
+                                                properties = form.properties.mapIndexed { i, item ->
+                                                    if (i == index) {
+                                                        item.copy(
+                                                            expenses = item.expenses.filterIndexed { j, _ ->
+                                                                j != expenseIndex
+                                                            },
+                                                        )
+                                                    } else {
+                                                        item
+                                                    }
+                                                },
+                                            ),
+                                        )
+                                    },
+                                ) {
+                                    Text(
+                                        stringResource(R.string.tenant_expense_remove),
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                }
                             }
                         }
-                    }
-                    TextButton(
-                        enabled = enabled,
-                        onClick = {
-                            onFormChange(
-                                form.copy(
-                                    properties = form.properties.mapIndexed { i, item ->
-                                        if (i == index) item.copy(expenses = item.expenses + ExpenseForm()) else item
-                                    },
-                                ),
-                            )
-                        },
-                    ) {
-                        Text(stringResource(R.string.tenant_expense_add))
-                    }
-                    TextButton(
-                        enabled = enabled,
-                        onClick = {
-                            onFormChange(
-                                form.copy(properties = form.properties.filterIndexed { i, _ -> i != index }),
-                            )
-                        },
-                    ) {
-                        Text(stringResource(R.string.tenant_property_remove), color = MaterialTheme.colorScheme.error)
+                        TextButton(
+                            enabled = enabled,
+                            onClick = {
+                                onFormChange(
+                                    form.copy(
+                                        properties = form.properties.mapIndexed { i, item ->
+                                            if (i == index) item.copy(expenses = item.expenses + ExpenseForm()) else item
+                                        },
+                                    ),
+                                )
+                            },
+                        ) {
+                            Text(stringResource(R.string.tenant_expense_add))
+                        }
+                        TextButton(
+                            enabled = enabled,
+                            onClick = {
+                                onFormChange(
+                                    form.copy(properties = form.properties.filterIndexed { i, _ -> i != index }),
+                                )
+                            },
+                        ) {
+                            Text(stringResource(R.string.tenant_property_remove), color = MaterialTheme.colorScheme.error)
+                        }
                     }
                 }
             }
+            TextButton(
+                enabled = enabled,
+                modifier = Modifier.bringIntoViewRequester(errorScroller.requester(KEY_TENANT_PROPERTY_ADD)),
+                onClick = {
+                    val preselect = state.properties.firstOrNull { it.serverId != null }?.serverId?.toString().orEmpty()
+                    onFormChange(
+                        form.copy(properties = form.properties + TenantPropertyForm(propertyId = preselect)),
+                    )
+                },
+            ) {
+                Text(stringResource(R.string.tenant_property_add))
+            }
         }
-        TextButton(
-            enabled = enabled,
-            onClick = {
-                val preselect = state.properties.firstOrNull { it.serverId != null }?.serverId?.toString().orEmpty()
-                onFormChange(
-                    form.copy(properties = form.properties + TenantPropertyForm(propertyId = preselect)),
-                )
-            },
-        ) {
-            Text(stringResource(R.string.tenant_property_add))
-        }
-
         state.error?.let { error ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -1524,6 +1795,28 @@ private fun TenantFormScreen(
                 Text(stringResource(if (state.saving) R.string.tenant_saving else R.string.tenant_save))
             }
         }
+    }
+    if (showDiscardDialog) {
+        AlertDialog(
+            onDismissRequest = { showDiscardDialog = false },
+            title = { Text(stringResource(R.string.form_discard_title)) },
+            text = { Text(stringResource(R.string.form_discard_message)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDiscardDialog = false
+                        onBack()
+                    },
+                ) {
+                    Text(stringResource(R.string.form_discard_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDiscardDialog = false }) {
+                    Text(stringResource(R.string.form_discard_cancel))
+                }
+            },
+        )
     }
 }
 
@@ -1574,9 +1867,12 @@ private fun TenantField(
     label: String,
     enabled: Boolean,
     keyboardType: KeyboardType = KeyboardType.Text,
+    imeAction: ImeAction = ImeAction.Next,
     error: String? = null,
+    modifier: Modifier = Modifier,
     onChange: (String) -> Unit,
 ) {
+    val focusManager = LocalFocusManager.current
     OutlinedTextField(
         value = value,
         onValueChange = onChange,
@@ -1585,7 +1881,11 @@ private fun TenantField(
         singleLine = true,
         isError = error != null,
         supportingText = error?.let { { Text(it) } },
-        keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
-        modifier = Modifier.fillMaxWidth(),
+        keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),
+        keyboardActions = KeyboardActions(
+            onNext = { focusManager.moveFocus(FocusDirection.Next) },
+            onDone = { focusManager.clearFocus() },
+        ),
+        modifier = modifier.fillMaxWidth(),
     )
 }
