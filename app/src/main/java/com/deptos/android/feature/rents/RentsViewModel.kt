@@ -9,6 +9,7 @@ import com.deptos.android.core.network.NetworkMonitor
 import com.deptos.android.core.session.AuthGateway
 import com.deptos.android.core.session.SessionState
 import com.deptos.android.data.repository.DefaultRentRepository
+import com.deptos.android.domain.model.MoneyFormat
 import com.deptos.android.domain.model.Organization
 import com.deptos.android.domain.model.PaymentType
 import com.deptos.android.domain.model.Permissions
@@ -49,6 +50,21 @@ data class RentAdjustmentRow(
     val amountError: Boolean = false,
 )
 
+data class RentAdjustmentPreview(
+    val currentGrandTotal: BigDecimal,
+    val newGrandTotal: BigDecimal,
+    val currentRemaining: BigDecimal,
+    val newRemaining: BigDecimal,
+) {
+    val delta: BigDecimal get() = newGrandTotal.subtract(currentGrandTotal)
+}
+
+private fun List<RentAdjustmentRow>.validAmountSum(): BigDecimal =
+    fold(MoneyFormat.ZERO) { acc, row ->
+        val amount = row.amount.trim().toBigDecimalOrNull()?.takeIf { it > BigDecimal.ZERO }
+        if (amount != null) acc.add(amount) else acc
+    }.setScale(2, RoundingMode.HALF_UP)
+
 data class RentsUiState(
     val loading: Boolean = true,
     val refreshing: Boolean = false,
@@ -81,7 +97,35 @@ data class RentsUiState(
     val adjustmentsSaving: Boolean = false,
     val adjustmentsSaved: Boolean = false,
     val error: ApiFailure? = null,
-)
+) {
+    val adjustmentPreview: RentAdjustmentPreview?
+        get() {
+            val currentDetail = detail ?: return null
+            val total = currentDetail.total
+            val contractDebts = currentDetail.debts
+                .filter { it.source != RentLineSource.MANUAL }
+                .fold(BigDecimal.ZERO) { acc, item -> acc.add(item.amount) }
+            val contractDiscounts = currentDetail.discounts
+                .filter { it.source != RentLineSource.MANUAL }
+                .fold(BigDecimal.ZERO) { acc, item -> acc.add(item.amount) }
+            val newDebts = contractDebts.add(adjustmentDebts.validAmountSum())
+            val newDiscounts = contractDiscounts.add(adjustmentDiscounts.validAmountSum())
+            val newGrandTotal = total.preTaxAmount
+                .add(total.charges)
+                .add(newDebts)
+                .subtract(newDiscounts)
+                .add(total.vat)
+                .add(total.balance)
+                .setScale(2, RoundingMode.HALF_UP)
+            val newRemaining = newGrandTotal.subtract(total.payment).setScale(2, RoundingMode.HALF_UP)
+            return RentAdjustmentPreview(
+                currentGrandTotal = total.grandTotal,
+                newGrandTotal = newGrandTotal,
+                currentRemaining = total.remaining,
+                newRemaining = newRemaining,
+            )
+        }
+}
 
 @HiltViewModel
 class RentsViewModel @Inject constructor(
@@ -313,14 +357,34 @@ class RentsViewModel @Inject constructor(
         refreshDetail(tenantId, term)
     }
 
+    fun openPreviousPeriod() {
+        val currentDetail = _uiState.value.detail ?: return
+        val state = _uiState.value
+        if (state.paymentSaving || state.adjustmentsSaving) return
+        val previous = YearMonth.of(currentDetail.year, currentDetail.month).minusMonths(1)
+        val previousTerm = previous.year * 1_000_000L +
+            previous.monthValue * 10_000L +
+            currentDetail.term % 10_000L
+        openDetail(currentDetail.tenantId, previousTerm)
+    }
+
     fun openPaymentDialog() {
         val state = _uiState.value
         if (!state.canWrite || state.paymentSaving) return
-        val defaultAmount = state.detail?.total?.remaining
-            ?.takeIf { it > BigDecimal.ZERO }
-            ?.setScale(2, RoundingMode.HALF_UP)
-            ?.toPlainString()
-            ?: ""
+        val remaining = state.detail?.total?.remaining ?: return
+        if (remaining <= BigDecimal.ZERO) return
+        showPaymentDialog(remaining.setScale(2, RoundingMode.HALF_UP).toPlainString())
+    }
+
+    fun quickCharge(tenantId: Int, term: Long, remaining: BigDecimal) {
+        val state = _uiState.value
+        if (!state.canWrite || state.paymentSaving) return
+        if (remaining <= BigDecimal.ZERO) return
+        openDetail(tenantId, term)
+        showPaymentDialog(remaining.setScale(2, RoundingMode.HALF_UP).toPlainString())
+    }
+
+    private fun showPaymentDialog(defaultAmount: String) {
         val defaultDate = LocalDate.now().toString()
         savedStateHandle[PAYMENT_DIALOG_KEY] = true
         savedStateHandle[PAYMENT_AMOUNT_KEY] = defaultAmount
