@@ -1,3 +1,7 @@
+import java.io.File
+import java.util.Properties
+import org.gradle.api.GradleException
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -6,6 +10,36 @@ plugins {
     alias(libs.plugins.hilt.android)
     alias(libs.plugins.androidx.room)
 }
+
+val keystorePropertiesFile = rootProject.file("keystore.properties")
+val keystoreProperties = Properties().apply {
+    if (keystorePropertiesFile.isFile) {
+        keystorePropertiesFile.inputStream().use { load(it) }
+    }
+}
+
+fun resolveReleaseSigningValue(propertyKey: String, envKey: String): String? =
+    keystoreProperties.getProperty(propertyKey)?.trim()?.takeIf { it.isNotEmpty() }
+        ?: System.getenv(envKey)?.trim()?.takeIf { it.isNotEmpty() }
+
+fun resolveKeystoreFile(rawPath: String): File =
+    if (rawPath.startsWith("~/")) {
+        File(System.getProperty("user.home"), rawPath.removePrefix("~/"))
+    } else {
+        rootProject.file(rawPath)
+    }
+
+val releaseStorePath = resolveReleaseSigningValue("storeFile", "DEPTOS_KEYSTORE_PATH")
+val releaseStorePassword = resolveReleaseSigningValue("storePassword", "DEPTOS_KEYSTORE_PASSWORD")
+val releaseKeyAlias = resolveReleaseSigningValue("keyAlias", "DEPTOS_KEY_ALIAS")
+val releaseKeyPassword = resolveReleaseSigningValue("keyPassword", "DEPTOS_KEY_PASSWORD")
+
+val releaseStoreFile = releaseStorePath?.let(::resolveKeystoreFile)
+val completeReleaseKeystore =
+    releaseStoreFile != null &&
+        releaseStorePassword != null &&
+        releaseKeyAlias != null &&
+        releaseKeyPassword != null
 
 android {
     namespace = "com.deptos.android"
@@ -22,9 +56,20 @@ android {
         minSdk = 26
         targetSdk = 37
         versionCode = 1
-        versionName = "0.1.0"
+        versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        if (completeReleaseKeystore) {
+            create("release") {
+                storeFile = releaseStoreFile
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
     }
 
     buildTypes {
@@ -34,6 +79,7 @@ android {
             buildConfigField("String", "DEPTOS_BASE_URL", "\"$debugBaseUrl\"")
         }
         release {
+            signingConfig = signingConfigs.findByName("release")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -113,4 +159,26 @@ dependencies {
 
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.androidx.compose.ui.tooling)
+}
+
+gradle.taskGraph.whenReady {
+    val runningAppReleaseTask = allTasks.any { task ->
+        task.project.path == project.path && task.name.contains("Release")
+    }
+    if (runningAppReleaseTask) {
+        if (!completeReleaseKeystore) {
+            throw GradleException(
+                "Configuración de firma release incompleta. Definí keystore.properties en la raíz " +
+                    "(storeFile, storePassword, keyAlias, keyPassword) o las variables de entorno " +
+                    "DEPTOS_KEYSTORE_PATH, DEPTOS_KEYSTORE_PASSWORD, DEPTOS_KEY_ALIAS y " +
+                    "DEPTOS_KEY_PASSWORD. Consultá docs/RELEASE.md.",
+            )
+        }
+        if (releaseStoreFile == null || !releaseStoreFile.isFile) {
+            throw GradleException(
+                "No se encontró el archivo de keystore release en '${releaseStoreFile?.path}'. " +
+                    "Verificá storeFile en keystore.properties o DEPTOS_KEYSTORE_PATH.",
+            )
+        }
+    }
 }

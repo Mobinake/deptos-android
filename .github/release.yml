@@ -1,0 +1,29 @@
+changelog:
+  exclude:
+    labels:
+      - duplicate
+      - invalid
+      - wontfix
+  categories:
+    - title: Nuevas funcionalidades
+      labels:
+        - feat
+        - feature
+        - enhancement
+    - title: Correcciones
+      labels:
+        - fix
+        - bug
+    - title: Mejoras de UX
+      labels:
+        - ux
+    - title: Infraestructura, CI y Documentación
+      labels:
+        - ci
+        - build
+        - docs
+        - chore
+        - dependencies
+    - title: Otros cambios
+      labels:
+        - "*"
