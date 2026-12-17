@@ -164,6 +164,72 @@ class LeasesViewModelTest {
     }
 
     @Test
+    fun `el colaborador abre detalle read-only en lugar del formulario`() = runTest {
+        val lease = sampleLease(localId = "l1", serverId = 3, name = "Mensual", numberOfTerms = 6)
+        val repository = FakeLeaseRepository(listOf(lease))
+        val viewModel = viewModel(repository, state = SessionState.LoggedIn(collaboratorUser()))
+
+        viewModel.openLease(lease)
+
+        val state = viewModel.uiState.value
+        assertFalse(state.canWrite)
+        assertTrue(state.detailVisible)
+        assertFalse(state.formVisible)
+        assertEquals("l1", state.detailLease?.localId)
+        assertNull(state.editingLocalId)
+
+        viewModel.closeDetail()
+
+        assertFalse(viewModel.uiState.value.detailVisible)
+        assertNull(viewModel.uiState.value.detailLease)
+    }
+
+    @Test
+    fun `la ruta abierta para colaborador muestra el detalle read-only`() = runTest {
+        val lease = sampleLease(localId = "l1", serverId = 3, name = "Mensual")
+        val repository = FakeLeaseRepository(listOf(lease))
+        val handle = SavedStateHandle(mapOf("openLocalId" to "l1"))
+
+        val viewModel = viewModel(repository, state = SessionState.LoggedIn(collaboratorUser()), handle = handle)
+
+        assertTrue(viewModel.uiState.value.detailVisible)
+        assertFalse(viewModel.uiState.value.formVisible)
+        assertEquals("l1", viewModel.uiState.value.detailLease?.localId)
+        assertNull(handle.get<String>("openLocalId"))
+    }
+
+    @Test
+    fun `el owner con lease_write abre el formulario al tocar una plantilla`() = runTest {
+        val lease = sampleLease(localId = "l1", serverId = 3, name = "Mensual")
+        val repository = FakeLeaseRepository(listOf(lease))
+        val viewModel = viewModel(repository)
+
+        viewModel.openLease(lease)
+
+        val state = viewModel.uiState.value
+        assertTrue(state.formVisible)
+        assertFalse(state.detailVisible)
+        assertEquals("l1", state.editingLocalId)
+        assertEquals("Mensual", state.form.name)
+    }
+
+    @Test
+    fun `el detalle read-only sobrevive a process death`() = runTest {
+        val lease = sampleLease(localId = "l1", serverId = 3, name = "Anual")
+        val repository = FakeLeaseRepository(listOf(lease))
+        val handle = SavedStateHandle()
+        val first = viewModel(repository, state = SessionState.LoggedIn(collaboratorUser()), handle = handle)
+
+        first.openLease(lease)
+
+        val recreated = viewModel(repository, state = SessionState.LoggedIn(collaboratorUser()), handle = handle)
+
+        assertTrue(recreated.uiState.value.detailVisible)
+        assertEquals("l1", recreated.uiState.value.detailLease?.localId)
+        assertFalse(recreated.uiState.value.formVisible)
+    }
+
+    @Test
     fun `el colaborador sin lease_write no puede crear ni eliminar`() = runTest {
         val lease = sampleLease(localId = "l1", name = "Mensual", serverId = 3)
         val repository = FakeLeaseRepository(listOf(lease))

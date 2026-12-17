@@ -617,5 +617,31 @@
     <string name="tenant_terminate_preview_future_periods">Períodos futuros a cerrar</string>
     <string name="tenant_terminate_preview_invalid_date">Ingresá una fecha válida para ver los períodos futuros.</string>
     <string name="tenant_terminate_preview_rent_note">El saldo final de alquileres se recalcula al confirmar.</string>
+    <string name="quick_action_call">Llamar</string>
+    <string name="quick_action_whatsapp">WhatsApp</string>
+    <string name="quick_action_email">Email</string>
+    <string name="quick_action_copy">Copiar</string>
+    <string name="quick_action_copied">Copiado al portapapeles.</string>
+    <string name="quick_action_unavailable">No hay una aplicación disponible para esta acción.</string>
+    <string name="members_remove_confirm_title">¿Revocar acceso?</string>
+    <string name="members_remove_confirm">Se quitará el acceso de %1$s a la organización.</string>
+    <string name="members_remove_confirm_generic">Se quitará el acceso de este colaborador a la organización.</string>
+    <string name="members_remove_confirm_button">Revocar acceso</string>
+    <string name="members_remove_cancel">Cancelar</string>
+    <string name="members_added">Colaborador agregado. Ya puede ingresar con su email.</string>
+    <string name="settings_logout_confirm">¿Cerrar sesión en este dispositivo?</string>
+    <string name="settings_logout_confirm_button">Cerrar sesión</string>
+    <string name="settings_logout_cancel">Cancelar</string>
+    <string name="settings_access_owner_only">Gestionar el acceso de colaboradores es exclusivo del dueño.</string>
+    <plurals name="settings_logout_pending_warning">
+        <item quantity="one">Hay %1$d cambio pendiente de sincronizar. Si cerrás sesión ahora, podrías perderlo.</item>
+        <item quantity="other">Hay %1$d cambios pendientes de sincronizar. Si cerrás sesión ahora, podrías perderlos.</item>
+    </plurals>
+    <string name="tenant_more_actions">Más</string>
+    <string name="tenant_terminated_actions_hint">El contrato está terminado: no se puede editar, renovar ni agregar movimientos.</string>
+    <string name="tenant_actions_owner_only">Editar, renovar o eliminar inquilinos es exclusivo del dueño de la organización.</string>
+    <string name="lease_detail_title">Detalle de plantilla</string>
+    <string name="leases_collaborator_readonly_hint">Tu rol es de sólo lectura: podés consultar las plantillas, pero crear, editar o eliminar es exclusivo del dueño.</string>
+    <string name="lease_owner_only_hint">Tu rol es de sólo lectura: crear, editar o eliminar plantillas es exclusivo del dueño de la organización.</string>
 
 </resources>

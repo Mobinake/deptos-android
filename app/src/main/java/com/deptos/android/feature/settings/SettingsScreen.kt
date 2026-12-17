@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.HorizontalDivider
@@ -16,9 +17,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -49,7 +52,9 @@ fun SettingsScreen(
         onChangePassword = viewModel::changePassword,
         onServerUrlChange = viewModel::onServerUrlChange,
         onSaveServerUrl = viewModel::saveServerUrl,
-        onLogout = viewModel::logout,
+        onRequestLogout = viewModel::requestLogout,
+        onCancelLogout = viewModel::cancelLogout,
+        onConfirmLogout = viewModel::confirmLogout,
         onOpenOrganization = onOpenOrganization,
         onOpenAccess = onOpenAccess,
         onOpenHelp = onOpenHelp,
@@ -65,7 +70,9 @@ fun SettingsContent(
     onChangePassword: () -> Unit,
     onServerUrlChange: (String) -> Unit,
     onSaveServerUrl: () -> Unit,
-    onLogout: () -> Unit,
+    onRequestLogout: () -> Unit,
+    onCancelLogout: () -> Unit,
+    onConfirmLogout: () -> Unit,
     onOpenOrganization: () -> Unit,
     onOpenAccess: () -> Unit,
     onOpenHelp: () -> Unit = {},
@@ -155,6 +162,12 @@ fun SettingsContent(
                     OutlinedButton(onClick = onOpenAccess, modifier = Modifier.fillMaxWidth()) {
                         Text(stringResource(R.string.settings_manage_access))
                     }
+                } else {
+                    Text(
+                        text = stringResource(R.string.settings_access_owner_only),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }
@@ -273,8 +286,45 @@ fun SettingsContent(
         }
 
         HorizontalDivider()
-        OutlinedButton(onClick = onLogout, modifier = Modifier.fillMaxWidth()) {
+        if (state.pendingOps > 0) {
+            Text(
+                text = stringResource(R.string.dashboard_pending_ops, state.pendingOps),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.tertiary,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
+        OutlinedButton(onClick = onRequestLogout, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.settings_logout))
         }
+    }
+    if (state.logoutConfirmVisible) {
+        AlertDialog(
+            onDismissRequest = onCancelLogout,
+            title = { Text(stringResource(R.string.settings_logout)) },
+            text = {
+                Text(
+                    if (state.pendingOps > 0) {
+                        pluralStringResource(
+                            R.plurals.settings_logout_pending_warning,
+                            state.pendingOps,
+                            state.pendingOps,
+                        )
+                    } else {
+                        stringResource(R.string.settings_logout_confirm)
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = onConfirmLogout) {
+                    Text(stringResource(R.string.settings_logout_confirm_button))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onCancelLogout) {
+                    Text(stringResource(R.string.settings_logout_cancel))
+                }
+            },
+        )
     }
 }

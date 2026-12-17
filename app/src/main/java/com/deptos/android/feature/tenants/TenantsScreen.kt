@@ -4,7 +4,10 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,6 +28,8 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -68,9 +73,14 @@ import com.deptos.android.domain.model.Tenant
 import com.deptos.android.domain.model.TenantStatus
 import com.deptos.android.domain.model.TenantTerminationResult
 import com.deptos.android.ui.CollapsibleSection
+import com.deptos.android.ui.ContactAction
+import com.deptos.android.ui.ContactActionsRow
 import com.deptos.android.ui.FormErrorScroller
 import com.deptos.android.ui.SyncStatusBadge
+import com.deptos.android.ui.copyActions
+import com.deptos.android.ui.emailActions
 import com.deptos.android.ui.label
+import com.deptos.android.ui.phoneActions
 import com.deptos.android.ui.messageText
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -303,6 +313,7 @@ private fun TenantCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TenantDetailScreen(
     state: TenantsUiState,
@@ -330,6 +341,7 @@ private fun TenantDetailScreen(
 ) {
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     var depositDialogVisible by rememberSaveable { mutableStateOf(false) }
+    var moreActionsExpanded by rememberSaveable { mutableStateOf(false) }
     val tenant = state.detail
     LaunchedEffect(state.depositSaved) {
         if (state.depositSaved) {
@@ -385,12 +397,20 @@ private fun TenantDetailScreen(
         } else {
             Text(text = tenant.name, style = MaterialTheme.typography.headlineSmall)
             DetailRow(stringResource(R.string.tenant_status), tenant.status.label())
-            DetailRow(stringResource(R.string.tenant_reference), tenant.reference.orEmpty())
+            DetailRow(
+                stringResource(R.string.tenant_reference),
+                tenant.reference.orEmpty(),
+                actions = copyActions(tenant.reference.orEmpty()),
+            )
             DetailRow(stringResource(R.string.tenant_lease), tenant.leaseId.toString())
             DetailRow(stringResource(R.string.tenant_company), tenant.company.orEmpty())
             DetailRow(stringResource(R.string.tenant_manager), tenant.manager.orEmpty())
             DetailRow(stringResource(R.string.tenant_legal_form), tenant.legalForm.orEmpty())
-            DetailRow(stringResource(R.string.tenant_tax_id), tenant.taxId.orEmpty())
+            DetailRow(
+                stringResource(R.string.tenant_tax_id),
+                tenant.taxId.orEmpty(),
+                actions = copyActions(tenant.taxId.orEmpty()),
+            )
             DetailRow(stringResource(R.string.tenant_capital), tenant.capital.orEmpty())
             DetailRow(
                 stringResource(R.string.tenant_section_address),
@@ -440,9 +460,16 @@ private fun TenantDetailScreen(
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             Text(contact.name, fontWeight = FontWeight.SemiBold)
-                            listOfNotNull(contact.email, contact.phone1, contact.phone2)
+                            contact.email?.takeIf { it.isNotBlank() }?.let { email ->
+                                Text(email, style = MaterialTheme.typography.bodySmall)
+                                ContactActionsRow(actions = emailActions(email), value = email)
+                            }
+                            listOfNotNull(contact.phone1, contact.phone2)
                                 .filter { it.isNotBlank() }
-                                .forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+                                .forEach { phone ->
+                                    Text(phone, style = MaterialTheme.typography.bodySmall)
+                                    ContactActionsRow(actions = phoneActions(phone), value = phone)
+                                }
                         }
                     }
                 }
@@ -509,49 +536,54 @@ private fun TenantDetailScreen(
                             )
                             deposit.reference?.takeIf { it.isNotBlank() }?.let {
                                 Text(it, style = MaterialTheme.typography.bodySmall)
+                                ContactActionsRow(actions = copyActions(it), value = it)
                             }
                         }
                     }
                 }
             }
             if (state.canWrite) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                val actions = tenantDetailActions(
+                    canWrite = state.canWrite,
+                    status = tenant.status,
+                    online = state.isOnline,
+                    hasServerId = tenant.serverId != null,
+                    busy = state.deleting || state.renewing || state.terminating ||
+                        state.depositSaving || state.saving,
+                )
+                if (tenant.status == TenantStatus.TERMINATED) {
+                    MutedText(stringResource(R.string.tenant_terminated_actions_hint))
+                }
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Button(
                         onClick = { onEdit(tenant) },
-                        enabled = !state.deleting && !state.renewing && !state.terminating,
+                        enabled = actions.canEdit,
                     ) {
                         Text(stringResource(R.string.tenant_edit))
                     }
-                    Button(
-                        onClick = { onRequestRenew(tenant.localId) },
-                        enabled = !state.deleting && !state.renewing && !state.terminating,
-                    ) {
-                        Text(
-                            stringResource(
-                                if (state.renewing) R.string.tenant_renewing else R.string.tenant_renew,
-                            ),
-                        )
-                    }
-                    TextButton(
-                        onClick = { depositDialogVisible = true },
-                        enabled = !state.deleting && !state.renewing && !state.depositSaving && !state.terminating,
-                    ) {
-                        Text(stringResource(R.string.tenant_deposit_add))
-                    }
                     if (tenant.status == TenantStatus.ACTIVE) {
+                        Button(
+                            onClick = { onRequestRenew(tenant.localId) },
+                            enabled = actions.canRenew,
+                        ) {
+                            Text(
+                                stringResource(
+                                    if (state.renewing) R.string.tenant_renewing else R.string.tenant_renew,
+                                ),
+                            )
+                        }
                         OutlinedButton(
                             onClick = onOpenTerminateDialog,
-                            enabled = state.isOnline && tenant.serverId != null &&
-                                !state.deleting && !state.renewing && !state.terminating,
+                            enabled = actions.canTerminate,
                         ) {
                             Text(
                                 text = stringResource(
                                     if (state.terminating) R.string.tenant_terminating else R.string.tenant_terminate,
                                 ),
-                                color = if (state.isOnline && tenant.serverId != null) {
+                                color = if (actions.canTerminate) {
                                     MaterialTheme.colorScheme.error
                                 } else {
                                     MaterialTheme.colorScheme.onSurfaceVariant
@@ -559,16 +591,49 @@ private fun TenantDetailScreen(
                             )
                         }
                     }
-                    TextButton(
-                        onClick = { confirmDelete = true },
-                        enabled = !state.deleting && !state.renewing && !state.terminating,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.tenant_delete),
-                            color = MaterialTheme.colorScheme.error,
-                        )
+                    Box {
+                        OutlinedButton(
+                            onClick = { moreActionsExpanded = true },
+                            enabled = !state.deleting && !state.renewing && !state.terminating,
+                        ) {
+                            Text(stringResource(R.string.tenant_more_actions))
+                        }
+                        DropdownMenu(
+                            expanded = moreActionsExpanded,
+                            onDismissRequest = { moreActionsExpanded = false },
+                        ) {
+                            if (tenant.status == TenantStatus.ACTIVE) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.tenant_deposit_add)) },
+                                    onClick = {
+                                        moreActionsExpanded = false
+                                        depositDialogVisible = true
+                                    },
+                                    enabled = actions.canAddMovement,
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = stringResource(R.string.tenant_delete),
+                                        color = if (actions.canDelete) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                    )
+                                },
+                                onClick = {
+                                    moreActionsExpanded = false
+                                    confirmDelete = true
+                                },
+                                enabled = actions.canDelete,
+                            )
+                        }
                     }
                 }
+            } else {
+                MutedText(stringResource(R.string.tenant_actions_owner_only))
             }
         }
     }
@@ -1968,7 +2033,11 @@ private fun ErrorText(text: String) {
 }
 
 @Composable
-private fun DetailRow(label: String, value: String) {
+private fun DetailRow(
+    label: String,
+    value: String,
+    actions: List<ContactAction> = emptyList(),
+) {
     if (value.isBlank()) return
     Column {
         Text(
@@ -1977,6 +2046,7 @@ private fun DetailRow(label: String, value: String) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(text = value, style = MaterialTheme.typography.bodyMedium)
+        ContactActionsRow(actions = actions, value = value)
     }
 }
 
