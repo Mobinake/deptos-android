@@ -66,24 +66,30 @@ import com.deptos.android.ui.messageText
 @Composable
 fun LeasesScreen(viewModel: LeasesViewModel = hiltViewModel()) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    if (state.formVisible) {
-        LeaseFormScreen(
-            state = state,
-            onFormChange = viewModel::onFormChange,
-            onSubmit = viewModel::submit,
-            onBack = viewModel::closeForm,
-            onDelete = viewModel::deleteLease,
-        )
-    } else {
-        LeaseListScreen(
-            state = state,
-            onActiveFilterChange = viewModel::onActiveFilterChange,
-            onSortOrderChange = viewModel::onSortOrderChange,
-            onClearFilters = viewModel::clearFilters,
-            onCreate = viewModel::openCreateForm,
-            onOpen = viewModel::openEditForm,
-            onRetry = viewModel::retryConflict,
-        )
+    when {
+        state.formVisible -> {
+            LeaseFormScreen(
+                state = state,
+                onFormChange = viewModel::onFormChange,
+                onSubmit = viewModel::submit,
+                onBack = viewModel::closeForm,
+                onDelete = viewModel::deleteLease,
+            )
+        }
+        state.detailVisible -> {
+            LeaseDetailScreen(state = state, onBack = viewModel::closeDetail)
+        }
+        else -> {
+            LeaseListScreen(
+                state = state,
+                onActiveFilterChange = viewModel::onActiveFilterChange,
+                onSortOrderChange = viewModel::onSortOrderChange,
+                onClearFilters = viewModel::clearFilters,
+                onCreate = viewModel::openCreateForm,
+                onOpen = viewModel::openLease,
+                onRetry = viewModel::retryConflict,
+            )
+        }
     }
 }
 
@@ -136,6 +142,12 @@ private fun LeaseListScreen(
             Button(onClick = onCreate, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.lease_new))
             }
+        } else {
+            Text(
+                text = stringResource(R.string.leases_collaborator_readonly_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         state.error?.let { error ->
             Text(
@@ -241,6 +253,91 @@ private fun LeaseCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun LeaseDetailScreen(
+    state: LeasesUiState,
+    onBack: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onBack) {
+                Text(stringResource(R.string.lease_back))
+            }
+            Text(
+                text = stringResource(R.string.lease_detail_title),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        if (!state.canWrite) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = stringResource(R.string.lease_owner_only_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(12.dp),
+                )
+            }
+        }
+        val lease = state.detailLease
+        if (lease == null) {
+            val loadingDescription = stringResource(R.string.loading_content_description)
+            CircularProgressIndicator(
+                modifier = Modifier.semantics { contentDescription = loadingDescription },
+            )
+        } else {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = lease.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    if (!lease.description.isNullOrBlank()) {
+                        LeaseDetailLine(stringResource(R.string.lease_description), lease.description)
+                    }
+                    LeaseDetailLine(stringResource(R.string.lease_number_of_terms), lease.numberOfTerms.toString())
+                    LeaseDetailLine(stringResource(R.string.lease_time_range), lease.timeRange.label())
+                    LeaseDetailLine(
+                        stringResource(R.string.lease_section_conditions),
+                        stringResource(
+                            if (lease.active) R.string.lease_active_label else R.string.lease_inactive_label,
+                        ),
+                    )
+                    if (lease.autoRenew) {
+                        LeaseDetailLine(
+                            stringResource(R.string.lease_auto_renew),
+                            stringResource(R.string.lease_auto_renew_label),
+                        )
+                    }
+                    SyncStatusBadge(lease.syncStatus)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LeaseDetailLine(label: String, value: String) {
+    Column {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(text = value, style = MaterialTheme.typography.bodyMedium)
     }
 }
 

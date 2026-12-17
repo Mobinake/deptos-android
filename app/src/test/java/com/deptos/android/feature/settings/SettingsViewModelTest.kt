@@ -4,6 +4,7 @@ import androidx.lifecycle.SavedStateHandle
 import com.deptos.android.core.network.ApiFailure
 import com.deptos.android.core.session.SessionState
 import com.deptos.android.testing.FakeAuthGateway
+import com.deptos.android.testing.FakeDashboardRepository
 import com.deptos.android.testing.FakeEmailRepository
 import com.deptos.android.testing.FakeRealmRepository
 import com.deptos.android.testing.MemoryServerUrlStorage
@@ -45,7 +46,8 @@ class SettingsViewModelTest {
         repository: FakeRealmRepository = FakeRealmRepository(),
         serverUrls: MemoryServerUrlStorage = MemoryServerUrlStorage(),
         handle: SavedStateHandle = SavedStateHandle(),
-    ) = SettingsViewModel(auth, repository, FakeEmailRepository(), serverUrls, handle)
+        dashboard: FakeDashboardRepository = FakeDashboardRepository(),
+    ) = SettingsViewModel(auth, repository, FakeEmailRepository(), serverUrls, handle, dashboard)
 
     @Test
     fun `muestra los datos de la organizacion cacheados`() = runTest(dispatcher) {
@@ -174,6 +176,44 @@ class SettingsViewModelTest {
         viewModel.logout()
         advanceUntilIdle()
 
+        assertTrue(auth.state.value is SessionState.LoggedOut)
+    }
+
+    @Test
+    fun `observa las operaciones pendientes de la cola offline`() = runTest(dispatcher) {
+        val dashboard = FakeDashboardRepository(initialPendingOps = 3)
+        val viewModel = viewModel(dashboard = dashboard)
+        advanceUntilIdle()
+
+        assertEquals(3, viewModel.uiState.value.pendingOps)
+
+        dashboard.setPendingOps(1)
+        advanceUntilIdle()
+
+        assertEquals(1, viewModel.uiState.value.pendingOps)
+    }
+
+    @Test
+    fun `cerrar sesion pide confirmacion y no sale hasta confirmar`() = runTest(dispatcher) {
+        val auth = FakeAuthGateway(initialState = SessionState.LoggedIn(ownerUser()))
+        val viewModel = viewModel(auth = auth)
+        advanceUntilIdle()
+
+        viewModel.requestLogout()
+
+        assertTrue(viewModel.uiState.value.logoutConfirmVisible)
+        assertTrue(auth.state.value is SessionState.LoggedIn)
+
+        viewModel.cancelLogout()
+
+        assertFalse(viewModel.uiState.value.logoutConfirmVisible)
+        assertTrue(auth.state.value is SessionState.LoggedIn)
+
+        viewModel.requestLogout()
+        viewModel.confirmLogout()
+        advanceUntilIdle()
+
+        assertFalse(viewModel.uiState.value.logoutConfirmVisible)
         assertTrue(auth.state.value is SessionState.LoggedOut)
     }
 }

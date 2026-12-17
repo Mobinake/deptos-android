@@ -53,6 +53,8 @@ data class LeasesUiState(
     val hasAnyData: Boolean = false,
     val canWrite: Boolean = false,
     val formVisible: Boolean = false,
+    val detailVisible: Boolean = false,
+    val detailLease: Lease? = null,
     val editingLocalId: String? = null,
     val form: LeaseForm = LeaseForm(),
     val saving: Boolean = false,
@@ -87,6 +89,7 @@ class LeasesViewModel @Inject constructor(
             sortOrder = LeaseSortOrder.fromName(savedStateHandle[SORT_KEY]),
             canWrite = canWrite(),
             formVisible = savedStateHandle.get<Boolean>(FORM_VISIBLE_KEY) == true,
+            detailVisible = savedStateHandle.get<Boolean>(DETAIL_VISIBLE_KEY) == true,
             editingLocalId = savedStateHandle[EDITING_KEY],
             form = restoreForm(),
         ),
@@ -95,6 +98,7 @@ class LeasesViewModel @Inject constructor(
 
     init {
         observeList()
+        restoreDetail()
         openRouteLease()
     }
 
@@ -134,16 +138,40 @@ class LeasesViewModel @Inject constructor(
         savedStateHandle[FORM_KEY] = json.encodeToString(form)
         savedStateHandle[FORM_VISIBLE_KEY] = true
         savedStateHandle[EDITING_KEY] = null
+        savedStateHandle[DETAIL_VISIBLE_KEY] = false
+        savedStateHandle[DETAIL_LOCAL_ID_KEY] = null
         _uiState.update {
             it.copy(
                 form = form,
                 formVisible = true,
+                detailVisible = false,
+                detailLease = null,
                 editingLocalId = null,
                 nameError = false,
                 termsError = false,
                 error = null,
             )
         }
+    }
+
+    fun openLease(lease: Lease) {
+        if (_uiState.value.canWrite) openEditForm(lease) else openReadOnlyDetail(lease)
+    }
+
+    private fun openReadOnlyDetail(lease: Lease) {
+        val current = _uiState.value
+        if (current.saving || current.deleting) return
+        savedStateHandle[DETAIL_VISIBLE_KEY] = true
+        savedStateHandle[DETAIL_LOCAL_ID_KEY] = lease.localId
+        _uiState.update {
+            it.copy(detailVisible = true, detailLease = lease, error = null)
+        }
+    }
+
+    fun closeDetail() {
+        savedStateHandle[DETAIL_VISIBLE_KEY] = false
+        savedStateHandle[DETAIL_LOCAL_ID_KEY] = null
+        _uiState.update { it.copy(detailVisible = false, detailLease = null) }
     }
 
     fun openEditForm(lease: Lease) {
@@ -153,10 +181,14 @@ class LeasesViewModel @Inject constructor(
         savedStateHandle[FORM_KEY] = json.encodeToString(form)
         savedStateHandle[FORM_VISIBLE_KEY] = true
         savedStateHandle[EDITING_KEY] = lease.localId
+        savedStateHandle[DETAIL_VISIBLE_KEY] = false
+        savedStateHandle[DETAIL_LOCAL_ID_KEY] = null
         _uiState.update {
             it.copy(
                 form = form,
                 formVisible = true,
+                detailVisible = false,
+                detailLease = null,
                 editingLocalId = lease.localId,
                 nameError = false,
                 termsError = false,
@@ -216,10 +248,14 @@ class LeasesViewModel @Inject constructor(
                     savedStateHandle[FORM_VISIBLE_KEY] = false
                     savedStateHandle[EDITING_KEY] = null
                     savedStateHandle[FORM_KEY] = null
+                    savedStateHandle[DETAIL_VISIBLE_KEY] = false
+                    savedStateHandle[DETAIL_LOCAL_ID_KEY] = null
                     _uiState.update { state ->
                         state.copy(
                             saving = false,
                             formVisible = false,
+                            detailVisible = false,
+                            detailLease = null,
                             editingLocalId = null,
                             form = LeaseForm(),
                             nameError = false,
@@ -244,10 +280,14 @@ class LeasesViewModel @Inject constructor(
                     savedStateHandle[FORM_VISIBLE_KEY] = false
                     savedStateHandle[EDITING_KEY] = null
                     savedStateHandle[FORM_KEY] = null
+                    savedStateHandle[DETAIL_VISIBLE_KEY] = false
+                    savedStateHandle[DETAIL_LOCAL_ID_KEY] = null
                     _uiState.update { state ->
                         state.copy(
                             deleting = false,
                             formVisible = false,
+                            detailVisible = false,
+                            detailLease = null,
                             editingLocalId = null,
                             form = LeaseForm(),
                             error = null,
@@ -276,8 +316,12 @@ class LeasesViewModel @Inject constructor(
             repository.observeLeases(null).collect { leases ->
                 latestLeases = leases
                 _uiState.update { current ->
+                    val detail = current.detailLease?.let { open ->
+                        leases.firstOrNull { it.localId == open.localId } ?: open
+                    }
                     current.copy(
                         leases = applyFilterAndSort(leases, current.activeFilter, current.sortOrder),
+                        detailLease = detail,
                         loading = false,
                         hasAnyData = leases.isNotEmpty(),
                     )
@@ -322,26 +366,24 @@ class LeasesViewModel @Inject constructor(
         viewModelScope.launch {
             val resolved = serverId?.let { repository.findLocalIdByServerId(it) } ?: localId ?: return@launch
             val lease = repository.observeLease(resolved).first() ?: return@launch
-            openLeaseDetail(lease)
+            openLease(lease)
         }
     }
 
-    private fun openLeaseDetail(lease: Lease) {
-        val current = _uiState.value
-        if (current.saving || current.deleting) return
-        val form = lease.toForm()
-        savedStateHandle[FORM_KEY] = json.encodeToString(form)
-        savedStateHandle[FORM_VISIBLE_KEY] = true
-        savedStateHandle[EDITING_KEY] = lease.localId
-        _uiState.update {
-            it.copy(
-                form = form,
-                formVisible = true,
-                editingLocalId = lease.localId,
-                nameError = false,
-                termsError = false,
-                error = null,
-            )
+    private fun restoreDetail() {
+        if (!_uiState.value.detailVisible) return
+        val localId = savedStateHandle.get<String>(DETAIL_LOCAL_ID_KEY)
+        if (localId.isNullOrBlank()) {
+            _uiState.update { it.copy(detailVisible = false, detailLease = null) }
+            return
+        }
+        viewModelScope.launch {
+            val lease = repository.observeLease(localId).first()
+            if (lease == null) {
+                closeDetail()
+            } else {
+                _uiState.update { it.copy(detailLease = lease) }
+            }
         }
     }
 
@@ -361,6 +403,8 @@ class LeasesViewModel @Inject constructor(
         const val SORT_KEY = "leases_sort"
         const val FORM_KEY = "lease_form"
         const val FORM_VISIBLE_KEY = "lease_form_visible"
+        const val DETAIL_VISIBLE_KEY = "lease_detail_visible"
+        const val DETAIL_LOCAL_ID_KEY = "lease_detail_local_id"
         const val EDITING_KEY = "lease_editing_local_id"
         const val OPEN_LOCAL_ID_KEY = "openLocalId"
         const val OPEN_SERVER_ID_KEY = "openServerId"
