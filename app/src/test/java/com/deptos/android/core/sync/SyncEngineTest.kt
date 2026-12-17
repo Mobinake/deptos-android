@@ -6,11 +6,13 @@ import androidx.test.core.app.ApplicationProvider
 import com.deptos.android.core.datastore.SyncStateStorage
 import com.deptos.android.core.network.SessionTokens
 import com.deptos.android.data.local.DeptosDatabase
+import com.deptos.android.data.local.DocumentEntity
 import com.deptos.android.data.local.LocalMetaKeys
 import com.deptos.android.data.local.PendingSyncOpDao
 import com.deptos.android.data.local.PendingSyncOpEntity
 import com.deptos.android.data.local.PropertyEntity
 import com.deptos.android.data.local.RoomSessionLocalStore
+import com.deptos.android.data.local.TemplateEntity
 import com.deptos.android.data.local.TenantEntity
 import com.deptos.android.data.local.TenantPropertyEntity
 import com.deptos.android.data.repository.DefaultDashboardRepository
@@ -43,6 +45,8 @@ import com.deptos.android.testing.bodyText
 import com.deptos.android.testing.dashboardActivityJson
 import com.deptos.android.testing.dashboardSummaryJson
 import com.deptos.android.testing.deptosApi
+import com.deptos.android.testing.templateJson
+import com.deptos.android.testing.documentJson
 import com.deptos.android.testing.errorJson
 import com.deptos.android.testing.jsonHeaders
 import com.deptos.android.testing.todoJson
@@ -2508,5 +2512,132 @@ class SyncEngineTest {
         assertEquals("setup_contract", dashboardRepository.observeTodos().first().single().key)
         assertEquals(year, dashboardRepository.observeActivity(year).first()?.year)
         assertEquals(12, dashboardRepository.observeActivity(year).first()?.tenants?.single()?.months?.size)
+    }
+
+    @Test
+    fun `pull aplica templates y documents nuevos y removed ids en Room`() = runBlocking {
+        database.templateDao().upsertAll(
+            listOf(
+                TemplateEntity(
+                    id = 1,
+                    realmId = 10,
+                    name = "Vieja",
+                    kind = "text",
+                    text = "Texto viejo",
+                    createdAt = "2026-12-01T10:00:00Z",
+                    updatedAt = "2026-12-01T10:00:00Z",
+                ),
+                TemplateEntity(
+                    id = 2,
+                    realmId = 10,
+                    name = "Remover",
+                    kind = "text",
+                    text = "Se va",
+                    createdAt = "2026-12-01T10:00:00Z",
+                    updatedAt = "2026-12-01T10:00:00Z",
+                ),
+            ),
+        )
+        database.documentDao().upsert(
+            DocumentEntity(
+                id = 3,
+                realmId = 10,
+                tenantId = 21,
+                name = "Remover.pdf",
+                kind = "file",
+                createdAt = "2026-12-01T10:00:00Z",
+                updatedAt = "2026-12-01T10:00:00Z",
+            ),
+        )
+        database.documentDao().upsert(
+            DocumentEntity(
+                id = 4,
+                realmId = 10,
+                tenantId = 21,
+                name = "Viejo.pdf",
+                kind = "file",
+                createdAt = "2026-12-01T10:00:00Z",
+                updatedAt = "2026-12-01T10:00:00Z",
+            ),
+        )
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = syncPullJson(
+                    templatesJson = listOf(
+                        templateJson(id = 1, name = "Actualizada", text = "Nuevo texto"),
+                        templateJson(id = 7, name = "Nueva", kind = "file_descriptor", text = null),
+                        templateJson(id = 8, name = "Otra", text = "Cuerpo"),
+                    ).joinToString(","),
+                    documentsJson = listOf(
+                        documentJson(id = 4, name = "Actualizado.pdf"),
+                        documentJson(id = 9, name = "Doc Nuevo.pdf"),
+                        documentJson(id = 10, name = "Doc Dos.pdf"),
+                    ).joinToString(","),
+                    removedTemplateIds = listOf(2),
+                    removedDocumentIds = listOf(3),
+                ),
+            ),
+        )
+
+        assertFalse(engine.sync())
+
+        takeRequest("POST", "/api/v1/sync/pull")
+        val templates = database.templateDao().all()
+        assertEquals(listOf(1, 7, 8), templates.map { it.id }.sorted())
+        assertEquals("Actualizada", templates.first { it.id == 1 }.name)
+        assertEquals("Nuevo texto", templates.first { it.id == 1 }.text)
+        assertEquals("Nueva", templates.first { it.id == 7 }.name)
+        assertEquals("file_descriptor", templates.first { it.id == 7 }.kind)
+        assertEquals("Otra", templates.first { it.id == 8 }.name)
+        assertNull(templates.firstOrNull { it.id == 2 })
+
+        val documents = database.documentDao().all()
+        assertEquals(listOf(4, 9, 10), documents.map { it.id }.sorted())
+        assertEquals("Actualizado.pdf", documents.first { it.id == 4 }.name)
+        assertEquals("Doc Nuevo.pdf", documents.first { it.id == 9 }.name)
+        assertEquals("Doc Dos.pdf", documents.first { it.id == 10 }.name)
+        assertNull(documents.firstOrNull { it.id == 3 })
+        assertNull(database.documentDao().byId(3))
+    }
+
+    @Test
+    fun `respuesta de pull tras logout no repuebla templates ni documents`() = runBlocking {
+        val pullEntered = CountDownLatch(1)
+        val releasePull = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val target = request.target.orEmpty()
+                return when {
+                    target == "/api/v1/sync/pull" && request.method == "POST" -> {
+                        pullEntered.countDown()
+                        if (!releasePull.await(5, TimeUnit.SECONDS)) {
+                            throw AssertionError("No se liberó el pull")
+                        }
+                        MockResponse(
+                            code = 200,
+                            headers = jsonHeaders(),
+                            body = syncPullJson(
+                                templatesJson = templateJson(id = 7, name = "Privada"),
+                                documentsJson = documentJson(id = 9, name = "Privado.pdf"),
+                            ),
+                        )
+                    }
+                    else -> MockResponse(code = 404)
+                }
+            }
+        }
+
+        val syncJob = async(Dispatchers.IO) { engine.sync() }
+        assertTrue(pullEntered.await(5, TimeUnit.SECONDS))
+        RoomSessionLocalStore(database, tokens, syncState).clearLocalData()
+        releasePull.countDown()
+        assertFalse(syncJob.await())
+
+        assertTrue(database.templateDao().all().isEmpty())
+        assertTrue(database.documentDao().all().isEmpty())
+        assertTrue(database.templateDao().all().none { it.id == 7 })
+        assertNull(database.documentDao().byId(9))
     }
 }

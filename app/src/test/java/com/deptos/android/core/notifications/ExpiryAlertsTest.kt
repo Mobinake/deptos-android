@@ -65,4 +65,98 @@ class ExpiryAlertsTest {
         assertTrue(many.single().body.contains("3 cambios pendientes"))
         assertTrue(none.isEmpty())
     }
+
+    @Test
+    fun `dia 1 utiliza el texto vence manana`() {
+        val tomorrow = today.plusDays(1).toString()
+        val alerts = ExpiryAlerts.build(
+            today = today,
+            tenants = listOf(TenantAlertInput(tenantId = 21, name = "Ana", endDate = tomorrow)),
+            documents = listOf(DocumentAlertInput(id = 4, name = "Contrato", expiryDate = tomorrow)),
+            conflictCount = 0,
+        )
+
+        assertEquals(2, alerts.size)
+        val contract = alerts.first { it.kind == AlertKind.CONTRACT }
+        assertEquals("contract-21-$tomorrow", contract.key)
+        assertEquals("Ana vence mañana ($tomorrow).", contract.body)
+        val document = alerts.first { it.kind == AlertKind.DOCUMENT }
+        assertEquals("document-4-$tomorrow", document.key)
+        assertEquals("Contrato vence mañana ($tomorrow).", document.body)
+    }
+
+    @Test
+    fun `limites del horizonte incluyen horizonDays y excluyen horizonDays mas 1`() {
+        val atLimit = today.plusDays(ExpiryAlerts.DEFAULT_HORIZON_DAYS).toString()
+        val overLimit = today.plusDays(ExpiryAlerts.DEFAULT_HORIZON_DAYS + 1).toString()
+        val alerts = ExpiryAlerts.build(
+            today = today,
+            tenants = listOf(
+                TenantAlertInput(tenantId = 1, name = "En limite", endDate = atLimit),
+                TenantAlertInput(tenantId = 2, name = "Fuera", endDate = overLimit),
+            ),
+            documents = listOf(
+                DocumentAlertInput(id = 1, name = "En limite", expiryDate = atLimit),
+                DocumentAlertInput(id = 2, name = "Fuera", expiryDate = overLimit),
+            ),
+            conflictCount = 0,
+        )
+
+        assertEquals(
+            listOf("contract-1-$atLimit", "document-1-$atLimit"),
+            alerts.map { it.key },
+        )
+        assertTrue(alerts.all { it.body.contains("vence en 7 días") })
+    }
+
+    @Test
+    fun `horizonDays personalizado acota contratos y documentos`() {
+        val inside = today.plusDays(2).toString()
+        val outside = today.plusDays(3).toString()
+        val alerts = ExpiryAlerts.build(
+            today = today,
+            tenants = listOf(
+                TenantAlertInput(tenantId = 1, name = "Dentro", endDate = inside),
+                TenantAlertInput(tenantId = 2, name = "Fuera", endDate = outside),
+            ),
+            documents = listOf(
+                DocumentAlertInput(id = 10, name = "Dentro", expiryDate = inside),
+                DocumentAlertInput(id = 11, name = "Fuera", expiryDate = outside),
+            ),
+            conflictCount = 0,
+            horizonDays = 2,
+        )
+
+        assertEquals(
+            listOf("contract-1-$inside", "document-10-$inside"),
+            alerts.map { it.key },
+        )
+    }
+
+    @Test
+    fun `fecha con espacios se parsea y fecha invalida se ignora`() {
+        val spaced = " 2026-12-18 "
+        val alerts = ExpiryAlerts.build(
+            today = today,
+            tenants = listOf(
+                TenantAlertInput(tenantId = 21, name = "Con espacios", endDate = spaced),
+                TenantAlertInput(tenantId = 22, name = "Formato invalido", endDate = "17-12-2026"),
+                TenantAlertInput(tenantId = 23, name = "Blanco", endDate = "   "),
+                TenantAlertInput(tenantId = 24, name = "Nulo", endDate = null),
+            ),
+            documents = listOf(
+                DocumentAlertInput(id = 4, name = "Con espacios", expiryDate = spaced),
+                DocumentAlertInput(id = 5, name = "Invalida", expiryDate = "2026-13-40"),
+                DocumentAlertInput(id = 6, name = "Vacia", expiryDate = ""),
+                DocumentAlertInput(id = 7, name = "Nula", expiryDate = null),
+            ),
+            conflictCount = 0,
+        )
+
+        assertEquals(
+            listOf("contract-21-2026-12-18", "document-4-2026-12-18"),
+            alerts.map { it.key },
+        )
+        assertTrue(alerts.all { it.body.contains("vence mañana (2026-12-18)") })
+    }
 }

@@ -2,6 +2,7 @@ package com.deptos.android.core.notifications
 
 import android.Manifest
 import android.app.Application
+import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
@@ -54,6 +55,57 @@ class NotificationGateTest {
         assertEquals("Recordatorios de Deptos", channel.name.toString())
 
         assertTrue(NotificationGate.notify(application, 7, "Contrato próximo a vencer", "Ana vence mañana"))
+        assertEquals(1, shadowOf(manager).allNotifications.size)
+    }
+
+    @Test
+    fun `ensureChannel es idempotente y respeta el canal existente`() {
+        val application = ApplicationProvider.getApplicationContext<Application>()
+        val manager = application.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.deleteNotificationChannel(NotificationGate.CHANNEL_ID)
+        val existing = NotificationChannel(
+            NotificationGate.CHANNEL_ID,
+            "Canal propio",
+            NotificationManager.IMPORTANCE_LOW,
+        )
+        manager.createNotificationChannel(existing)
+
+        NotificationGate.ensureChannel(application)
+        NotificationGate.ensureChannel(application)
+
+        val channel = manager.getNotificationChannel(NotificationGate.CHANNEL_ID)
+        assertNotNull(channel)
+        assertEquals("Canal propio", channel.name.toString())
+        assertEquals(NotificationManager.IMPORTANCE_LOW, channel.importance)
+        assertEquals(1, shadowOf(manager).notificationChannels.size)
+    }
+
+    @Test
+    fun `ensureChannel crea el canal una sola vez en 26 mas`() {
+        val application = ApplicationProvider.getApplicationContext<Application>()
+        val manager = application.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.deleteNotificationChannel(NotificationGate.CHANNEL_ID)
+
+        NotificationGate.ensureChannel(application)
+        NotificationGate.ensureChannel(application)
+
+        val channel = manager.getNotificationChannel(NotificationGate.CHANNEL_ID)
+        assertNotNull(channel)
+        assertEquals("Recordatorios de Deptos", channel.name.toString())
+        assertEquals(1, shadowOf(manager).notificationChannels.size)
+    }
+
+    @Test
+    @Config(sdk = [32])
+    fun `sdk 32 sin permiso runtime permite notificar`() {
+        val application = ApplicationProvider.getApplicationContext<Application>()
+
+        assertTrue(NotificationGate.isPermissionGranted(application))
+        assertTrue(NotificationGate.canPost(application))
+
+        NotificationGate.ensureChannel(application)
+        assertTrue(NotificationGate.notify(application, 8, "Aviso", "Vence mañana"))
+        val manager = application.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         assertEquals(1, shadowOf(manager).allNotifications.size)
     }
 }

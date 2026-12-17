@@ -37,6 +37,14 @@ class WhatsAppLinkTest {
     }
 
     @Test
+    fun `codigo pais por defecto vacio devuelve null`() {
+        assertNull(WhatsAppLink.normalizePhone("981123456", defaultCountryCode = ""))
+        assertNull(WhatsAppLink.normalizePhone("+595 981 123 456", defaultCountryCode = " "))
+        assertNull(WhatsAppLink.normalizePhone("0981 123 456", defaultCountryCode = "abc"))
+        assertNull(WhatsAppLink.buildUrl("981123456", "hola", defaultCountryCode = ""))
+    }
+
+    @Test
     fun `arma el link wa me con mensaje urlencoded`() {
         val url = WhatsAppLink.buildUrl("0981 123 456", "Hola Ana, tu saldo es ₲ 1.500.000 & vence hoy")
 
