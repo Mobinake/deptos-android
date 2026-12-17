@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -34,6 +35,10 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.deptos.android.R
 import com.deptos.android.domain.model.ContractNearRenewal
+import com.deptos.android.domain.model.DashboardSummary
+import com.deptos.android.domain.model.DashboardTodo
+import com.deptos.android.domain.model.MoneyFormat
+import com.deptos.android.domain.model.TopDebtor
 import com.deptos.android.feature.help.HelpStep
 import com.deptos.android.feature.help.HelpUiState
 import com.deptos.android.feature.help.HelpViewModel
@@ -43,6 +48,7 @@ import com.deptos.android.ui.messageText
 fun DashboardScreen(
     onOpenTenant: (String?) -> Unit,
     onOpenHelpStep: (HelpStep) -> Unit = {},
+    onOpenActivity: () -> Unit,
     viewModel: DashboardViewModel = hiltViewModel(),
     helpViewModel: HelpViewModel = hiltViewModel(),
 ) {
@@ -91,15 +97,15 @@ fun DashboardScreen(
         )
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = stringResource(R.string.dashboard_section_title),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
+            OutlinedButton(
+                onClick = onOpenActivity,
                 modifier = Modifier.weight(1f),
-            )
+            ) {
+                Text(stringResource(R.string.dashboard_activity_button))
+            }
             Button(
                 onClick = viewModel::refresh,
                 enabled = !state.refreshing,
@@ -110,6 +116,13 @@ fun DashboardScreen(
                     ),
                 )
             }
+        }
+        if (state.pendingOps > 0) {
+            Text(
+                text = stringResource(R.string.dashboard_pending_ops, state.pendingOps),
+                color = MaterialTheme.colorScheme.tertiary,
+                style = MaterialTheme.typography.labelLarge,
+            )
         }
         state.renewedTenantName?.let {
             Text(
@@ -131,19 +144,15 @@ fun DashboardScreen(
                 }
             }
         }
-        if (state.loading) {
+        if (state.loading && state.summary == null) {
             val loadingDescription = stringResource(R.string.loading_content_description)
             CircularProgressIndicator(
                 modifier = Modifier
                     .padding(16.dp)
                     .semantics { contentDescription = loadingDescription },
             )
-        } else if (state.contracts.isEmpty()) {
-            Text(
-                text = stringResource(R.string.dashboard_empty),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         } else {
+            val summary = state.summary
             LazyColumn(
                 modifier = Modifier
                     .weight(1f)
@@ -151,15 +160,160 @@ fun DashboardScreen(
                 contentPadding = PaddingValues(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(state.contracts, key = { "${it.tenantServerId ?: it.tenantLocalId}-${it.endDate}" }) { contract ->
-                    ContractCard(
-                        contract = contract,
-                        canWrite = state.canWrite,
-                        renewing = state.renewing,
-                        onRenew = { viewModel.requestRenew(contract) },
-                        onView = { viewModel.openTenant(contract) },
-                    )
+                if (summary != null) {
+                    item(key = "summary") { SummaryCard(summary) }
+                } else if (!state.summaryLoading) {
+                    item(key = "summary-empty") {
+                        Text(
+                            text = stringResource(R.string.dashboard_summary_empty),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
+                if (state.todos.isNotEmpty()) {
+                    item(key = "todos-title") {
+                        SectionTitle(stringResource(R.string.dashboard_todos_title))
+                    }
+                    items(state.todos, key = { "todo-${it.key}" }) { todo ->
+                        TodoRow(todo)
+                    }
+                }
+                item(key = "contracts-title") {
+                    SectionTitle(stringResource(R.string.dashboard_section_title))
+                }
+                if (state.contracts.isEmpty()) {
+                    item(key = "contracts-empty") {
+                        Text(
+                            text = stringResource(R.string.dashboard_empty),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                } else {
+                    items(
+                        state.contracts,
+                        key = { "contract-${it.tenantServerId ?: it.tenantLocalId}-${it.endDate}" },
+                    ) { contract ->
+                        ContractCard(
+                            contract = contract,
+                            canWrite = state.canWrite,
+                            renewing = state.renewing,
+                            onRenew = { viewModel.requestRenew(contract) },
+                            onView = { viewModel.openTenant(contract) },
+                        )
+                    }
+                }
+                val debtors = summary?.topDebtors.orEmpty()
+                if (debtors.isNotEmpty()) {
+                    item(key = "debtors-title") {
+                        SectionTitle(stringResource(R.string.dashboard_debtors_title))
+                    }
+                    items(debtors, key = { "debtor-${it.tenantId}" }) { debtor ->
+                        DebtorCard(debtor)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionTitle(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.SemiBold,
+    )
+}
+
+@Composable
+private fun SummaryCard(summary: DashboardSummary) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            SectionTitle(stringResource(R.string.dashboard_summary_properties_title))
+            Text(stringResource(R.string.dashboard_properties_total, summary.properties.total))
+            Text(stringResource(R.string.dashboard_properties_occupied, summary.properties.occupied))
+            Text(stringResource(R.string.dashboard_properties_vacant, summary.properties.vacant))
+            Text(stringResource(R.string.dashboard_occupancy_rate, summary.properties.occupancyRate))
+            Text(
+                text = stringResource(
+                    R.string.dashboard_summary_month_title,
+                    summary.period.year,
+                    summary.period.month,
+                ),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+            Text(stringResource(R.string.dashboard_month_expected, money(summary.month.expected)))
+            Text(stringResource(R.string.dashboard_month_collected, money(summary.month.collected)))
+            Text(
+                stringResource(R.string.dashboard_month_pending, money(summary.month.pending)),
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TodoRow(todo: DashboardTodo) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.padding(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Checkbox(checked = todo.completed, onCheckedChange = null, enabled = false)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(todo.label, style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    text = todoStatusLabel(todo),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = when {
+                        todo.completed -> MaterialTheme.colorScheme.primary
+                        todo.blocked -> MaterialTheme.colorScheme.error
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun todoStatusLabel(todo: DashboardTodo): String = stringResource(
+    when {
+        todo.completed -> R.string.dashboard_todo_completed
+        todo.blocked -> R.string.dashboard_todo_blocked
+        todo.optional -> R.string.dashboard_todo_optional
+        else -> R.string.dashboard_todo_pending
+    },
+)
+
+@Composable
+private fun DebtorCard(debtor: TopDebtor) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(debtor.tenantName, style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = stringResource(
+                    R.string.dashboard_debt_tenant,
+                    money(debtor.totalDebt),
+                    debtor.monthsOwed,
+                ),
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            if (debtor.propertyNames.isNotEmpty()) {
+                Text(
+                    stringResource(R.string.dashboard_properties, debtor.propertyNames.joinToString(", ")),
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
         }
     }
@@ -310,3 +464,5 @@ private fun ContractCard(
         }
     }
 }
+
+private fun money(raw: String): String = MoneyFormat.format(MoneyFormat.parse(raw))

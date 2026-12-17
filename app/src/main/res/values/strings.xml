@@ -42,7 +42,7 @@
     <string name="nav_organization">Organización</string>
     <string name="nav_access">Acceso</string>
     <string name="nav_settings">Ajustes</string>
-    <string name="nav_dashboard">Vencimientos</string>
+    <string name="nav_dashboard">Dashboard</string>
     <string name="nav_search">Buscar</string>
     <string name="nav_open_menu">Abrir menú</string>
 
@@ -334,6 +334,44 @@
     <string name="dashboard_renew_confirm_button">Renovar</string>
     <string name="dashboard_cancel">Cancelar</string>
     <string name="dashboard_renewed">Contrato renovado.</string>
+    <string name="dashboard_activity_button">Actividad anual</string>
+    <string name="dashboard_summary_properties_title">Ocupación</string>
+    <string name="dashboard_properties_total">Propiedades: %1$d</string>
+    <string name="dashboard_properties_occupied">Ocupadas: %1$d</string>
+    <string name="dashboard_properties_vacant">Libres: %1$d</string>
+    <string name="dashboard_occupancy_rate">Ocupación: %1$s%%</string>
+    <string name="dashboard_summary_month_title">Ingresos del mes (%1$d/%2$d)</string>
+    <string name="dashboard_month_expected">Esperado: %1$s</string>
+    <string name="dashboard_month_collected">Cobrado: %1$s</string>
+    <string name="dashboard_month_pending">Pendiente: %1$s</string>
+    <string name="dashboard_summary_empty">Todavía no hay datos del panel. Refrescá con conexión.</string>
+    <string name="dashboard_pending_ops">Cambios pendientes de sincronizar: %1$d</string>
+    <string name="dashboard_todos_title">Primeros pasos</string>
+    <string name="dashboard_todo_completed">Completado</string>
+    <string name="dashboard_todo_pending">Pendiente</string>
+    <string name="dashboard_todo_blocked">Bloqueado</string>
+    <string name="dashboard_todo_optional">Opcional</string>
+    <string name="dashboard_debtors_title">Morosos principales</string>
+    <string name="dashboard_debt_tenant">Debe %1$s · %2$d meses</string>
+
+    <string name="activity_prev_year">Año anterior</string>
+    <string name="activity_next_year">Año siguiente</string>
+    <string name="activity_year">Año: %1$d</string>
+    <string name="activity_refresh">Refrescar</string>
+    <string name="activity_refreshing">Actualizando…</string>
+    <string name="activity_empty">No hay actividad para el año seleccionado.</string>
+    <string name="activity_cancel">Cerrar</string>
+    <string name="activity_month_header">Mes</string>
+    <string name="activity_total_header">Total</string>
+    <string name="activity_paid_header">Pagado</string>
+    <string name="activity_balance_header">Saldo</string>
+    <string name="activity_tenant_reference">Ref: %1$s</string>
+    <string name="activity_export_title">Exportar CSV (%1$d)</string>
+    <string name="activity_export_tenants_incoming">Altas de inquilinos</string>
+    <string name="activity_export_tenants_outgoing">Bajas de inquilinos</string>
+    <string name="activity_export_settlements">Liquidaciones</string>
+    <string name="activity_export_accounting">Contabilidad</string>
+    <string name="activity_export_downloading">Descargando…</string>
 
     <string name="tenant_view_rents">Ver alquileres</string>
     <string name="tenant_terminate">Terminar contrato</string>

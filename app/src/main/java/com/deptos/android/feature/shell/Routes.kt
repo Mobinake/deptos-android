@@ -27,6 +27,9 @@ data class RentsRoute(
 data object DashboardRoute
 
 @Serializable
+data object ActivityRoute
+
+@Serializable
 data object SearchRoute
 
 @Serializable

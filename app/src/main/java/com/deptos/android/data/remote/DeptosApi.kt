@@ -2,6 +2,8 @@ package com.deptos.android.data.remote
 
 import com.deptos.android.data.remote.dto.ChangePasswordRequestDto
 import com.deptos.android.data.remote.dto.ContractNearRenewalDto
+import com.deptos.android.data.remote.dto.DashboardActivityDto
+import com.deptos.android.data.remote.dto.DashboardSummaryDto
 import com.deptos.android.data.remote.dto.LeaseDto
 import com.deptos.android.data.remote.dto.LeaseWriteDto
 import com.deptos.android.data.remote.dto.LoginRequestDto
@@ -30,8 +32,10 @@ import com.deptos.android.data.remote.dto.TenantRentsDto
 import com.deptos.android.data.remote.dto.TenantTerminateRequest
 import com.deptos.android.data.remote.dto.TenantTerminationResponseDto
 import com.deptos.android.data.remote.dto.TenantWriteDto
+import com.deptos.android.data.remote.dto.TodoListDto
 import com.deptos.android.data.remote.dto.TokenResponseDto
 import kotlinx.serialization.json.JsonElement
+import okhttp3.ResponseBody
 import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.DELETE
@@ -41,6 +45,7 @@ import retrofit2.http.PATCH
 import retrofit2.http.POST
 import retrofit2.http.Path
 import retrofit2.http.Query
+import retrofit2.http.Streaming
 
 interface DeptosApi {
     @GET("api/v1/auth/signup/status")
@@ -217,6 +222,26 @@ interface DeptosApi {
 
     @GET("api/v1/dashboard/contracts-near-renewal")
     suspend fun contractsNearRenewal(@Query("days") days: Int = 7): List<ContractNearRenewalDto>
+
+    @GET("api/v1/dashboard/summary")
+    suspend fun dashboardSummary(
+        @Query("year") year: Int? = null,
+        @Query("month") month: Int? = null,
+        @Query("days") days: Int = 7,
+    ): DashboardSummaryDto
+
+    @GET("api/v1/dashboard/activity/{year}")
+    suspend fun dashboardActivity(@Path("year") year: Int): DashboardActivityDto
+
+    @GET("api/v1/todos")
+    suspend fun todos(): TodoListDto
+
+    @Streaming
+    @GET("api/v1/csv/{report}/{year}")
+    suspend fun exportCsv(
+        @Path("report") report: String,
+        @Path("year") year: Int,
+    ): ResponseBody
 
     @POST("api/v1/sync/pull")
     suspend fun syncPull(@Body body: SyncPullRequestDto): SyncPullResponseDto

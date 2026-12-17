@@ -169,6 +169,9 @@ interface PendingSyncOpDao {
     @Query("SELECT * FROM pending_sync_ops ORDER BY id ASC")
     suspend fun allFifo(): List<PendingSyncOpEntity>
 
+    @Query("SELECT COUNT(*) FROM pending_sync_ops")
+    fun observeCount(): Flow<Int>
+
     @Query("SELECT * FROM pending_sync_ops WHERE id > :afterId ORDER BY id ASC LIMIT 1")
     suspend fun nextOpAfter(afterId: Long): PendingSyncOpEntity?
 

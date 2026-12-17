@@ -20,8 +20,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         RentEntity::class,
         RentLineItemEntity::class,
         RentPaymentEntity::class,
+        DashboardSummaryEntity::class,
+        DashboardTodosEntity::class,
+        DashboardActivityEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = true,
 )
 abstract class DeptosDatabase : RoomDatabase() {
@@ -40,6 +43,8 @@ abstract class DeptosDatabase : RoomDatabase() {
     abstract fun localMetaDao(): LocalMetaDao
 
     abstract fun rentDao(): RentDao
+
+    abstract fun dashboardDao(): DashboardDao
 }
 
 object DatabaseMigrations {
@@ -200,6 +205,27 @@ object DatabaseMigrations {
             db.execSQL(
                 "CREATE INDEX IF NOT EXISTS `index_rent_payments_rent_id` " +
                     "ON `rent_payments` (`rent_id`)",
+            )
+        }
+    }
+
+    val MIGRATION_6_7 = object : Migration(6, 7) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `dashboard_summary_cache` (" +
+                    "`cache_key` TEXT NOT NULL, `year` INTEGER NOT NULL, `month` INTEGER NOT NULL, " +
+                    "`payload_json` TEXT NOT NULL, `updated_at` INTEGER NOT NULL, " +
+                    "PRIMARY KEY(`cache_key`))",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `dashboard_todos_cache` (" +
+                    "`cache_key` TEXT NOT NULL, `payload_json` TEXT NOT NULL, " +
+                    "`updated_at` INTEGER NOT NULL, PRIMARY KEY(`cache_key`))",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `dashboard_activity_cache` (" +
+                    "`year` INTEGER NOT NULL, `payload_json` TEXT NOT NULL, " +
+                    "`updated_at` INTEGER NOT NULL, PRIMARY KEY(`year`))",
             )
         }
     }

@@ -1,12 +1,11 @@
 package com.deptos.android.core.session
 
-import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
 import com.deptos.android.core.security.CryptoManager
-import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.first
@@ -43,11 +42,9 @@ interface SessionCleaner {
     suspend fun clearStored()
 }
 
-private val Context.sessionDataStore by preferencesDataStore(name = "deptos_session")
-
 @Singleton
 class SessionStore @Inject constructor(
-    @param:ApplicationContext private val context: Context,
+    private val dataStore: DataStore<Preferences>,
     private val crypto: CryptoManager,
 ) : SessionStorage, SessionCleaner {
     private companion object {
@@ -59,7 +56,7 @@ class SessionStore @Inject constructor(
     }
 
     override suspend fun read(): StoredSession? {
-        val prefs = context.sessionDataStore.data.first()
+        val prefs = dataStore.data.first()
         val access = prefs[ACCESS_KEY]?.let(crypto::decrypt) ?: return null
         val refresh = prefs[REFRESH_KEY]?.let(crypto::decrypt) ?: return null
         val user = prefs[USER_KEY]?.let(crypto::decrypt) ?: return null
@@ -67,7 +64,7 @@ class SessionStore @Inject constructor(
     }
 
     override suspend fun write(session: StoredSession) {
-        context.sessionDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[ACCESS_KEY] = crypto.encrypt(session.accessToken)
             prefs[REFRESH_KEY] = crypto.encrypt(session.refreshToken)
             prefs[USER_KEY] = crypto.encrypt(session.userJson)
@@ -76,14 +73,14 @@ class SessionStore @Inject constructor(
     }
 
     override suspend fun updateTokens(accessToken: String, refreshToken: String) {
-        context.sessionDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[ACCESS_KEY] = crypto.encrypt(accessToken)
             prefs[REFRESH_KEY] = crypto.encrypt(refreshToken)
         }
     }
 
     override suspend fun clearStored() {
-        context.sessionDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs.remove(ACCESS_KEY)
             prefs.remove(REFRESH_KEY)
             prefs.remove(USER_KEY)
@@ -92,31 +89,31 @@ class SessionStore @Inject constructor(
     }
 
     override suspend fun markSignOutPending(sessionId: Long) {
-        context.sessionDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[SIGN_OUT_PENDING_KEY] = sessionId.toString()
         }
     }
 
     override suspend fun pendingSignOutSessionId(): Long? =
-        context.sessionDataStore.data.first()[SIGN_OUT_PENDING_KEY]?.toLongOrNull()
+        dataStore.data.first()[SIGN_OUT_PENDING_KEY]?.toLongOrNull()
 
     override suspend fun clearSignOutPending() {
-        context.sessionDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs.remove(SIGN_OUT_PENDING_KEY)
         }
     }
 
     override suspend fun markLocalDataCleanupPending() {
-        context.sessionDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[LOCAL_CLEANUP_PENDING_KEY] = true
         }
     }
 
     override suspend fun isLocalDataCleanupPending(): Boolean =
-        context.sessionDataStore.data.first()[LOCAL_CLEANUP_PENDING_KEY] ?: false
+        dataStore.data.first()[LOCAL_CLEANUP_PENDING_KEY] ?: false
 
     override suspend fun clearLocalDataCleanupPending() {
-        context.sessionDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs.remove(LOCAL_CLEANUP_PENDING_KEY)
         }
     }

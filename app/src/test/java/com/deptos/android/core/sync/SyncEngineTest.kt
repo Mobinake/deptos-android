@@ -13,6 +13,7 @@ import com.deptos.android.data.local.PropertyEntity
 import com.deptos.android.data.local.RoomSessionLocalStore
 import com.deptos.android.data.local.TenantEntity
 import com.deptos.android.data.local.TenantPropertyEntity
+import com.deptos.android.data.repository.DefaultDashboardRepository
 import com.deptos.android.data.repository.DefaultLeaseRepository
 import com.deptos.android.data.repository.DefaultPropertyRepository
 import com.deptos.android.data.repository.DefaultRentRepository
@@ -30,13 +31,20 @@ import com.deptos.android.domain.model.SyncStatus
 import com.deptos.android.domain.model.TenantContactDraft
 import com.deptos.android.domain.model.TenantDraft
 import com.deptos.android.domain.model.TenantPropertyDraft
+import com.deptos.android.testing.FakeDashboardRepository
 import com.deptos.android.testing.FakeNetworkMonitor
 import com.deptos.android.testing.MemorySyncStateStorage
 import com.deptos.android.testing.RecordingSyncTrigger
+import com.deptos.android.testing.activityMonthJson
+import com.deptos.android.testing.activityTenantJson
 import com.deptos.android.testing.bodyText
+import com.deptos.android.testing.dashboardActivityJson
+import com.deptos.android.testing.dashboardSummaryJson
 import com.deptos.android.testing.deptosApi
 import com.deptos.android.testing.errorJson
 import com.deptos.android.testing.jsonHeaders
+import com.deptos.android.testing.todoJson
+import com.deptos.android.testing.todosJson
 import com.deptos.android.testing.renewHeaders
 import com.deptos.android.testing.rentSummaryJson
 import com.deptos.android.testing.sampleTenantDraft
@@ -44,6 +52,8 @@ import com.deptos.android.testing.syncPullJson
 import com.deptos.android.testing.tenantJson
 import com.deptos.android.testing.testJson
 import java.io.IOException
+import java.time.LocalDate
+import java.time.ZoneOffset
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
@@ -84,6 +94,7 @@ class SyncEngineTest {
     private val trigger = RecordingSyncTrigger()
     private val syncState = MemorySyncStateStorage()
     private val tokens = SessionTokens()
+    private val dashboard = FakeDashboardRepository()
 
     @Before
     fun setUp() {
@@ -140,6 +151,7 @@ class SyncEngineTest {
     private fun buildEngine(
         opDao: PendingSyncOpDao = database.pendingSyncOpDao(),
         state: SyncStateStorage = syncState,
+        dashboardRepository: com.deptos.android.domain.repository.DashboardRepository = dashboard,
     ): SyncEngine = SyncEngine(
         api = api,
         db = database,
@@ -151,6 +163,7 @@ class SyncEngineTest {
         leaseRepository = leaseRepository,
         tenantRepository = tenantRepository,
         rentRepository = rentRepository,
+        dashboardRepository = dashboardRepository,
         json = testJson,
         sessionTokens = tokens,
         syncState = state,
@@ -2428,5 +2441,56 @@ class SyncEngineTest {
         assertEquals("occupied", pendingProp?.status)
         assertEquals("Depto 11 pendiente", pendingProp?.name)
         assertEquals(SyncStatus.PENDING_UPDATE.wire, pendingProp?.syncStatus)
+    }
+
+    @Test
+    fun `sync exitoso refresca el cache del dashboard con summary todos y actividad del anio`() = runBlocking {
+        val year = LocalDate.now(ZoneOffset.UTC).year
+        val months = (1..12).joinToString(",") { activityMonthJson(month = it) }
+        enqueuePullResponses()
+        server.enqueue(MockResponse(code = 200, headers = jsonHeaders(), body = dashboardSummaryJson()))
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = todosJson(
+                    todoJson("setup_contract", "Crear una plantilla de contrato", completed = false),
+                ),
+            ),
+        )
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = dashboardActivityJson(
+                    year = year,
+                    tenantsJson = activityTenantJson(monthsJson = months),
+                ),
+            ),
+        )
+        val dashboardRepository = DefaultDashboardRepository(
+            api = api,
+            db = database,
+            dao = database.dashboardDao(),
+            pendingSyncOpDao = database.pendingSyncOpDao(),
+            json = testJson,
+            syncState = syncState,
+            sessionTokens = tokens,
+        )
+        val engineWithDashboard = buildEngine(dashboardRepository = dashboardRepository)
+
+        assertFalse(engineWithDashboard.sync())
+
+        takeRequest("POST", "/api/v1/sync/pull")
+        takeRequest("GET", "/api/v1/dashboard/summary")
+        takeRequest("GET", "/api/v1/todos")
+        takeRequest("GET", "/api/v1/dashboard/activity/$year")
+        assertNotNull(database.dashboardDao().summary())
+        assertNotNull(database.dashboardDao().todos())
+        assertNotNull(database.dashboardDao().activity(year))
+        assertEquals("66.67", dashboardRepository.observeSummary().first()?.properties?.occupancyRate)
+        assertEquals("setup_contract", dashboardRepository.observeTodos().first().single().key)
+        assertEquals(year, dashboardRepository.observeActivity(year).first()?.year)
+        assertEquals(12, dashboardRepository.observeActivity(year).first()?.tenants?.single()?.months?.size)
     }
 }

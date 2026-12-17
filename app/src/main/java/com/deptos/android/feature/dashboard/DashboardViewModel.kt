@@ -6,7 +6,10 @@ import com.deptos.android.core.network.ApiFailure
 import com.deptos.android.core.session.AuthGateway
 import com.deptos.android.core.session.SessionState
 import com.deptos.android.domain.model.ContractNearRenewal
+import com.deptos.android.domain.model.DashboardSummary
+import com.deptos.android.domain.model.DashboardTodo
 import com.deptos.android.domain.model.Permissions
+import com.deptos.android.domain.repository.DashboardRepository
 import com.deptos.android.domain.repository.SearchRepository
 import com.deptos.android.domain.repository.TenantRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -26,6 +29,10 @@ data class OpenTenantRequest(
 data class DashboardUiState(
     val loading: Boolean = true,
     val contracts: List<ContractNearRenewal> = emptyList(),
+    val summary: DashboardSummary? = null,
+    val summaryLoading: Boolean = true,
+    val todos: List<DashboardTodo> = emptyList(),
+    val pendingOps: Int = 0,
     val refreshing: Boolean = false,
     val canWrite: Boolean = false,
     val pendingRenew: ContractNearRenewal? = null,
@@ -42,6 +49,7 @@ data class DashboardUiState(
 class DashboardViewModel @Inject constructor(
     private val searchRepository: SearchRepository,
     private val tenantRepository: TenantRepository,
+    private val dashboardRepository: DashboardRepository,
     private val auth: AuthGateway,
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(DashboardUiState(canWrite = canWrite(auth.state.value)))
@@ -56,6 +64,21 @@ class DashboardViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
+            dashboardRepository.observeSummary().collect { summary ->
+                _uiState.update { it.copy(summary = summary, summaryLoading = false) }
+            }
+        }
+        viewModelScope.launch {
+            dashboardRepository.observeTodos().collect { todos ->
+                _uiState.update { it.copy(todos = todos) }
+            }
+        }
+        viewModelScope.launch {
+            dashboardRepository.observePendingOps().collect { count ->
+                _uiState.update { it.copy(pendingOps = count) }
+            }
+        }
+        viewModelScope.launch {
             auth.state.collect { state ->
                 val allowed = canWrite(state)
                 _uiState.update { it.copy(canWrite = allowed) }
@@ -67,22 +90,23 @@ class DashboardViewModel @Inject constructor(
         if (_uiState.value.refreshing) return
         _uiState.update { it.copy(refreshing = true, refreshError = null) }
         viewModelScope.launch {
-            searchRepository.refreshNearRenewal(DAYS)
-                .onSuccess { contracts ->
-                    _uiState.update {
-                        it.copy(
-                            contracts = contracts,
-                            refreshing = false,
-                            loading = false,
-                            refreshError = null,
-                        )
-                    }
-                }
-                .onFailure { failure ->
-                    _uiState.update {
-                        it.copy(refreshing = false, refreshError = failure as? ApiFailure)
-                    }
-                }
+            val nearResult = searchRepository.refreshNearRenewal(DAYS)
+            nearResult.onSuccess { contracts ->
+                _uiState.update { it.copy(contracts = contracts, loading = false) }
+            }
+            val summaryResult = dashboardRepository.refreshSummary(DAYS)
+            val todosResult = dashboardRepository.refreshTodos()
+            val failure = nearResult.exceptionOrNull() as? ApiFailure
+                ?: summaryResult.exceptionOrNull() as? ApiFailure
+                ?: todosResult.exceptionOrNull() as? ApiFailure
+            _uiState.update {
+                it.copy(
+                    refreshing = false,
+                    loading = false,
+                    summaryLoading = false,
+                    refreshError = failure,
+                )
+            }
         }
     }
 

@@ -1,5 +1,10 @@
 package com.deptos.android.di
 
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.preferencesDataStoreFile
 import com.deptos.android.core.datastore.FirstStepsStorage
 import com.deptos.android.core.datastore.FirstStepsStore
 import com.deptos.android.core.datastore.OnboardingStorage
@@ -19,7 +24,9 @@ import com.deptos.android.core.session.SessionStore
 import com.deptos.android.data.local.RoomSessionLocalStore
 import dagger.Binds
 import dagger.Module
+import dagger.Provides
 import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import javax.inject.Singleton
 
@@ -61,4 +68,15 @@ abstract class SessionModule {
     @Binds
     @Singleton
     abstract fun bindSessionLocalStore(impl: RoomSessionLocalStore): SessionLocalStore
+
+    companion object {
+        @Provides
+        @Singleton
+        fun provideSessionDataStore(@ApplicationContext context: Context): DataStore<Preferences> =
+            PreferenceDataStoreFactory.create(
+                produceFile = { context.preferencesDataStoreFile(SESSION_DATASTORE_NAME) },
+            )
+
+        private const val SESSION_DATASTORE_NAME = "deptos_session"
+    }
 }

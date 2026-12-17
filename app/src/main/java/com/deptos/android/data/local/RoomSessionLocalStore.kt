@@ -39,6 +39,7 @@ class RoomSessionLocalStore @Inject constructor(
             database.pendingSyncOpDao().clear()
             database.tenantDao().clear()
             database.rentDao().clear()
+            database.dashboardDao().clearAll()
             database.localMetaDao().clear()
         }
     }

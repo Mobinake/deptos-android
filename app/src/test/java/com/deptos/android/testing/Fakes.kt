@@ -18,10 +18,19 @@ import com.deptos.android.core.session.SignupRequest
 import com.deptos.android.core.session.StoredSession
 import com.deptos.android.core.sync.SyncTrigger
 import com.deptos.android.data.remote.dto.SyncPullResponseDto
+import com.deptos.android.domain.model.ActivityMonth
+import com.deptos.android.domain.model.ActivityTenant
 import com.deptos.android.domain.model.Address
+import com.deptos.android.domain.model.AnnualActivity
 import com.deptos.android.domain.model.BankInfo
 import com.deptos.android.domain.model.CompanyInfo
 import com.deptos.android.domain.model.ContractNearRenewal
+import com.deptos.android.domain.model.CsvReport
+import com.deptos.android.domain.model.DashboardMonth
+import com.deptos.android.domain.model.DashboardPeriod
+import com.deptos.android.domain.model.DashboardProperties
+import com.deptos.android.domain.model.DashboardSummary
+import com.deptos.android.domain.model.DashboardTodo
 import com.deptos.android.domain.model.Lease
 import com.deptos.android.domain.model.LeaseDraft
 import com.deptos.android.domain.model.LeaseTimeRange
@@ -55,6 +64,7 @@ import com.deptos.android.domain.model.SecurityDepositKind
 import com.deptos.android.domain.model.SyncEntityType
 import com.deptos.android.domain.model.SyncStatus
 import com.deptos.android.domain.model.Tenant
+import com.deptos.android.domain.model.TopDebtor
 import com.deptos.android.domain.model.TenantContact
 import com.deptos.android.domain.model.TenantContactDraft
 import com.deptos.android.domain.model.TenantDraft
@@ -66,12 +76,15 @@ import com.deptos.android.domain.model.TenantTerminationResult
 import com.deptos.android.domain.model.TerminationSettlement
 import com.deptos.android.domain.model.PaymentType
 import com.deptos.android.domain.model.UserAccount
+import com.deptos.android.domain.repository.DashboardRepository
+import com.deptos.android.domain.repository.ExportRepository
 import com.deptos.android.domain.repository.LeaseRepository
 import com.deptos.android.domain.repository.PropertyRepository
 import com.deptos.android.domain.repository.RealmRepository
 import com.deptos.android.domain.repository.RentRepository
 import com.deptos.android.domain.repository.SearchRepository
 import com.deptos.android.domain.repository.TenantRepository
+import java.io.File
 import java.math.BigDecimal
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
@@ -1407,4 +1420,157 @@ class FakeRentRepository(
         expectedGeneration: Long?,
         expectedOnlineEpoch: Long?,
     ): Result<Unit> = Result.success(Unit)
+}
+
+fun sampleSummary(
+    year: Int = 2026,
+    month: Int = 12,
+    total: Int = 3,
+    occupied: Int = 2,
+    vacant: Int = 1,
+    occupancyRate: String = "66.67",
+    expected: String = "1500000.00",
+    collected: String = "1000000.00",
+    pending: String = "500000.00",
+    nearRenewal: List<ContractNearRenewal> = emptyList(),
+    topDebtors: List<TopDebtor> = listOf(
+        TopDebtor(
+            tenantId = 1,
+            tenantName = "Ana",
+            totalDebt = "500000.00",
+            monthsOwed = 2,
+            propertyNames = listOf("Depto A"),
+        ),
+    ),
+): DashboardSummary = DashboardSummary(
+    period = DashboardPeriod(year = year, month = month),
+    properties = DashboardProperties(
+        total = total,
+        occupied = occupied,
+        vacant = vacant,
+        occupancyRate = occupancyRate,
+    ),
+    month = DashboardMonth(expected = expected, collected = collected, pending = pending),
+    nearRenewal = nearRenewal,
+    topDebtors = topDebtors,
+)
+
+fun sampleTodos(): List<DashboardTodo> = listOf(
+    DashboardTodo(key = "setup_contract", label = "Crear una plantilla de contrato", completed = true, blocked = false, optional = false),
+    DashboardTodo(key = "setup_property", label = "Crear una propiedad", completed = false, blocked = false, optional = false),
+    DashboardTodo(key = "setup_tenant", label = "Crear un inquilino", completed = false, blocked = true, optional = false),
+    DashboardTodo(key = "setup_email", label = "Configurar el correo SMTP", completed = false, blocked = false, optional = true),
+)
+
+fun sampleActivity(
+    year: Int = 2026,
+    tenantName: String = "Ana",
+    tenantId: Int = 1,
+    reference: String? = "C-1",
+): AnnualActivity = AnnualActivity(
+    year = year,
+    tenants = listOf(
+        ActivityTenant(
+            tenantId = tenantId,
+            tenantName = tenantName,
+            reference = reference,
+            months = (1..12).map { month ->
+                ActivityMonth(
+                    month = month,
+                    total = if (month == 1) "1500000.00" else "0.00",
+                    paid = if (month == 1) "1000000.00" else "0.00",
+                    balance = if (month == 1) "500000.00" else "0.00",
+                )
+            },
+        ),
+    ),
+)
+
+class FakeDashboardRepository(
+    initialSummary: DashboardSummary? = null,
+    initialTodos: List<DashboardTodo> = emptyList(),
+    initialActivity: Map<Int, AnnualActivity> = emptyMap(),
+    initialPendingOps: Int = 0,
+) : DashboardRepository {
+    private val summaryState = MutableStateFlow(initialSummary)
+    private val todosState = MutableStateFlow(initialTodos)
+    private val activityState = MutableStateFlow(initialActivity)
+    private val pendingState = MutableStateFlow(initialPendingOps)
+
+    val summaryRefreshes = mutableListOf<Int>()
+    val todoRefreshes = mutableListOf<Unit>()
+    val activityRefreshes = mutableListOf<Int>()
+    var refreshSummaryResult: Result<DashboardSummary>? = null
+    var refreshTodosResult: Result<List<DashboardTodo>>? = null
+    var refreshActivityResult: Result<AnnualActivity>? = null
+    var refreshGate: CompletableDeferred<Unit>? = null
+
+    override fun observeSummary(): Flow<DashboardSummary?> = summaryState
+
+    override suspend fun refreshSummary(days: Int): Result<DashboardSummary> {
+        summaryRefreshes += days
+        refreshGate?.await()
+        val result = refreshSummaryResult ?: Result.success(summaryState.value ?: sampleSummary())
+        result.getOrNull()?.let { summaryState.value = it }
+        return result
+    }
+
+    override fun observeTodos(): Flow<List<DashboardTodo>> = todosState
+
+    override suspend fun refreshTodos(): Result<List<DashboardTodo>> {
+        todoRefreshes += Unit
+        refreshGate?.await()
+        val result = refreshTodosResult ?: Result.success(todosState.value)
+        result.getOrNull()?.let { todosState.value = it }
+        return result
+    }
+
+    override fun observeActivity(year: Int): Flow<AnnualActivity?> =
+        activityState.map { activityByYear -> activityByYear[year] }
+
+    override suspend fun refreshActivity(year: Int): Result<AnnualActivity> {
+        activityRefreshes += year
+        refreshGate?.await()
+        val result = refreshActivityResult ?: Result.success(
+            activityState.value[year] ?: sampleActivity(year = year),
+        )
+        result.getOrNull()?.let { activity ->
+            activityState.value = activityState.value + (year to activity)
+        }
+        return result
+    }
+
+    override fun observePendingOps(): Flow<Int> = pendingState
+
+    fun setSummary(summary: DashboardSummary?) {
+        summaryState.value = summary
+    }
+
+    fun setTodos(todos: List<DashboardTodo>) {
+        todosState.value = todos
+    }
+
+    fun setActivity(year: Int, activity: AnnualActivity?) {
+        activityState.value = if (activity == null) {
+            activityState.value - year
+        } else {
+            activityState.value + (year to activity)
+        }
+    }
+
+    fun setPendingOps(count: Int) {
+        pendingState.value = count
+    }
+}
+
+class FakeExportRepository : ExportRepository {
+    val downloads = mutableListOf<Pair<CsvReport, Int>>()
+    var result: Result<File>? = null
+    var gate: CompletableDeferred<Unit>? = null
+
+    override suspend fun downloadCsv(report: CsvReport, year: Int): Result<File> {
+        downloads += report to year
+        gate?.await()
+        return result ?: Result.success(File("/tmp/deptos-exports/${report.wire}-$year.csv"))
+    }
 }

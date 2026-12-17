@@ -28,10 +28,13 @@ import com.deptos.android.data.repository.toPropertyEntities
 import com.deptos.android.domain.model.SyncEntityType
 import com.deptos.android.domain.model.SyncOperation
 import com.deptos.android.domain.model.SyncStatus
+import com.deptos.android.domain.repository.DashboardRepository
 import com.deptos.android.domain.repository.LeaseRepository
 import com.deptos.android.domain.repository.PropertyRepository
 import com.deptos.android.domain.repository.RentRepository
 import com.deptos.android.domain.repository.TenantRepository
+import java.time.LocalDate
+import java.time.ZoneOffset
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
@@ -53,6 +56,7 @@ class SyncEngine @Inject constructor(
     private val leaseRepository: LeaseRepository,
     private val tenantRepository: TenantRepository,
     private val rentRepository: RentRepository,
+    private val dashboardRepository: DashboardRepository,
     private val json: Json,
     private val sessionTokens: SessionTokens = SessionTokens(),
     private val syncState: SyncStateStorage? = null,
@@ -66,7 +70,7 @@ class SyncEngine @Inject constructor(
             if (pushPending(syncSessionId)) return@withLock true
             if (!sessionActive(syncSessionId)) return@withLock false
             val state = syncState
-            if (state != null) {
+            val retry = if (state != null) {
                 val generation = state.generation()
                 val propertyCursor = state.lastSyncAt(SyncEntityType.PROPERTY)
                 val leaseCursor = state.lastSyncAt(SyncEntityType.LEASE)
@@ -78,26 +82,46 @@ class SyncEngine @Inject constructor(
                         tenant = db.localMetaDao().current(LocalMetaKeys.TENANT_ONLINE_EPOCH),
                         rent = db.localMetaDao().current(LocalMetaKeys.RENT_ONLINE_EPOCH),
                     )
-                    return@withLock pullSnapshot(syncSessionId, propertyCursor, generation, epochs)
+                    pullSnapshot(syncSessionId, propertyCursor, generation, epochs)
+                } else {
+                    pullDeltaAll(syncSessionId)
                 }
+            } else {
+                pullDeltaAll(syncSessionId)
             }
-            val propertyPull = propertyRepository.pullDelta()
-            if (!sessionActive(syncSessionId)) return@withLock false
-            val leasePull = leaseRepository.pullDelta()
-            if (!sessionActive(syncSessionId)) return@withLock false
-            val tenantPull = tenantRepository.pullDelta()
-            if (!sessionActive(syncSessionId)) return@withLock false
-            val failures = listOfNotNull(
-                propertyPull.exceptionOrNull(),
-                leasePull.exceptionOrNull(),
-                tenantPull.exceptionOrNull(),
-            )
-            failures.any { isRetryable(it.toApiFailure()) }
+            if (!retry) refreshDashboardCache()
+            retry
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Throwable) {
             true
         }
+    }
+
+    private suspend fun pullDeltaAll(syncSessionId: Long): Boolean {
+        val propertyPull = propertyRepository.pullDelta()
+        if (!sessionActive(syncSessionId)) return false
+        val leasePull = leaseRepository.pullDelta()
+        if (!sessionActive(syncSessionId)) return false
+        val tenantPull = tenantRepository.pullDelta()
+        if (!sessionActive(syncSessionId)) return false
+        val failures = listOfNotNull(
+            propertyPull.exceptionOrNull(),
+            leasePull.exceptionOrNull(),
+            tenantPull.exceptionOrNull(),
+        )
+        return failures.any { isRetryable(it.toApiFailure()) }
+    }
+
+    /**
+     * El cache del dashboard (summary, todos y actividad del año) se refresca al cerrar un
+     * sync exitoso. Es best-effort: si falla, el próximo refresh/sync lo corrige y el sync
+     * no se marca para reintento por esto.
+     */
+    private suspend fun refreshDashboardCache() {
+        dashboardRepository.refreshSummary()
+        dashboardRepository.refreshTodos()
+        dashboardRepository.refreshActivity(LocalDate.now(ZoneOffset.UTC).year)
     }
 
     private suspend fun pullSnapshot(

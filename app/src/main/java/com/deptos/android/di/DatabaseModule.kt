@@ -2,6 +2,7 @@ package com.deptos.android.di
 
 import android.content.Context
 import androidx.room.Room
+import com.deptos.android.data.local.DashboardDao
 import com.deptos.android.data.local.DatabaseMigrations
 import com.deptos.android.data.local.DeptosDatabase
 import com.deptos.android.data.local.LeaseDao
@@ -31,6 +32,7 @@ object DatabaseModule {
                 DatabaseMigrations.MIGRATION_3_4,
                 DatabaseMigrations.MIGRATION_4_5,
                 DatabaseMigrations.MIGRATION_5_6,
+                DatabaseMigrations.MIGRATION_6_7,
             )
             .build()
 
@@ -54,4 +56,7 @@ object DatabaseModule {
 
     @Provides
     fun provideRentDao(db: DeptosDatabase): RentDao = db.rentDao()
+
+    @Provides
+    fun provideDashboardDao(db: DeptosDatabase): DashboardDao = db.dashboardDao()
 }

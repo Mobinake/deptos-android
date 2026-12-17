@@ -2,12 +2,16 @@ package com.deptos.android.di
 
 import com.deptos.android.core.sync.SyncScheduler
 import com.deptos.android.core.sync.SyncTrigger
+import com.deptos.android.data.repository.DefaultDashboardRepository
+import com.deptos.android.data.repository.DefaultExportRepository
 import com.deptos.android.data.repository.DefaultLeaseRepository
 import com.deptos.android.data.repository.DefaultPropertyRepository
 import com.deptos.android.data.repository.DefaultRealmRepository
 import com.deptos.android.data.repository.DefaultRentRepository
 import com.deptos.android.data.repository.DefaultSearchRepository
 import com.deptos.android.data.repository.DefaultTenantRepository
+import com.deptos.android.domain.repository.DashboardRepository
+import com.deptos.android.domain.repository.ExportRepository
 import com.deptos.android.domain.repository.LeaseRepository
 import com.deptos.android.domain.repository.PropertyRepository
 import com.deptos.android.domain.repository.RealmRepository
@@ -46,6 +50,14 @@ abstract class RepositoryModule {
     @Binds
     @Singleton
     abstract fun bindSearchRepository(impl: DefaultSearchRepository): SearchRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindDashboardRepository(impl: DefaultDashboardRepository): DashboardRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindExportRepository(impl: DefaultExportRepository): ExportRepository
 
     @Binds
     @Singleton

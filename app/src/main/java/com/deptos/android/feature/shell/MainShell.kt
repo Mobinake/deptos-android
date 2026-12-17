@@ -37,6 +37,7 @@ import com.deptos.android.domain.model.UserAccount
 import com.deptos.android.domain.navigation.NavSection
 import com.deptos.android.domain.navigation.visibleSections
 import com.deptos.android.feature.access.AccessScreen
+import com.deptos.android.feature.activity.ActivityScreen
 import com.deptos.android.feature.dashboard.DashboardScreen
 import com.deptos.android.feature.help.HelpScreen
 import com.deptos.android.feature.help.HelpStep
@@ -207,7 +208,17 @@ fun MainShell(user: UserAccount) {
                                 }
                                 navController.navigate(route) { launchSingleTop = true }
                             },
+                            onOpenActivity = {
+                                navController.navigate(ActivityRoute) { launchSingleTop = true }
+                            },
                         )
+                    } else {
+                        ForbiddenScreen()
+                    }
+                }
+                composable<ActivityRoute> {
+                    if (user.hasPermission(Permissions.DASHBOARD_VIEW)) {
+                        ActivityScreen()
                     } else {
                         ForbiddenScreen()
                     }
@@ -260,6 +271,7 @@ private fun NavBackStackEntry?.currentSection(): NavSection {
         entry.destination.hasRoute<TenantsRoute>() -> NavSection.TENANTS
         entry.destination.hasRoute<RentsRoute>() -> NavSection.RENTS
         entry.destination.hasRoute<DashboardRoute>() -> NavSection.DASHBOARD
+        entry.destination.hasRoute<ActivityRoute>() -> NavSection.DASHBOARD
         entry.destination.hasRoute<SearchRoute>() -> NavSection.SEARCH
         entry.destination.hasRoute<OrganizationRoute>() -> NavSection.ORGANIZATION
         entry.destination.hasRoute<AccessRoute>() -> NavSection.ACCESS
