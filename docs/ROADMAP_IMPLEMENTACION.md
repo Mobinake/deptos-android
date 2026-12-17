@@ -25,12 +25,16 @@ Plan incremental por fases para construir el cliente Android nativo (`app/`) y e
 - [x] **#13 — Bloque 09 (Android)**: Pantalla mensual de Alquileres (`YYYY/MM`), filtros por estado (`paid`, `partially_paid`, `unpaid`), desglose de período y registro de pagos online-only.
 - [x] **#14 — Bloque 10 (Server + Android)**: Ajustes manuales (`debts`/`discounts` de período), liquidación final y terminación/cierre de contrato con devolución de depósito y liberación de propiedades.
 
-## Fase 4 — Dashboard, Contabilidad CSV, Documentos, PDFs, WhatsApp y SMTP
-- [ ] **#15 — Bloque 11 (Server)**: Endpoints de Dashboard (KPIs, ocupación, top morosos), Actividad Anual, Contabilidad anual y exportaciones CSV seguras contra CSV injection.
-- [ ] **#16 — Bloque 12 (Android)**: Dashboard principal (KPIs + checklist `todos` + resumen mensual), Actividad Anual por inquilino y descarga/compartición de CSVs vía `FileProvider`.
-- [ ] **#17 — Bloque 13 (Server)**: CRUD de `templates` y `documents` (multipart + vencimiento + soft-delete), configuración SMTP cifrada en `Realm`, envío opcional de avisos/recibos e historial `EmailLog`.
-- [ ] **#18 — Bloque 14 (Android)**: Gestión de documentos (Photo/Document Picker con copia a `filesDir`), generación nativa de PDFs (`PdfDocument` + `FileProvider` para Aviso de Renta, Recibo de Pago y Contrato), envío por WhatsApp (`wa.me`) y notificaciones locales (`POST_NOTIFICATIONS`).
+## Fase 4 — Dashboard, Contabilidad CSV, Documentos, PDFs, WhatsApp y SMTP *(Completada)*
+- [x] **#15 — Bloque 11 (Server)**: Endpoints de Dashboard (KPIs, ocupación, top morosos), Actividad Anual, Contabilidad anual y exportaciones CSV seguras contra CSV injection.
+- [x] **#16 — Bloque 12 (Android)**: Dashboard principal (KPIs + checklist `todos` + resumen mensual), Actividad Anual por inquilino y descarga/compartición de CSVs vía `FileProvider`.
+- [x] **#17 — Bloque 13 (Server)**: CRUD de `templates` y `documents` (multipart + vencimiento + soft-delete), configuración SMTP cifrada en `Realm`, envío opcional de avisos/recibos e historial `EmailLog`.
+- [x] **#18 — Bloque 14 (Android)**: Gestión de documentos (Photo/Document Picker con copia a `filesDir`), generación nativa de PDFs (`PdfDocument` + `FileProvider` para Aviso de Renta, Recibo de Pago y Contrato), envío por WhatsApp (`wa.me`) y notificaciones locales (`POST_NOTIFICATIONS`).
 
-## Fase 5 — Calidad, Hardening y Release
-- [ ] **#19 — Bloque 15 (Server + Android)**: GitHub Actions CI (`ruff` + `pytest` en `server/`; `testDebugUnitTest` + `assembleDebug` en `app/`), tests de migraciones Room, `ViewModel` + `Turbine` + `MockWebServer`, integración FastAPI contra PostgreSQL y pruebas de rotación / *Process Death* / modo avión.
-- [ ] **#20 — Bloque 16 (Android)**: Hardening R8/ProGuard, firma release fuera de Git (`keystore.properties`) y generación de APK/AAB `release` validado en dispositivo físico.
+## Fase 5 — Calidad, Hardening y Release `v1.0.0` *(Completada / en cierre)*
+- [x] **#19 — Bloque 15 (Server + Android)**: GitHub Actions CI (`ruff` + `alembic` + `pytest` contra PostgreSQL en `server/`; `lintDebug` + `testDebugUnitTest` + `assembleDebug` en `app/`), tests de migraciones Room, `ViewModel` + `Turbine` + `MockWebServer` e integración FastAPI.
+- [x] **#20 — Bloque 16 (Android)**: Hardening R8/ProGuard, firma release fuera de Git (`keystore.properties` / variables de entorno), pipeline automático de GitHub Releases (`v1.0.0`) y guía `docs/RELEASE.md`.
+- [x] **#72 — Ordenamiento del repositorio (`v1.0.0`)**: Templates de PR e Issues, `dependabot.yml`, `release.yml`, `CHANGELOG.md` y documentación actualizada.
+
+## Mejoras post-`v1.0.0` *(Planificadas)*
+- [ ] **#42**–**#46**: Issues de evolución y mejoras posteriores al lanzamiento `v1.0.0` (registrados en GitHub para el ciclo siguiente).

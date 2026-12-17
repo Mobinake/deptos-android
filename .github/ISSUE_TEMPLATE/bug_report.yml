@@ -1,0 +1,57 @@
+name: Reporte de bug
+description: Reportar un error o comportamiento inesperado en Android, Server o CI
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Completá los siguientes campos para ayudar a reproducir y diagnosticar el problema.
+        No pegues contraseñas, tokens ni archivos `.env` / `keystore.properties`.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Componente afectado
+      options:
+        - Android (app/)
+        - Server (server/)
+        - CI / Infraestructura (.github/, Railway)
+        - Documentación
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Versión / Commit
+      description: Tag, versión de la app o hash del commit donde ocurrió el error.
+      placeholder: "v1.0.0 / 6c6a2ff"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Pasos para reproducir
+      description: Secuencia exacta de acciones para reproducir el problema.
+      placeholder: |
+        1. Abrir la pantalla...
+        2. Tocar en...
+        3. Observar el error.
+    validations:
+      required: true
+  - type: textarea
+    id: expected_vs_actual
+    attributes:
+      label: Comportamiento esperado vs actual
+      description: Qué debería ocurrir y qué ocurrió realmente.
+      placeholder: |
+        **Esperado:** ...
+        **Actual:** ...
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidencia (logs, stacktrace o capturas)
+      description: Pegá logs relevantes (sanitizados, sin credenciales) o adjuntá capturas.
+    validations:
+      required: false

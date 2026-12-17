@@ -1,0 +1,250 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Tag de release (ej. v1.0.0). Opcional en dry_run.'
+        required: false
+        type: string
+        default: ''
+      prerelease:
+        description: 'Marcar como pre-release en GitHub Releases'
+        required: false
+        type: boolean
+        default: false
+      dry_run:
+        description: 'Solo compilar, firmar y subir release-assets/ como artifact (sin publicar Release)'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verificar tag, server y Android
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.tag_check.outputs.version }}
+      tag: ${{ steps.tag_check.outputs.tag }}
+
+    services:
+      postgres:
+        image: public.ecr.aws/docker/library/postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_DB: deptos
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate release tag matches app versionName
+        id: tag_check
+        run: |
+          APP_VERSION="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -n 1)"
+          if [ -z "$APP_VERSION" ]; then
+            echo "::error::No se pudo extraer versionName de app/build.gradle.kts."
+            exit 1
+          fi
+
+          if [ "${{ github.event_name }}" = "push" ]; then
+            TAG="${{ github.ref_name }}"
+          else
+            INPUT_TAG="${{ inputs.tag_name }}"
+            if [ -n "$INPUT_TAG" ]; then
+              TAG="$INPUT_TAG"
+            elif [ "${{ inputs.dry_run }}" = "true" ]; then
+              TAG="v${APP_VERSION}"
+            else
+              TAG="${{ github.ref_name }}"
+            fi
+          fi
+
+          TAG_VERSION="${TAG#v}"
+          if [ "$TAG" = "$TAG_VERSION" ] || [ "$TAG_VERSION" != "$APP_VERSION" ]; then
+            echo "::error::El tag '$TAG' no coincide con versionName='$APP_VERSION' en app/build.gradle.kts (se esperaba 'v$APP_VERSION')."
+            exit 1
+          fi
+
+          echo "version=$APP_VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Tag verificado: $TAG (versionName=$APP_VERSION)"
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: 'server/requirements*.txt'
+
+      - name: Install server dependencies
+        working-directory: server
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Run server lint (ruff)
+        working-directory: server
+        run: ruff check .
+
+      - name: Run Alembic migrations against PostgreSQL 18
+        working-directory: server
+        env:
+          DATABASE_URL: postgresql+psycopg://postgres@localhost:5432/deptos
+          ENVIRONMENT: development
+          SECRET_KEY: ci-release-verify-secret-key-min-32-chars
+        run: alembic upgrade head
+
+      - name: Run server tests (pytest)
+        working-directory: server
+        env:
+          ENVIRONMENT: development
+          SECRET_KEY: ci-release-verify-secret-key-min-32-chars
+        run: python -m pytest -q
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run Android lint and unit tests
+        run: ./gradlew :app:lintDebug :app:testDebugUnitTest --no-daemon
+
+  release:
+    name: Compilar, firmar y publicar release
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Validate release signing secrets
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          for secret_name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!secret_name}" ]; then
+              echo "::error::El secret '$secret_name' no está configurado o está vacío."
+              exit 1
+            fi
+          done
+
+      - name: Decode release keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$RUNNER_TEMP/deptos-release.jks"
+          chmod 600 "$RUNNER_TEMP/deptos-release.jks"
+
+      - name: Build signed release APK and AAB
+        env:
+          DEPTOS_KEYSTORE_PATH: ${{ runner.temp }}/deptos-release.jks
+          DEPTOS_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          DEPTOS_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          DEPTOS_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew :app:assembleRelease :app:bundleRelease --no-daemon
+
+      - name: Verify APK signature with apksigner
+        run: |
+          BUILD_TOOLS_DIR="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          if [ -z "$BUILD_TOOLS_DIR" ] || [ ! -x "$BUILD_TOOLS_DIR/apksigner" ]; then
+            echo "::error::No se encontró apksigner en '$ANDROID_HOME/build-tools'."
+            exit 1
+          fi
+          "$BUILD_TOOLS_DIR/apksigner" verify --print-certs app/build/outputs/apk/release/app-release.apk
+
+      - name: Clean up release keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/deptos-release.jks"
+
+      - name: Package release assets and SHA-256 checksums
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          rm -rf release-assets
+          mkdir -p release-assets
+          cp app/build/outputs/apk/release/app-release.apk "release-assets/deptos-${VERSION}.apk"
+          cp app/build/outputs/bundle/release/app-release.aab "release-assets/deptos-${VERSION}.aab"
+          cp app/build/outputs/mapping/release/mapping.txt "release-assets/deptos-${VERSION}-mapping.txt"
+          (
+            cd release-assets
+            sha256sum "deptos-${VERSION}.apk" "deptos-${VERSION}.aab" "deptos-${VERSION}-mapping.txt" > SHA256SUMS.txt
+          )
+
+      - name: Upload release assets artifact (dry run)
+        if: ${{ inputs.dry_run == true }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets-${{ needs.verify.outputs.tag }}
+          path: release-assets/
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        if: ${{ inputs.dry_run != true }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.verify.outputs.tag }}
+          PRERELEASE_INPUT: ${{ inputs.prerelease }}
+        run: |
+          {
+            echo "## Checksums SHA-256"
+            echo ""
+            echo "| Archivo | SHA-256 |"
+            echo "| :--- | :--- |"
+            while read -r hash file; do
+              echo "| \`$file\` | \`$hash\` |"
+            done < release-assets/SHA256SUMS.txt
+            echo ""
+            echo "Verificá la descarga con \`sha256sum -c SHA256SUMS.txt\`."
+          } > release-notes.md
+
+          EXTRA_FLAGS=()
+          if [ "$PRERELEASE_INPUT" = "true" ] || [[ "$TAG" == *-* ]]; then
+            EXTRA_FLAGS+=(--prerelease)
+          fi
+
+          gh release create "$TAG" release-assets/* \
+            --title "$TAG" \
+            --target "${{ github.sha }}" \
+            --generate-notes \
+            --notes-file release-notes.md \
+            "${EXTRA_FLAGS[@]}"
