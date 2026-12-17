@@ -125,9 +125,11 @@ class TenantsViewModel @Inject constructor(
             }
         }
         val openLocalId = savedStateHandle.get<String>(OPEN_LOCAL_ID_KEY)?.takeIf { it.isNotBlank() }
-        if (openLocalId != null) {
+        val openServerId = savedStateHandle.get<Int>(OPEN_SERVER_ID_KEY)
+        if (openLocalId != null || openServerId != null) {
             savedStateHandle[OPEN_LOCAL_ID_KEY] = null
-            openDetail(openLocalId)
+            savedStateHandle[OPEN_SERVER_ID_KEY] = null
+            openRouteDetail(openLocalId, openServerId)
         } else {
             restoreDetail()
         }
@@ -654,6 +656,17 @@ class TenantsViewModel @Inject constructor(
         }
     }
 
+    private fun openRouteDetail(localId: String?, serverId: Int?) {
+        if (serverId == null) {
+            localId?.let(::openDetail)
+            return
+        }
+        viewModelScope.launch {
+            val resolved = repository.findLocalIdByServerId(serverId) ?: localId ?: return@launch
+            openDetail(resolved)
+        }
+    }
+
     private fun restoreDetail() {
         val localId = _uiState.value.detailLocalId ?: return
         detailJob = viewModelScope.launch {
@@ -768,6 +781,7 @@ class TenantsViewModel @Inject constructor(
         const val EDITING_KEY = "tenant_editing_local_id"
         const val DETAIL_KEY = "tenant_detail_local_id"
         const val OPEN_LOCAL_ID_KEY = "openLocalId"
+        const val OPEN_SERVER_ID_KEY = "openServerId"
         const val DEPOSIT_KEY_KEY = "tenant_deposit_idempotency_key"
         const val DEPOSIT_SIGNATURE_KEY = "tenant_deposit_idempotency_signature"
         const val TERMINATE_DIALOG_KEY = "tenant_terminate_dialog"

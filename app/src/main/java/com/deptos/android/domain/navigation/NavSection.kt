@@ -8,6 +8,7 @@ import com.deptos.android.domain.model.UserAccount
 enum class NavSection(
     @param:StringRes val labelRes: Int,
     val permissions: Set<String> = emptySet(),
+    val isAdministration: Boolean = false,
 ) {
     PROPERTIES(R.string.nav_properties, setOf(Permissions.PROPERTY_VIEW)),
     LEASES(R.string.nav_leases, setOf(Permissions.LEASE_VIEW)),
@@ -18,9 +19,9 @@ enum class NavSection(
 
     // why: el colaborador consulta la organización desde Ajustes; editar exige realm.manage, que
     // sólo tiene el dueño — #6
-    ORGANIZATION(R.string.nav_organization, setOf(Permissions.REALM_MANAGE)),
-    ACCESS(R.string.nav_access, setOf(Permissions.REALM_MANAGE_MEMBERS)),
-    SETTINGS(R.string.nav_settings),
+    ORGANIZATION(R.string.nav_organization, setOf(Permissions.REALM_MANAGE), isAdministration = true),
+    ACCESS(R.string.nav_access, setOf(Permissions.REALM_MANAGE_MEMBERS), isAdministration = true),
+    SETTINGS(R.string.nav_settings, isAdministration = true),
     ;
 
     fun isVisibleFor(user: UserAccount): Boolean =
@@ -30,4 +31,10 @@ enum class NavSection(
 fun visibleSections(user: UserAccount?): List<NavSection> {
     if (user == null) return emptyList()
     return NavSection.entries.filter { it.isVisibleFor(user) }
+}
+
+fun startSection(user: UserAccount): NavSection = when {
+    NavSection.DASHBOARD.isVisibleFor(user) -> NavSection.DASHBOARD
+    NavSection.RENTS.isVisibleFor(user) -> NavSection.RENTS
+    else -> visibleSections(user).firstOrNull() ?: NavSection.PROPERTIES
 }

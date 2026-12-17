@@ -64,7 +64,7 @@ class PropertiesViewModel @Inject constructor(
 
     init {
         observeList()
-        restoreDetail()
+        openRouteDetail()
     }
 
     fun onQueryChange(value: String) {
@@ -280,6 +280,25 @@ class PropertiesViewModel @Inject constructor(
         }
     }
 
+    private fun openRouteDetail() {
+        val localId = savedStateHandle.get<String>(OPEN_LOCAL_ID_KEY)?.takeIf { it.isNotBlank() }
+        val serverId = savedStateHandle.get<Int>(OPEN_SERVER_ID_KEY)
+        if (localId == null && serverId == null) {
+            restoreDetail()
+            return
+        }
+        savedStateHandle[OPEN_LOCAL_ID_KEY] = null
+        savedStateHandle[OPEN_SERVER_ID_KEY] = null
+        if (serverId == null) {
+            openDetail(localId!!)
+            return
+        }
+        viewModelScope.launch {
+            val resolved = repository.findLocalIdByServerId(serverId) ?: localId ?: return@launch
+            openDetail(resolved)
+        }
+    }
+
     private fun restoreDetail() {
         val localId = _uiState.value.detailLocalId ?: return
         detailJob = viewModelScope.launch {
@@ -320,6 +339,8 @@ class PropertiesViewModel @Inject constructor(
         const val FORM_VISIBLE_KEY = "property_form_visible"
         const val EDITING_KEY = "property_editing_local_id"
         const val DETAIL_KEY = "property_detail_local_id"
+        const val OPEN_LOCAL_ID_KEY = "openLocalId"
+        const val OPEN_SERVER_ID_KEY = "openServerId"
         val DECIMAL_REGEX = Regex("^\\d+(\\.\\d{1,2})?$")
     }
 }

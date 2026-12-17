@@ -336,6 +336,20 @@ class TenantsViewModelTest {
     }
 
     @Test
+    fun `abre el detalle cuando la ruta trae openServerId`() = runTest {
+        val repository = FakeTenantRepository(
+            listOf(sampleTenant(localId = "t1", serverId = 21, name = "Original")),
+        )
+        val handle = SavedStateHandle(mapOf("openLocalId" to "remote-21", "openServerId" to 21))
+
+        val viewModel = viewModel(repository, handle = handle)
+
+        assertEquals("t1", viewModel.uiState.value.detailLocalId)
+        assertEquals("Original", viewModel.uiState.value.detail?.name)
+        assertNull(handle.get<Int>("openServerId"))
+    }
+
+    @Test
     fun `reintento de deposito reusa la misma key y cambia al cambiar el borrador`() = runTest {
         val repository = FakeTenantRepository(listOf(sampleTenant(localId = "t1", serverId = 21)))
         repository.addDepositResult = Result.failure(

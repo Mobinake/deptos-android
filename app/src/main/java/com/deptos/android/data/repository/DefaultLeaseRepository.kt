@@ -214,6 +214,9 @@ class DefaultLeaseRepository @Inject constructor(
         applyLeasePull(response, sessionId, generation, epoch)
     }
 
+    override suspend fun findLocalIdByServerId(serverId: Int): String? =
+        dao.byServerId(serverId)?.localId
+
     private suspend fun applyLeasePull(
         response: SyncPullResponseDto,
         sessionId: Long,

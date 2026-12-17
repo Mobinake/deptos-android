@@ -227,6 +227,32 @@ class PropertiesViewModelTest {
     }
 
     @Test
+    fun `abre el detalle cuando la ruta trae openLocalId`() = runTest {
+        val property = sampleProperty(localId = "p1", serverId = 5, name = "Depto Centro")
+        val repository = FakePropertyRepository(listOf(property))
+        val handle = SavedStateHandle(mapOf("openLocalId" to "p1"))
+
+        val viewModel = viewModel(repository, handle = handle)
+
+        assertEquals("p1", viewModel.uiState.value.detailLocalId)
+        assertEquals("Depto Centro", viewModel.uiState.value.detail?.name)
+        assertNull(handle.get<String>("openLocalId"))
+    }
+
+    @Test
+    fun `resuelve openServerId contra el cache local para abrir el detalle`() = runTest {
+        val property = sampleProperty(localId = "p1", serverId = 5, name = "Depto Centro")
+        val repository = FakePropertyRepository(listOf(property))
+        val handle = SavedStateHandle(mapOf("openLocalId" to "remote-5", "openServerId" to 5))
+
+        val viewModel = viewModel(repository, handle = handle)
+
+        assertEquals("p1", viewModel.uiState.value.detailLocalId)
+        assertEquals("Depto Centro", viewModel.uiState.value.detail?.name)
+        assertNull(handle.get<Int>("openServerId"))
+    }
+
+    @Test
     fun `un borrado en curso bloquea abrir o cerrar otro detalle`() = runTest {
         val p1 = sampleProperty(localId = "p1", serverId = 1, name = "Uno")
         val p2 = sampleProperty(localId = "p2", serverId = 2, name = "Dos")

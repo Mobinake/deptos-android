@@ -72,7 +72,11 @@ import java.math.BigDecimal
 import java.util.Locale
 
 @Composable
-fun RentsScreen(viewModel: RentsViewModel = hiltViewModel()) {
+fun RentsScreen(
+    onOpenTenant: ((Int) -> Unit)? = null,
+    onOpenProperty: ((Int) -> Unit)? = null,
+    viewModel: RentsViewModel = hiltViewModel(),
+) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val selectedTenant = state.selectedTenantId
     val selectedTerm = state.selectedTerm
@@ -103,6 +107,8 @@ fun RentsScreen(viewModel: RentsViewModel = hiltViewModel()) {
             onDiscountAmountChange = viewModel::onAdjustmentDiscountAmountChange,
             onSubmitAdjustments = viewModel::submitAdjustments,
             onConsumeAdjustmentsSaved = viewModel::consumeAdjustmentsSaved,
+            onOpenTenant = onOpenTenant,
+            onOpenProperty = onOpenProperty,
             onClearError = viewModel::clearError,
         )
     } else {
@@ -547,6 +553,8 @@ private fun RentDetailScreen(
     onDiscountAmountChange: (Int, String) -> Unit,
     onSubmitAdjustments: () -> Unit,
     onConsumeAdjustmentsSaved: () -> Unit,
+    onOpenTenant: ((Int) -> Unit)? = null,
+    onOpenProperty: ((Int) -> Unit)? = null,
     onClearError: () -> Unit,
 ) {
     val detail = state.detail
@@ -657,6 +665,24 @@ private fun RentDetailScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        val propertyId = detail.propertyId()
+                        if (onOpenTenant != null || (onOpenProperty != null && propertyId != null)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (onOpenTenant != null) {
+                                    OutlinedButton(onClick = { onOpenTenant(detail.tenantId) }) {
+                                        Text(stringResource(R.string.rent_view_tenant))
+                                    }
+                                }
+                                if (onOpenProperty != null && propertyId != null) {
+                                    OutlinedButton(onClick = { onOpenProperty(propertyId) }) {
+                                        Text(stringResource(R.string.rent_view_property))
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -756,6 +782,9 @@ private fun RentDetailScreen(
         )
     }
 }
+
+private fun RentDetail.propertyId(): Int? =
+    (preTaxAmounts + charges + debts + discounts + vats).firstNotNullOfOrNull { it.propertyId }
 
 @Composable
 private fun RentBreakdownCard(

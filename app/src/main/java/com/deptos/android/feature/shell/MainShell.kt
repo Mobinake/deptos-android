@@ -1,16 +1,29 @@
 package com.deptos.android.feature.shell
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.Build
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.DateRange
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -21,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -35,6 +49,7 @@ import com.deptos.android.R
 import com.deptos.android.domain.model.Permissions
 import com.deptos.android.domain.model.UserAccount
 import com.deptos.android.domain.navigation.NavSection
+import com.deptos.android.domain.navigation.startSection
 import com.deptos.android.domain.navigation.visibleSections
 import com.deptos.android.feature.access.AccessScreen
 import com.deptos.android.feature.activity.ActivityScreen
@@ -58,10 +73,13 @@ fun MainShell(user: UserAccount) {
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val sections = remember(user) { visibleSections(user) }
+    val initialSection = remember(user) { startSection(user) }
+    val coreSections = remember(user) { CORE_SECTIONS.filter { it.isVisibleFor(user) } }
     val currentEntry by navController.currentBackStackEntryAsState()
     val selected = currentEntry.currentSection()
     val onHelp = currentEntry?.destination?.hasRoute<HelpRoute>() == true
     val titleRes = if (onHelp) R.string.nav_help else selected.labelRes
+    val inSearch = currentEntry?.destination?.hasRoute<SearchRoute>() == true
 
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -72,9 +90,14 @@ fun MainShell(user: UserAccount) {
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.padding(24.dp),
                 )
-                sections.forEach { section ->
+                sections.forEachIndexed { index, section ->
+                    val previous = sections.getOrNull(index - 1)
+                    if (previous != null && !previous.isAdministration && section.isAdministration) {
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                    }
                     NavigationDrawerItem(
                         label = { Text(stringResource(section.labelRes)) },
+                        icon = { Icon(section.icon(), contentDescription = null) },
                         selected = !onHelp && section == selected,
                         onClick = {
                             scope.launch { drawerState.close() }
@@ -127,7 +150,7 @@ fun MainShell(user: UserAccount) {
                                 modifier = Modifier.semantics { contentDescription = helpLabel },
                             )
                         }
-                        if (user.hasPermission(Permissions.REALM_VIEW)) {
+                        if (user.hasPermission(Permissions.REALM_VIEW) && !inSearch) {
                             IconButton(
                                 onClick = {
                                     navController.navigate(SearchRoute) { launchSingleTop = true }
@@ -142,10 +165,32 @@ fun MainShell(user: UserAccount) {
                     },
                 )
             },
+            bottomBar = {
+                if (selected in CORE_SECTIONS) {
+                    NavigationBar {
+                        coreSections.forEach { section ->
+                            NavigationBarItem(
+                                selected = section == selected,
+                                onClick = {
+                                    navController.navigate(section.route()) {
+                                        popUpTo(navController.graph.startDestinationId) {
+                                            saveState = true
+                                        }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                },
+                                icon = { Icon(section.icon(), contentDescription = null) },
+                                label = { Text(stringResource(section.labelRes)) },
+                            )
+                        }
+                    }
+                }
+            },
         ) { innerPadding ->
             NavHost(
                 navController = navController,
-                startDestination = PropertiesRoute,
+                startDestination = initialSection.route(),
                 modifier = Modifier.padding(innerPadding),
             ) {
                 composable<PropertiesRoute> {
@@ -181,7 +226,26 @@ fun MainShell(user: UserAccount) {
                 }
                 composable<RentsRoute> {
                     if (user.hasPermission(Permissions.RENT_VIEW)) {
-                        RentsScreen()
+                        RentsScreen(
+                            onOpenTenant = if (user.hasPermission(Permissions.TENANT_VIEW)) {
+                                { tenantServerId ->
+                                    navController.navigate(TenantsRoute(openServerId = tenantServerId)) {
+                                        launchSingleTop = true
+                                    }
+                                }
+                            } else {
+                                null
+                            },
+                            onOpenProperty = if (user.hasPermission(Permissions.PROPERTY_VIEW)) {
+                                { propertyServerId ->
+                                    navController.navigate(PropertiesRoute(openServerId = propertyServerId)) {
+                                        launchSingleTop = true
+                                    }
+                                }
+                            } else {
+                                null
+                            },
+                        )
                     } else {
                         ForbiddenScreen()
                     }
@@ -226,9 +290,27 @@ fun MainShell(user: UserAccount) {
                 composable<SearchRoute> {
                     if (user.hasPermission(Permissions.REALM_VIEW)) {
                         SearchScreen(
-                            onOpenProperty = { navController.navigate(PropertiesRoute) { launchSingleTop = true } },
-                            onOpenLease = { navController.navigate(LeasesRoute) { launchSingleTop = true } },
-                            onOpenTenant = { navController.navigate(TenantsRoute()) { launchSingleTop = true } },
+                            onOpenProperty = { localId, serverId ->
+                                navController.navigate(
+                                    PropertiesRoute(openLocalId = localId, openServerId = serverId),
+                                ) {
+                                    launchSingleTop = true
+                                }
+                            },
+                            onOpenLease = { localId, serverId ->
+                                navController.navigate(
+                                    LeasesRoute(openLocalId = localId, openServerId = serverId),
+                                ) {
+                                    launchSingleTop = true
+                                }
+                            },
+                            onOpenTenant = { localId, serverId ->
+                                navController.navigate(
+                                    TenantsRoute(openLocalId = localId, openServerId = serverId),
+                                ) {
+                                    launchSingleTop = true
+                                }
+                            },
                         )
                     } else {
                         ForbiddenScreen()
@@ -261,6 +343,29 @@ fun MainShell(user: UserAccount) {
             }
         }
     }
+
+    BackHandler(enabled = drawerState.isOpen) {
+        scope.launch { drawerState.close() }
+    }
+}
+
+private val CORE_SECTIONS = listOf(
+    NavSection.DASHBOARD,
+    NavSection.RENTS,
+    NavSection.TENANTS,
+    NavSection.PROPERTIES,
+)
+
+private fun NavSection.icon(): ImageVector = when (this) {
+    NavSection.PROPERTIES -> Icons.Outlined.Home
+    NavSection.LEASES -> Icons.AutoMirrored.Outlined.List
+    NavSection.TENANTS -> Icons.Outlined.Person
+    NavSection.RENTS -> Icons.Outlined.CheckCircle
+    NavSection.DASHBOARD -> Icons.Outlined.DateRange
+    NavSection.SEARCH -> Icons.Outlined.Search
+    NavSection.ORGANIZATION -> Icons.Outlined.Build
+    NavSection.ACCESS -> Icons.Outlined.Lock
+    NavSection.SETTINGS -> Icons.Outlined.Settings
 }
 
 private fun NavBackStackEntry?.currentSection(): NavSection {
@@ -280,8 +385,8 @@ private fun NavBackStackEntry?.currentSection(): NavSection {
 }
 
 private fun NavSection.route(): Any = when (this) {
-    NavSection.PROPERTIES -> PropertiesRoute
-    NavSection.LEASES -> LeasesRoute
+    NavSection.PROPERTIES -> PropertiesRoute()
+    NavSection.LEASES -> LeasesRoute()
     NavSection.TENANTS -> TenantsRoute()
     NavSection.RENTS -> RentsRoute()
     NavSection.DASHBOARD -> DashboardRoute

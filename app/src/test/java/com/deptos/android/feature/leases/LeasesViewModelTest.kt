@@ -181,6 +181,34 @@ class LeasesViewModelTest {
     }
 
     @Test
+    fun `abre la plantilla cuando la ruta trae openLocalId`() = runTest {
+        val lease = sampleLease(localId = "l1", serverId = 3, name = "Mensual")
+        val repository = FakeLeaseRepository(listOf(lease))
+        val handle = SavedStateHandle(mapOf("openLocalId" to "l1"))
+
+        val viewModel = viewModel(repository, handle = handle)
+
+        assertTrue(viewModel.uiState.value.formVisible)
+        assertEquals("l1", viewModel.uiState.value.editingLocalId)
+        assertEquals("Mensual", viewModel.uiState.value.form.name)
+        assertNull(handle.get<String>("openLocalId"))
+    }
+
+    @Test
+    fun `resuelve openServerId contra el cache local para abrir la plantilla`() = runTest {
+        val lease = sampleLease(localId = "l1", serverId = 3, name = "Anual")
+        val repository = FakeLeaseRepository(listOf(lease))
+        val handle = SavedStateHandle(mapOf("openLocalId" to "remote-3", "openServerId" to 3))
+
+        val viewModel = viewModel(repository, handle = handle)
+
+        assertTrue(viewModel.uiState.value.formVisible)
+        assertEquals("l1", viewModel.uiState.value.editingLocalId)
+        assertEquals("Anual", viewModel.uiState.value.form.name)
+        assertNull(handle.get<Int>("openServerId"))
+    }
+
+    @Test
     fun `un guardado en curso bloquea cerrar o abrir otra plantilla y bloquea borrar`() = runTest {
         val repository = FakeLeaseRepository()
         val gate = CompletableDeferred<Unit>()
