@@ -439,4 +439,12 @@
     <string name="rent_adjustment_save">Guardar ajustes</string>
     <string name="rent_adjustment_saving">Guardando…</string>
     <string name="rent_adjustment_online_required">Sin conexión a internet. Editar ajustes es solo online.</string>
+
+    <string name="password_show">Mostrar</string>
+    <string name="password_hide">Ocultar</string>
+    <string name="password_show_description">Mostrar contraseña</string>
+    <string name="password_hide_description">Ocultar contraseña</string>
+    <string name="loading_content_description">Cargando…</string>
+    <string name="rents_period_prev_year">Año anterior</string>
+    <string name="rents_period_next_year">Año siguiente</string>
 </resources>

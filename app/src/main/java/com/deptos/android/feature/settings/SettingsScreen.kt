@@ -20,14 +20,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.deptos.android.R
 import com.deptos.android.domain.model.RealmRole
+import com.deptos.android.ui.PasswordField
 import com.deptos.android.ui.messageText
 
 @Composable
@@ -127,7 +130,11 @@ fun SettingsContent(
                     }
                 }
                 state.organizationError?.let { error ->
-                    Text(text = error.messageText(), color = MaterialTheme.colorScheme.error)
+                    Text(
+                        text = error.messageText(),
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
                 }
                 if (!state.canManageRealm) {
                     Text(
@@ -152,32 +159,26 @@ fun SettingsContent(
         Card {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(text = stringResource(R.string.settings_password), style = MaterialTheme.typography.titleSmall)
-                OutlinedTextField(
+                PasswordField(
                     value = state.currentPassword,
                     onValueChange = onCurrentPasswordChange,
-                    label = { Text(stringResource(R.string.settings_current_password)) },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
+                    label = stringResource(R.string.settings_current_password),
                     isError = state.passwordMissingFields && state.currentPassword.isBlank(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                OutlinedTextField(
+                PasswordField(
                     value = state.newPassword,
                     onValueChange = onNewPasswordChange,
-                    label = { Text(stringResource(R.string.settings_new_password)) },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
+                    label = stringResource(R.string.settings_new_password),
                     isError = state.passwordMissingFields && state.newPassword.isBlank(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                OutlinedTextField(
+                PasswordField(
                     value = state.repeatPassword,
                     onValueChange = onRepeatPasswordChange,
-                    label = { Text(stringResource(R.string.settings_repeat_password)) },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
+                    label = stringResource(R.string.settings_repeat_password),
                     isError = state.passwordMismatch,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     modifier = Modifier.fillMaxWidth(),
@@ -187,10 +188,15 @@ fun SettingsContent(
                         text = stringResource(R.string.error_password_mismatch),
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     )
                 }
                 state.passwordError?.let { error ->
-                    Text(text = error.messageText(), color = MaterialTheme.colorScheme.error)
+                    Text(
+                        text = error.messageText(),
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
                 }
                 if (state.passwordChanged) {
                     Text(
@@ -232,6 +238,7 @@ fun SettingsContent(
                             ),
                             color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         )
                     }
                     if (state.serverUrlSaved) {

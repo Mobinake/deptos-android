@@ -27,6 +27,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -72,7 +76,9 @@ fun SearchScreen(
                 Text(
                     text = error.messageText(),
                     color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
                 )
                 TextButton(onClick = viewModel::submitSearch) {
                     Text(stringResource(R.string.search_retry))
@@ -83,7 +89,12 @@ fun SearchScreen(
             }
         }
         if (state.loadingRemote) {
-            CircularProgressIndicator(modifier = Modifier.padding(8.dp))
+            val loadingDescription = stringResource(R.string.loading_content_description)
+            CircularProgressIndicator(
+                modifier = Modifier
+                    .padding(8.dp)
+                    .semantics { contentDescription = loadingDescription },
+            )
         }
         if (state.query.isBlank()) return@Column
         if (results.isEmpty) {
