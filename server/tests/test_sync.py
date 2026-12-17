@@ -1152,3 +1152,104 @@ def test_lock_realm_uses_for_update_on_postgresql() -> None:
     assert recorder.statement is not None
     sql = str(recorder.statement.compile(dialect=postgresql.dialect()))
     assert "FOR UPDATE" in sql
+
+
+def test_sync_pull_includes_properties_whose_occupancy_changed_via_tenant_mutations(
+    client,
+    db_session: Session,
+) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+    lease = create_lease(client, headers)
+    prop1 = create_property(client, headers, name="Depto 101")
+    prop2 = create_property(client, headers, name="Depto 102")
+
+    now = datetime.now(UTC)
+    today = now.date()
+    begin_date = (today - timedelta(days=5)).isoformat()
+    end_date = (today + timedelta(days=60)).isoformat()
+
+    def _backdate_properties() -> str:
+        db_session.expire_all()
+        for prop_id in (prop1["id"], prop2["id"]):
+            stored = db_session.get(Property, prop_id)
+            assert stored is not None
+            stored.updated_at = now - timedelta(days=2)
+        db_session.commit()
+        return (now - timedelta(hours=1)).isoformat().replace("+00:00", "Z")
+
+    since = _backdate_properties()
+    empty_delta = client.post("/api/v1/sync/pull", headers=headers, json={"since": since}).json()
+    assert empty_delta["properties"] == []
+
+    # 1) create_tenant asignando prop1 -> prop1 aparece en delta con status="occupied"
+    tenant = create_tenant(
+        client,
+        headers,
+        lease["id"],
+        prop1["id"],
+        begin_date=begin_date,
+        end_date=end_date,
+    )
+    after_create = client.post(
+        "/api/v1/sync/pull",
+        headers=headers,
+        json={"since": since},
+    ).json()
+    assert {item["id"]: item["status"] for item in after_create["properties"]} == {
+        prop1["id"]: "occupied",
+    }
+
+    # 2) update_tenant moviendo de prop1 a prop2 -> ambas aparecen con su nuevo status
+    since = _backdate_properties()
+    moved = client.patch(
+        f"/api/v1/tenants/{tenant['id']}",
+        headers=headers,
+        json={"properties": [{"property_id": prop2["id"], "rent": "1200000"}]},
+    )
+    assert moved.status_code == 200, moved.text
+    after_move = client.post("/api/v1/sync/pull", headers=headers, json={"since": since}).json()
+    assert {item["id"]: item["status"] for item in after_move["properties"]} == {
+        prop1["id"]: "vacant",
+        prop2["id"]: "occupied",
+    }
+
+    # 3) terminate_tenant sobre prop2 -> prop2 aparece en delta con status="vacant"
+    since = _backdate_properties()
+    terminated = client.post(
+        f"/api/v1/tenants/{tenant['id']}/terminate",
+        headers={**headers, "Idempotency-Key": secrets.token_hex(16)},
+        json={"termination_date": today.isoformat()},
+    )
+    assert terminated.status_code == 200, terminated.text
+    after_terminate = client.post(
+        "/api/v1/sync/pull",
+        headers=headers,
+        json={"since": since},
+    ).json()
+    assert {item["id"]: item["status"] for item in after_terminate["properties"]} == {
+        prop2["id"]: "vacant",
+    }
+
+    # 4) delete_tenant sobre prop1 -> prop1 vuelve a aparecer con status="vacant"
+    tenant2 = create_tenant(
+        client,
+        headers,
+        lease["id"],
+        prop1["id"],
+        name="Inquilino Temporal",
+        begin_date=begin_date,
+        end_date=end_date,
+    )
+    since = _backdate_properties()
+    deleted = client.delete(f"/api/v1/tenants/{tenant2['id']}", headers=headers)
+    assert deleted.status_code == 204, deleted.text
+    after_delete = client.post(
+        "/api/v1/sync/pull",
+        headers=headers,
+        json={"since": since},
+    ).json()
+    assert {item["id"]: item["status"] for item in after_delete["properties"]} == {
+        prop1["id"]: "vacant",
+    }
+    assert tenant2["id"] in after_delete["removed_tenant_ids"]

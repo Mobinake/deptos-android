@@ -13,6 +13,7 @@ from app.models.realm import Realm
 from app.models.tenant import Tenant, TenantProperty
 from app.schemas.common import Page
 from app.schemas.property import (
+    CurrentTenantOut,
     PropertyCreateIn,
     PropertyDetailOut,
     PropertyOut,
@@ -33,17 +34,21 @@ def _realm_today(realm: Realm) -> date:
     return datetime.now(tz).date()
 
 
+def _active_occupancy_filters(realm: Realm, current_day: date) -> tuple[Any, ...]:
+    return (
+        Tenant.realm_id == realm.id,
+        Tenant.termination_date.is_(None),
+        func.coalesce(TenantProperty.entry_date, Tenant.begin_date) <= current_day,
+        func.coalesce(TenantProperty.exit_date, Tenant.end_date) >= current_day,
+    )
+
+
 def occupied_property_ids_query(realm: Realm, today: date | None = None):
     current_day = today or _realm_today(realm)
     return (
         select(TenantProperty.property_id)
         .join(Tenant, Tenant.id == TenantProperty.tenant_id)
-        .where(
-            Tenant.realm_id == realm.id,
-            Tenant.termination_date.is_(None),
-            func.coalesce(TenantProperty.entry_date, Tenant.begin_date) <= current_day,
-            func.coalesce(TenantProperty.exit_date, Tenant.end_date) >= current_day,
-        )
+        .where(*_active_occupancy_filters(realm, current_day))
     )
 
 
@@ -60,6 +65,37 @@ def occupied_property_ids(
     return set(db.scalars(query).all())
 
 
+def get_current_tenant(
+    db: Session,
+    realm: Realm,
+    property_id: int,
+    today: date | None = None,
+) -> CurrentTenantOut | None:
+    current_day = today or _realm_today(realm)
+    row = db.execute(
+        select(Tenant, TenantProperty)
+        .join(TenantProperty, TenantProperty.tenant_id == Tenant.id)
+        .where(
+            TenantProperty.property_id == property_id,
+            *_active_occupancy_filters(realm, current_day),
+        )
+        .order_by(Tenant.id)
+    ).first()
+    if row is None:
+        return None
+    tenant, assignment = row
+    return CurrentTenantOut(
+        id=tenant.id,
+        name=tenant.name,
+        reference=tenant.reference,
+        begin_date=tenant.begin_date,
+        end_date=tenant.end_date,
+        entry_date=assignment.entry_date,
+        exit_date=assignment.exit_date,
+        rent=assignment.rent,
+    )
+
+
 def to_property_out(
     property_: Property,
     *,
@@ -72,8 +108,11 @@ def to_property_detail_out(
     property_: Property,
     *,
     status: Literal["occupied", "vacant"] = "vacant",
+    current_tenant: CurrentTenantOut | None = None,
 ) -> PropertyDetailOut:
-    return PropertyDetailOut.model_validate(property_).model_copy(update={"status": status})
+    return PropertyDetailOut.model_validate(property_).model_copy(
+        update={"status": status, "current_tenant": current_tenant}
+    )
 
 
 def get_property(db: Session, realm: Realm, property_id: int) -> Property:

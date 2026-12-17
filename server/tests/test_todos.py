@@ -11,22 +11,40 @@ def todos_by_key(client, headers: dict[str, str]) -> dict[str, dict]:
     return {item["key"]: item for item in items}
 
 
-def create_property(client, headers: dict[str, str]) -> None:
+def create_property(client, headers: dict[str, str]) -> dict:
     response = client.post(
         "/api/v1/properties",
         headers=headers,
         json={"name": "Depto 1", "type": "apartment", "price": "1000000"},
     )
     assert response.status_code == 201, response.text
+    return response.json()
 
 
-def create_lease(client, headers: dict[str, str]) -> None:
+def create_lease(client, headers: dict[str, str]) -> dict:
     response = client.post(
         "/api/v1/leases",
         headers=headers,
         json={"name": "Mensual", "number_of_terms": 12, "time_range": "months"},
     )
     assert response.status_code == 201, response.text
+    return response.json()
+
+
+def create_tenant(client, headers: dict[str, str], lease_id: int, property_id: int) -> dict:
+    response = client.post(
+        "/api/v1/tenants",
+        headers=headers,
+        json={
+            "name": "Inquilino Todo",
+            "lease_id": lease_id,
+            "begin_date": "2026-01-01",
+            "end_date": "2026-06-30",
+            "properties": [{"property_id": property_id, "rent": "1000000"}],
+        },
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
 
 
 def test_todos_empty_realm(client) -> None:
@@ -70,14 +88,24 @@ def test_todos_with_only_property(client) -> None:
 def test_todos_with_property_and_lease_unblock_tenant(client) -> None:
     owner = signup_owner(client)
     headers = bearer(owner["access_token"])
-    create_property(client, headers)
-    create_lease(client, headers)
+    prop = create_property(client, headers)
+    lease = create_lease(client, headers)
 
     todos = todos_by_key(client, headers)
     assert todos["setup_property"]["completed"] is True
     assert todos["setup_contract"]["completed"] is True
     assert todos["setup_tenant"]["blocked"] is False
     assert todos["setup_tenant"]["completed"] is False
+
+    tenant = create_tenant(client, headers, lease["id"], prop["id"])
+    todos_after = todos_by_key(client, headers)
+    assert todos_after["setup_tenant"]["blocked"] is False
+    assert todos_after["setup_tenant"]["completed"] is True
+
+    deleted = client.delete(f"/api/v1/tenants/{tenant['id']}", headers=headers)
+    assert deleted.status_code == 204
+    todos_reverted = todos_by_key(client, headers)
+    assert todos_reverted["setup_tenant"]["completed"] is False
 
 
 def test_todos_email_completed_when_smtp_configured(client) -> None:

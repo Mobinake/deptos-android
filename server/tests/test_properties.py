@@ -294,3 +294,112 @@ def test_properties_require_authentication(client) -> None:
     assert client.get("/api/v1/properties/1").status_code == 401
     assert client.patch("/api/v1/properties/1", json={"name": "X"}).status_code == 401
     assert client.delete("/api/v1/properties/1").status_code == 401
+
+
+def test_property_occupancy_status_filters_and_current_tenant_detail(client) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+    lease = client.post(
+        "/api/v1/leases",
+        headers=headers,
+        json={"name": "Mensual", "number_of_terms": 12, "time_range": "months"},
+    )
+    assert lease.status_code == 201, lease.text
+    lease_id = lease.json()["id"]
+
+    occupied_prop = create_property(client, headers, name="Depto Ocupado")
+    vacant_prop = create_property(client, headers, name="Depto Libre")
+    future_prop = create_property(client, headers, name="Depto Futuro")
+
+    today = datetime.now(UTC).date()
+    active_begin = (today - timedelta(days=5)).isoformat()
+    active_end = (today + timedelta(days=25)).isoformat()
+    future_begin = (today + timedelta(days=10)).isoformat()
+    future_end = (today + timedelta(days=40)).isoformat()
+
+    active_tenant_res = client.post(
+        "/api/v1/tenants",
+        headers=headers,
+        json={
+            "name": "Inquilino Actual",
+            "reference": "CTR-ACT",
+            "lease_id": lease_id,
+            "begin_date": active_begin,
+            "end_date": active_end,
+            "properties": [
+                {
+                    "property_id": occupied_prop["id"],
+                    "rent": "1800000",
+                    "entry_date": active_begin,
+                    "exit_date": active_end,
+                }
+            ],
+        },
+    )
+    assert active_tenant_res.status_code == 201, active_tenant_res.text
+    active_tenant = active_tenant_res.json()
+
+    future_tenant_res = client.post(
+        "/api/v1/tenants",
+        headers=headers,
+        json={
+            "name": "Inquilino Futuro",
+            "lease_id": lease_id,
+            "begin_date": future_begin,
+            "end_date": future_end,
+            "properties": [{"property_id": future_prop["id"], "rent": "1200000"}],
+        },
+    )
+    assert future_tenant_res.status_code == 201, future_tenant_res.text
+
+    all_props = client.get("/api/v1/properties", headers=headers).json()
+    status_by_id = {item["id"]: item["status"] for item in all_props["items"]}
+    assert status_by_id == {
+        occupied_prop["id"]: "occupied",
+        vacant_prop["id"]: "vacant",
+        future_prop["id"]: "vacant",
+    }
+
+    only_occupied = client.get("/api/v1/properties?status=occupied", headers=headers).json()
+    assert only_occupied["total"] == 1
+    assert [item["id"] for item in only_occupied["items"]] == [occupied_prop["id"]]
+    assert only_occupied["items"][0]["status"] == "occupied"
+
+    only_vacant = client.get("/api/v1/properties?status=vacant", headers=headers).json()
+    assert only_vacant["total"] == 2
+    assert [item["id"] for item in only_vacant["items"]] == [vacant_prop["id"], future_prop["id"]]
+
+    occupied_detail = client.get(
+        f"/api/v1/properties/{occupied_prop['id']}",
+        headers=headers,
+    ).json()
+    assert occupied_detail["status"] == "occupied"
+    assert occupied_detail["current_tenant"] == {
+        "id": active_tenant["id"],
+        "name": "Inquilino Actual",
+        "reference": "CTR-ACT",
+        "begin_date": active_begin,
+        "end_date": active_end,
+        "entry_date": active_begin,
+        "exit_date": active_end,
+        "rent": "1800000.00",
+    }
+
+    vacant_detail = client.get(f"/api/v1/properties/{vacant_prop['id']}", headers=headers).json()
+    assert vacant_detail["status"] == "vacant"
+    assert vacant_detail["current_tenant"] is None
+
+    terminated = client.patch(
+        f"/api/v1/tenants/{active_tenant['id']}",
+        headers=headers,
+        json={"termination_date": today.isoformat()},
+    )
+    assert terminated.status_code == 200, terminated.text
+
+    released_detail = client.get(
+        f"/api/v1/properties/{occupied_prop['id']}",
+        headers=headers,
+    ).json()
+    assert released_detail["status"] == "vacant"
+    assert released_detail["current_tenant"] is None
+    assert client.get("/api/v1/properties?status=occupied", headers=headers).json()["total"] == 0

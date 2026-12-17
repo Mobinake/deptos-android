@@ -76,10 +76,11 @@ def get_property(
     db: DbSession,
 ) -> PropertyDetailOut:
     property_ = property_service.get_property(db, context.realm, property_id)
-    occupied = property_service.occupied_property_ids(db, context.realm, [property_.id])
+    current_tenant = property_service.get_current_tenant(db, context.realm, property_.id)
     return property_service.to_property_detail_out(
         property_,
-        status="occupied" if property_.id in occupied else "vacant",
+        status="occupied" if current_tenant is not None else "vacant",
+        current_tenant=current_tenant,
     )
 
 

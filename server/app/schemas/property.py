@@ -1,3 +1,4 @@
+from datetime import date
 from decimal import Decimal
 from typing import Any, Literal
 
@@ -93,5 +94,20 @@ class PropertyOut(TimestampedOut):
         return decimal_to_string(value)
 
 
+class CurrentTenantOut(BaseModel):
+    id: int
+    name: str
+    reference: str | None = None
+    begin_date: date
+    end_date: date
+    entry_date: date | None = None
+    exit_date: date | None = None
+    rent: Decimal
+
+    @field_serializer("rent")
+    def _serialize_decimal(self, value: Decimal) -> str:
+        return decimal_to_string(value) or "0.00"
+
+
 class PropertyDetailOut(PropertyOut):
-    current_tenant: None = None
+    current_tenant: CurrentTenantOut | None = None

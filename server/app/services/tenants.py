@@ -292,6 +292,20 @@ def _check_property_overlap(
                 )
 
 
+def _touch_properties(
+    db: Session,
+    realm_id: int,
+    property_ids: set[int],
+    now: datetime,
+) -> None:
+    if not property_ids:
+        return
+    for prop in db.scalars(
+        select(Property).where(Property.realm_id == realm_id, Property.id.in_(property_ids))
+    ).all():
+        prop.updated_at = now
+
+
 def _conditions(
     realm: Realm,
     *,
@@ -395,6 +409,12 @@ def create_tenant(
             tenant_property = TenantProperty(tenant_id=tenant.id, **data)
             db.add(tenant_property)
             created_properties.append(tenant_property)
+        _touch_properties(
+            db,
+            realm.id,
+            {assignment.property_id for assignment in payload.properties},
+            datetime.now(UTC),
+        )
         db.flush()
         rent_service.sync_tenant_rents(
             db,
@@ -453,17 +473,17 @@ def update_tenant(
             code="INVALID_DATE_RANGE",
         )
 
+    existing = db.scalars(
+        select(TenantProperty)
+        .where(TenantProperty.tenant_id == tenant.id)
+        .order_by(TenantProperty.id)
+    ).all()
     if "properties" in updates:
         assignments = [
             (item.property_id, item.entry_date, item.exit_date)
             for item in (payload.properties or [])
         ]
     else:
-        existing = db.scalars(
-            select(TenantProperty)
-            .where(TenantProperty.tenant_id == tenant.id)
-            .order_by(TenantProperty.id)
-        ).all()
         assignments = [
             (item.property_id, item.entry_date, item.exit_date) for item in existing
         ]
@@ -501,7 +521,17 @@ def update_tenant(
             data["expenses"] = _serialize_expenses(assignment.expenses)
             db.add(TenantProperty(tenant_id=tenant.id, **data))
 
-    tenant.updated_at = datetime.now(UTC)
+    now = datetime.now(UTC)
+    tenant.updated_at = now
+    if "properties" in updates:
+        touched_property_ids = {item.property_id for item in existing} | {
+            item.property_id for item in (payload.properties or [])
+        }
+    elif any(field in updates for field in ("begin_date", "end_date", "termination_date")):
+        touched_property_ids = {item.property_id for item in existing}
+    else:
+        touched_property_ids = set()
+    _touch_properties(db, realm.id, touched_property_ids, now)
     db.flush()
     rent_service.sync_tenant_rents(db, realm, tenant)
     result = to_tenant_out(db, tenant)
@@ -539,11 +569,17 @@ def delete_tenant(
             "El inquilino tiene pagos de alquiler registrados.",
             code="CONFLICT_TENANT_HAS_PAYMENTS",
         )
+    affected_property_ids = set(
+        db.scalars(
+            select(TenantProperty.property_id).where(TenantProperty.tenant_id == tenant.id)
+        ).all()
+    )
     record_tombstone(db, realm.id, "tenant", tenant.id)
     rent_service.delete_tenant_rents(db, realm.id, tenant.id)
     db.execute(delete(TenantContact).where(TenantContact.tenant_id == tenant.id))
     db.execute(delete(TenantProperty).where(TenantProperty.tenant_id == tenant.id))
     db.delete(tenant)
+    _touch_properties(db, realm.id, affected_property_ids, datetime.now(UTC))
     if commit:
         db.commit()
     else:
@@ -667,6 +703,7 @@ def renew_tenant(
     now = datetime.now(UTC)
     tenant.last_renewed_at = now
     tenant.updated_at = now
+    _touch_properties(db, realm.id, {item.property_id for item in existing}, now)
     db.flush()
     rent_service.sync_tenant_rents(
         db,
@@ -766,21 +803,20 @@ def terminate_tenant(
             ).all()
         )
         released_assignments: list[TenantProperty] = []
-        touched_property_ids: set[int] = set()
         for item in assignments:
             if item.exit_date is None or item.exit_date > payload.termination_date:
                 item.exit_date = payload.termination_date
                 item.updated_at = now
                 released_assignments.append(item)
-                touched_property_ids.add(item.property_id)
             elif item.exit_date == payload.termination_date:
                 released_assignments.append(item)
 
-        if touched_property_ids:
-            for prop in db.scalars(
-                select(Property).where(Property.id.in_(touched_property_ids))
-            ).all():
-                prop.updated_at = now
+        _touch_properties(
+            db,
+            realm.id,
+            {item.property_id for item in assignments},
+            now,
+        )
 
         db.flush()
         final_rent_balance, closed_count, recalculated_count = (

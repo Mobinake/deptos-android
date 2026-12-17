@@ -60,9 +60,20 @@ def search(db: Session, realm: Realm, *, q: str, limit: int) -> SearchOut:
         .order_by(Tenant.id)
         .limit(limit)
     ).all()
+    occupied_properties = property_service.occupied_property_ids(
+        db,
+        realm,
+        [row.id for row in properties],
+    )
     return SearchOut(
         q=term,
-        properties=[property_service.to_property_out(row) for row in properties],
+        properties=[
+            property_service.to_property_out(
+                row,
+                status="occupied" if row.id in occupied_properties else "vacant",
+            )
+            for row in properties
+        ],
         leases=[lease_service.to_lease_out(row) for row in leases],
         tenants=[tenant_service.to_tenant_out(db, row) for row in tenants],
     )
