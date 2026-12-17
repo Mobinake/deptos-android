@@ -598,7 +598,40 @@ private fun TenantDetailScreen(
         AlertDialog(
             onDismissRequest = onCancelRenew,
             title = { Text(stringResource(R.string.tenant_renew)) },
-            text = { Text(stringResource(R.string.tenant_renew_confirm)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.tenant_renew_confirm))
+                    val preview = state.renewPreview
+                    if (preview != null) {
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.tenant_renew_preview_title),
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                                SettlementRow(
+                                    label = stringResource(R.string.tenant_renew_current_end_label),
+                                    value = preview.currentEndDate,
+                                )
+                                SettlementRow(
+                                    label = stringResource(R.string.tenant_renew_new_end_label),
+                                    value = preview.newEndDate,
+                                    bold = true,
+                                )
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = stringResource(R.string.tenant_renew_preview_unavailable),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            },
             confirmButton = {
                 TextButton(onClick = onConfirmRenew) {
                     Text(stringResource(R.string.tenant_renew_confirm_button))
@@ -755,6 +788,50 @@ private fun TerminateTenantDialog(
                         enabled = enabled,
                     ) {
                         Text(stringResource(R.string.tenant_terminate_refund_full))
+                    }
+                }
+                state.terminationPreview?.let { preview ->
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.tenant_terminate_preview_title),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                            SettlementRow(
+                                label = stringResource(R.string.tenant_terminate_preview_deposit_balance),
+                                value = MoneyFormat.format(preview.depositBalance, state.currencySymbol),
+                            )
+                            SettlementRow(
+                                label = stringResource(R.string.tenant_terminate_preview_refund),
+                                value = MoneyFormat.format(preview.refundAmount, state.currencySymbol),
+                            )
+                            SettlementRow(
+                                label = stringResource(R.string.tenant_terminate_preview_deposit_after),
+                                value = MoneyFormat.format(preview.resultingDepositBalance, state.currencySymbol),
+                                bold = true,
+                            )
+                            val futurePeriods = preview.futurePeriods
+                            if (futurePeriods != null) {
+                                SettlementRow(
+                                    label = stringResource(R.string.tenant_terminate_preview_future_periods),
+                                    value = futurePeriods.toString(),
+                                )
+                            } else {
+                                Text(
+                                    text = stringResource(R.string.tenant_terminate_preview_invalid_date),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                            Text(
+                                text = stringResource(R.string.tenant_terminate_preview_rent_note),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
                 if (hasPositiveRefund) {
