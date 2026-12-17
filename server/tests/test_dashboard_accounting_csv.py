@@ -367,6 +367,185 @@ def test_dashboard_summary_aggregates_and_defaults(client) -> None:
     }
 
 
+def test_dashboard_summary_top_debtors_uses_last_period_balance(client) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+    year = datetime.now(UTC).year
+    lease = _create_lease(client, headers)
+    prop = _create_property(client, headers, "Depto Deuda")
+    tenant = _create_tenant(
+        client,
+        headers,
+        lease["id"],
+        prop["id"],
+        name="Moroso Tres Meses",
+        reference="C-DEUDAS",
+        begin_date=f"{year}-01-01",
+        end_date=f"{year}-03-31",
+        rent="100000",
+    )
+
+    rents = _get(client, headers, f"/api/v1/rents/tenant/{tenant['id']}")["items"]
+    assert [item["grand_total"] for item in rents] == ["100000.00", "200000.00", "300000.00"]
+    last_remaining = rents[-1]["remaining"]
+
+    summary = _get(client, headers, "/api/v1/dashboard/summary")
+    assert summary["top_debtors"] == [
+        {
+            "tenant_id": tenant["id"],
+            "tenant_name": "Moroso Tres Meses",
+            "total_debt": "300000.00",
+            "months_owed": 3,
+            "property_names": ["Depto Deuda"],
+        }
+    ]
+    assert summary["top_debtors"][0]["total_debt"] == last_remaining
+
+
+def test_dashboard_summary_empty_realm(client) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+    _, year, month, _, _ = _current_month_range()
+
+    summary = _get(
+        client,
+        headers,
+        "/api/v1/dashboard/summary",
+        year=year,
+        month=month,
+    )
+    assert summary["period"] == {"year": year, "month": month}
+    assert summary["properties"] == {
+        "total": 0,
+        "occupied": 0,
+        "vacant": 0,
+        "occupancy_rate": "0.00",
+    }
+    assert summary["month"] == {
+        "expected": "0.00",
+        "collected": "0.00",
+        "pending": "0.00",
+    }
+    assert summary["near_renewal"] == []
+    assert summary["top_debtors"] == []
+
+
+def test_dashboard_summary_pending_clamped_on_overpayment(client) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+    today, year, month, month_start, month_end = _current_month_range()
+    lease = _create_lease(client, headers)
+    prop = _create_property(client, headers, "Depto Sobrepago")
+    tenant = _create_tenant(
+        client,
+        headers,
+        lease["id"],
+        prop["id"],
+        name="Pago Adelantado",
+        reference="C-SOBRE",
+        begin_date=month_start.isoformat(),
+        end_date=month_end.isoformat(),
+        rent="100000",
+    )
+    _pay(
+        client,
+        headers,
+        tenant["id"],
+        _term(year, month),
+        date_str=today.isoformat(),
+        amount="150000",
+        reference="PAGO-EXCESO",
+    )
+
+    summary = _get(
+        client,
+        headers,
+        "/api/v1/dashboard/summary",
+        year=year,
+        month=month,
+    )
+    assert summary["month"] == {
+        "expected": "100000.00",
+        "collected": "150000.00",
+        "pending": "0.00",
+    }
+    assert summary["top_debtors"] == []
+
+
+def test_accounting_termination_date_outgoing_and_settlements(client) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+    year = datetime.now(UTC).year
+    lease = _create_lease(client, headers)
+    prop = _create_property(client, headers, "Depto Terminado")
+    tenant = _create_tenant(
+        client,
+        headers,
+        lease["id"],
+        prop["id"],
+        name="Terminado",
+        reference="C-TERM",
+        begin_date=f"{year}-01-01",
+        end_date=f"{year}-04-30",
+        rent="100000",
+    )
+    _add_deposit(
+        client,
+        headers,
+        tenant["id"],
+        kind="entry",
+        amount="250000",
+        date_str=f"{year}-01-05",
+    )
+    terminated = client.post(
+        f"/api/v1/tenants/{tenant['id']}/terminate",
+        headers={**headers, "Idempotency-Key": uuid.uuid4().hex},
+        json={
+            "termination_date": f"{year}-03-15",
+            "refund_deposit_amount": "100000",
+            "refund_payment_type": "transfer",
+        },
+    )
+    assert terminated.status_code == 200, terminated.text
+
+    body = _get(client, headers, f"/api/v1/accounting/{year}")
+    assert body["incoming_tenants"] == [
+        {
+            "tenant_id": tenant["id"],
+            "name": "Terminado",
+            "reference": "C-TERM",
+            "property_names": ["Depto Terminado"],
+            "begin_date": f"{year}-01-01",
+            "end_date": f"{year}-04-30",
+            "termination_date": f"{year}-03-15",
+            "security_deposit": "250000.00",
+        }
+    ]
+    assert body["outgoing_tenants"] == [
+        {
+            "tenant_id": tenant["id"],
+            "name": "Terminado",
+            "reference": "C-TERM",
+            "property_names": ["Depto Terminado"],
+            "begin_date": f"{year}-01-01",
+            "end_date": f"{year}-04-30",
+            "termination_date": f"{year}-03-15",
+            "security_deposit": "250000.00",
+            "security_deposit_refund": "100000.00",
+            "balance": "300000.00",
+            "final_balance": "150000.00",
+        }
+    ]
+    assert body["settlements"][0]["end_date"] == f"{year}-03-15"
+    assert body["settlements"][0]["months"][0] == []
+    assert body["settlements"][0]["months"][-1] == []
+
+    next_year = _get(client, headers, f"/api/v1/accounting/{year + 1}")
+    assert next_year["incoming_tenants"] == []
+    assert next_year["outgoing_tenants"] == []
+    assert next_year["settlements"] == []
+
+
 def test_dashboard_summary_top_debtors_cap_order_and_active_only(client) -> None:
     owner = signup_owner(client)
     headers = bearer(owner["access_token"])

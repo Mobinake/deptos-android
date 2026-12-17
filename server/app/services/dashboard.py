@@ -126,17 +126,20 @@ def _top_debtors(db: Session, realm: Realm) -> list[TopDebtorOut]:
             Tenant.termination_date.is_(None),
             Rent.realm_id == realm.id,
         )
+        .order_by(Tenant.id, Rent.term)
     ).all()
     names: dict[int, str] = {}
     debt_by_tenant: dict[int, Decimal] = {}
     months_by_tenant: dict[int, int] = {}
     for tenant_id, tenant_name, grand_total, payment in rows:
         balance = quantize(quantize(grand_total) - quantize(payment))
-        if balance <= ZERO:
-            continue
         names[tenant_id] = tenant_name
-        debt_by_tenant[tenant_id] = quantize(debt_by_tenant.get(tenant_id, ZERO) + balance)
-        months_by_tenant[tenant_id] = months_by_tenant.get(tenant_id, 0) + 1
+        debt_by_tenant[tenant_id] = balance
+        if balance > ZERO:
+            months_by_tenant[tenant_id] = months_by_tenant.get(tenant_id, 0) + 1
+    debt_by_tenant = {
+        tenant_id: debt for tenant_id, debt in debt_by_tenant.items() if debt > ZERO
+    }
     ordered = sorted(debt_by_tenant.items(), key=lambda item: (-item[1], item[0]))
     ordered = ordered[:_TOP_DEBTORS_LIMIT]
     if not ordered:
