@@ -30,29 +30,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  verify:
-    name: Verificar tag, server y Android
+  release:
+    name: Verificar tag, compilar, firmar y publicar release
     runs-on: ubuntu-latest
     permissions:
-      contents: read
-    outputs:
-      version: ${{ steps.tag_check.outputs.version }}
-      tag: ${{ steps.tag_check.outputs.tag }}
-
-    services:
-      postgres:
-        image: public.ecr.aws/docker/library/postgres:18
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_DB: deptos
-          POSTGRES_HOST_AUTH_METHOD: trust
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
+      contents: write
 
     steps:
       - name: Checkout repository
@@ -89,61 +71,6 @@ jobs:
           echo "version=$APP_VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "Tag verificado: $TAG (versionName=$APP_VERSION)"
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-          cache: 'pip'
-          cache-dependency-path: 'server/requirements*.txt'
-
-      - name: Install server dependencies
-        working-directory: server
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt -r requirements-dev.txt
-
-      - name: Run server lint (ruff)
-        working-directory: server
-        run: ruff check .
-
-      - name: Run Alembic migrations against PostgreSQL 18
-        working-directory: server
-        env:
-          DATABASE_URL: postgresql+psycopg://postgres@localhost:5432/deptos
-          ENVIRONMENT: development
-          SECRET_KEY: ci-release-verify-secret-key-min-32-chars
-        run: alembic upgrade head
-
-      - name: Run server tests (pytest)
-        working-directory: server
-        env:
-          ENVIRONMENT: development
-          SECRET_KEY: ci-release-verify-secret-key-min-32-chars
-        run: python -m pytest -q
-
-      - name: Setup JDK 21
-        uses: actions/setup-java@v4
-        with:
-          distribution: 'temurin'
-          java-version: '21'
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Run Android lint and unit tests
-        run: ./gradlew :app:lintDebug :app:testDebugUnitTest --no-daemon
-
-  release:
-    name: Compilar, firmar y publicar release
-    needs: verify
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
 
       - name: Setup JDK 21
         uses: actions/setup-java@v4
@@ -198,7 +125,7 @@ jobs:
 
       - name: Package release assets and SHA-256 checksums
         env:
-          VERSION: ${{ needs.verify.outputs.version }}
+          VERSION: ${{ steps.tag_check.outputs.version }}
         run: |
           rm -rf release-assets
           mkdir -p release-assets
@@ -214,7 +141,7 @@ jobs:
         if: ${{ inputs.dry_run == true }}
         uses: actions/upload-artifact@v4
         with:
-          name: release-assets-${{ needs.verify.outputs.tag }}
+          name: release-assets-${{ steps.tag_check.outputs.tag }}
           path: release-assets/
           retention-days: 14
 
@@ -222,7 +149,7 @@ jobs:
         if: ${{ inputs.dry_run != true }}
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.verify.outputs.tag }}
+          TAG: ${{ steps.tag_check.outputs.tag }}
           PRERELEASE_INPUT: ${{ inputs.prerelease }}
         run: |
           {

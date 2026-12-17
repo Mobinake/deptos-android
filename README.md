@@ -14,7 +14,7 @@ Port nativo **Android (Kotlin + Jetpack Compose)** y backend **API REST (FastAPI
 deptos-android/
 ├── .github/
 │   ├── ISSUE_TEMPLATE/               # Formularios de reporte de bugs y solicitudes
-│   ├── workflows/                    # CI (ci.yml), Releases (release.yml) y cierre en dev
+│   ├── workflows/                    # CI (ci.yml) y Releases (release.yml)
 │   ├── PULL_REQUEST_TEMPLATE.md      # Plantilla de PR alineada con AGENTS.md
 │   ├── dependabot.yml                # Actualizaciones semanales (actions, pip, gradle)
 │   └── release.yml                   # Categorías de notas de release autogeneradas
@@ -100,4 +100,4 @@ Requiere JDK 21+ y Android SDK (`ANDROID_HOME`):
 
 ## Releases
 
-Los releases se generan automáticamente desde GitHub Actions (`.github/workflows/release.yml`) al publicar un tag `vX.Y.Z` (o vía `workflow_dispatch`), previa verificación de `server/` y `app/`, firma con keystore release y publicación de APK, AAB, `mapping.txt` y `SHA256SUMS.txt`. Consultá el procedimiento completo en [`docs/RELEASE.md`](docs/RELEASE.md) y el detalle de cambios en [`CHANGELOG.md`](CHANGELOG.md).
+Los releases se generan automáticamente desde GitHub Actions (`.github/workflows/release.yml`) al publicar un tag `vX.Y.Z` (o vía `workflow_dispatch`), previa validación del tag contra `versionName`, firma con keystore release y publicación de APK, AAB, `mapping.txt` y `SHA256SUMS.txt`. Consultá el procedimiento completo en [`docs/RELEASE.md`](docs/RELEASE.md) y el detalle de cambios en [`CHANGELOG.md`](CHANGELOG.md).
