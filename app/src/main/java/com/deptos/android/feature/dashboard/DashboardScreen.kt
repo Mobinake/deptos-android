@@ -13,6 +13,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -33,14 +34,20 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.deptos.android.R
 import com.deptos.android.domain.model.ContractNearRenewal
+import com.deptos.android.feature.help.HelpStep
+import com.deptos.android.feature.help.HelpUiState
+import com.deptos.android.feature.help.HelpViewModel
 import com.deptos.android.ui.messageText
 
 @Composable
 fun DashboardScreen(
     onOpenTenant: (String?) -> Unit,
+    onOpenHelpStep: (HelpStep) -> Unit = {},
     viewModel: DashboardViewModel = hiltViewModel(),
+    helpViewModel: HelpViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val helpState by helpViewModel.uiState.collectAsStateWithLifecycle()
     val openTenantRequest = state.openTenantRequest
     LaunchedEffect(openTenantRequest) {
         if (openTenantRequest != null) {
@@ -77,6 +84,11 @@ fun DashboardScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        FirstStepsCard(
+            state = helpState,
+            onToggle = helpViewModel::toggleCollapsed,
+            onOpenStep = onOpenHelpStep,
+        )
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -133,7 +145,9 @@ fun DashboardScreen(
             )
         } else {
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
                 contentPadding = PaddingValues(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -145,6 +159,92 @@ fun DashboardScreen(
                         onRenew = { viewModel.requestRenew(contract) },
                         onView = { viewModel.openTenant(contract) },
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FirstStepsCard(
+    state: HelpUiState,
+    onToggle: () -> Unit,
+    onOpenStep: (HelpStep) -> Unit,
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.first_steps_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.first_steps_progress,
+                            state.completedCount,
+                            state.totalCount,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                TextButton(onClick = onToggle) {
+                    Text(
+                        stringResource(
+                            if (state.collapsed) {
+                                R.string.first_steps_expand
+                            } else {
+                                R.string.first_steps_collapse
+                            },
+                        ),
+                    )
+                }
+            }
+            LinearProgressIndicator(
+                progress = { state.progress },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (!state.collapsed) {
+                state.steps.forEach { step ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = if (step.completed) "✓" else "○",
+                            color = if (step.completed) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.padding(end = 8.dp),
+                        )
+                        Text(
+                            text = stringResource(step.step.titleRes),
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { onOpenStep(step.step) }) {
+                            Text(
+                                stringResource(
+                                    if (step.completed) {
+                                        R.string.first_steps_review
+                                    } else {
+                                        R.string.first_steps_go
+                                    },
+                                ),
+                            )
+                        }
+                    }
                 }
             }
         }
