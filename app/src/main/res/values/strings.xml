@@ -568,4 +568,31 @@
     <string name="tenant_error_contact_name">Ingresá un nombre para el contacto.</string>
     <string name="tenant_error_property_select">Elegí una propiedad válida.</string>
     <string name="tenant_error_date">Fecha inválida (AAAA-MM-DD).</string>
+
+    <string name="search_clear_query">Limpiar búsqueda</string>
+    <string name="search_filter_all">Todo</string>
+    <string name="search_filter_properties">Propiedades</string>
+    <string name="search_filter_leases">Plantillas</string>
+    <string name="search_filter_tenants">Inquilinos</string>
+    <string name="search_local_hint">Mientras escribís se filtra en el dispositivo; enviá la búsqueda para consultar el servidor.</string>
+    <string name="search_remote_loading">Buscando en el servidor…</string>
+    <string name="search_remote_results">Resultados del servidor. Escribí para volver a filtrar en el dispositivo.</string>
+    <string name="search_recent_title">Búsquedas recientes</string>
+    <string name="search_initial_hint">Buscá propiedades, plantillas o inquilinos guardados en este dispositivo.</string>
+    <string name="search_no_results_category">Sin resultados en esta categoría.</string>
+    <string name="search_show_all_categories">Ver todas las categorías</string>
+    <string name="properties_empty_no_data">Todavía no hay propiedades.</string>
+    <string name="properties_clear_filters">Limpiar filtros</string>
+    <string name="leases_filter_all">Todas</string>
+    <string name="leases_filter_inactive">Inactivas</string>
+    <string name="leases_empty_no_data">Todavía no hay plantillas de contrato.</string>
+    <string name="leases_clear_filters">Limpiar filtros</string>
+    <string name="tenants_empty_no_data">Todavía no hay inquilinos.</string>
+    <string name="tenants_clear_filters">Limpiar filtros</string>
+    <string name="sort_name_asc">Nombre A-Z</string>
+    <string name="sort_name_desc">Nombre Z-A</string>
+    <string name="sort_price_asc">Precio menor</string>
+    <string name="sort_price_desc">Precio mayor</string>
+    <string name="sort_terms_desc">Más períodos</string>
+    <string name="sort_end_date_asc">Fin más próximo</string>
 </resources>

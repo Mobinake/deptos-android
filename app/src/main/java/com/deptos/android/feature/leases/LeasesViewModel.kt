@@ -10,6 +10,7 @@ import com.deptos.android.domain.model.Lease
 import com.deptos.android.domain.model.Permissions
 import com.deptos.android.domain.repository.LeaseRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.util.Locale
 import javax.inject.Inject
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,10 +21,36 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 
+enum class LeaseStatusFilter {
+    ALL,
+    ACTIVE,
+    INACTIVE,
+    ;
+
+    companion object {
+        fun fromName(value: String?): LeaseStatusFilter =
+            entries.firstOrNull { it.name == value } ?: ALL
+    }
+}
+
+enum class LeaseSortOrder {
+    NAME_ASC,
+    NAME_DESC,
+    TERMS_DESC,
+    ;
+
+    companion object {
+        fun fromName(value: String?): LeaseSortOrder =
+            entries.firstOrNull { it.name == value } ?: NAME_ASC
+    }
+}
+
 data class LeasesUiState(
     val loading: Boolean = true,
     val leases: List<Lease> = emptyList(),
-    val activeOnly: Boolean = false,
+    val activeFilter: LeaseStatusFilter = LeaseStatusFilter.ALL,
+    val sortOrder: LeaseSortOrder = LeaseSortOrder.NAME_ASC,
+    val hasAnyData: Boolean = false,
     val canWrite: Boolean = false,
     val formVisible: Boolean = false,
     val editingLocalId: String? = null,
@@ -33,7 +60,11 @@ data class LeasesUiState(
     val termsError: Boolean = false,
     val deleting: Boolean = false,
     val error: ApiFailure? = null,
-)
+) {
+    val activeOnly: Boolean get() = activeFilter == LeaseStatusFilter.ACTIVE
+
+    val hasActiveFilters: Boolean get() = activeFilter != LeaseStatusFilter.ALL
+}
 
 @HiltViewModel
 class LeasesViewModel @Inject constructor(
@@ -43,10 +74,17 @@ class LeasesViewModel @Inject constructor(
     private val json: Json,
 ) : ViewModel() {
     private var listJob: Job? = null
+    private var latestLeases: List<Lease> = emptyList()
 
     private val _uiState = MutableStateFlow(
         LeasesUiState(
-            activeOnly = savedStateHandle.get<Boolean>(ACTIVE_KEY) == true,
+            activeFilter = savedStateHandle.get<String>(FILTER_KEY)?.let(LeaseStatusFilter::fromName)
+                ?: if (savedStateHandle.get<Boolean>(ACTIVE_KEY) == true) {
+                    LeaseStatusFilter.ACTIVE
+                } else {
+                    LeaseStatusFilter.ALL
+                },
+            sortOrder = LeaseSortOrder.fromName(savedStateHandle[SORT_KEY]),
             canWrite = canWrite(),
             formVisible = savedStateHandle.get<Boolean>(FORM_VISIBLE_KEY) == true,
             editingLocalId = savedStateHandle[EDITING_KEY],
@@ -61,9 +99,32 @@ class LeasesViewModel @Inject constructor(
     }
 
     fun onActiveOnlyChange(value: Boolean) {
-        savedStateHandle[ACTIVE_KEY] = value
-        _uiState.update { it.copy(activeOnly = value) }
-        observeList()
+        onActiveFilterChange(if (value) LeaseStatusFilter.ACTIVE else LeaseStatusFilter.ALL)
+    }
+
+    fun onActiveFilterChange(filter: LeaseStatusFilter) {
+        savedStateHandle[FILTER_KEY] = filter.name
+        savedStateHandle[ACTIVE_KEY] = filter == LeaseStatusFilter.ACTIVE
+        _uiState.update { state ->
+            state.copy(
+                activeFilter = filter,
+                leases = applyFilterAndSort(latestLeases, filter, state.sortOrder),
+            )
+        }
+    }
+
+    fun onSortOrderChange(order: LeaseSortOrder) {
+        savedStateHandle[SORT_KEY] = order.name
+        _uiState.update { state ->
+            state.copy(
+                sortOrder = order,
+                leases = applyFilterAndSort(latestLeases, state.activeFilter, order),
+            )
+        }
+    }
+
+    fun clearFilters() {
+        onActiveFilterChange(LeaseStatusFilter.ALL)
     }
 
     fun openCreateForm() {
@@ -211,11 +272,44 @@ class LeasesViewModel @Inject constructor(
 
     private fun observeList() {
         listJob?.cancel()
-        val active = _uiState.value.activeOnly.takeIf { it }
         listJob = viewModelScope.launch {
-            repository.observeLeases(active).collect { leases ->
-                _uiState.update { it.copy(leases = leases, loading = false) }
+            repository.observeLeases(null).collect { leases ->
+                latestLeases = leases
+                _uiState.update { current ->
+                    current.copy(
+                        leases = applyFilterAndSort(leases, current.activeFilter, current.sortOrder),
+                        loading = false,
+                        hasAnyData = leases.isNotEmpty(),
+                    )
+                }
             }
+        }
+    }
+
+    private fun applyFilterAndSort(
+        leases: List<Lease>,
+        filter: LeaseStatusFilter,
+        sortOrder: LeaseSortOrder,
+    ): List<Lease> {
+        val filtered = leases.filter { lease ->
+            when (filter) {
+                LeaseStatusFilter.ALL -> true
+                LeaseStatusFilter.ACTIVE -> lease.active
+                LeaseStatusFilter.INACTIVE -> !lease.active
+            }
+        }
+        return when (sortOrder) {
+            LeaseSortOrder.NAME_ASC -> filtered.sortedWith(
+                compareBy<Lease> { it.name.lowercase(Locale.ROOT) }.thenBy { it.localId },
+            )
+            LeaseSortOrder.NAME_DESC -> filtered.sortedWith(
+                compareByDescending<Lease> { it.name.lowercase(Locale.ROOT) }.thenBy { it.localId },
+            )
+            LeaseSortOrder.TERMS_DESC -> filtered.sortedWith(
+                compareByDescending<Lease> { it.numberOfTerms }
+                    .thenBy { it.name.lowercase(Locale.ROOT) }
+                    .thenBy { it.localId },
+            )
         }
     }
 
@@ -263,6 +357,8 @@ class LeasesViewModel @Inject constructor(
 
     private companion object {
         const val ACTIVE_KEY = "leases_active_only"
+        const val FILTER_KEY = "leases_status_filter"
+        const val SORT_KEY = "leases_sort"
         const val FORM_KEY = "lease_form"
         const val FORM_VISIBLE_KEY = "lease_form_visible"
         const val EDITING_KEY = "lease_editing_local_id"

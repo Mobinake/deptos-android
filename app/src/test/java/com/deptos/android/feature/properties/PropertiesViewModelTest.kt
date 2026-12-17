@@ -4,6 +4,7 @@ import androidx.lifecycle.SavedStateHandle
 import app.cash.turbine.test
 import com.deptos.android.core.network.ApiFailure
 import com.deptos.android.core.session.SessionState
+import com.deptos.android.domain.model.Property
 import com.deptos.android.domain.model.PropertyKind
 import com.deptos.android.domain.model.SyncStatus
 import com.deptos.android.testing.FakeAuthGateway
@@ -78,6 +79,64 @@ class PropertiesViewModelTest {
             assertEquals(PropertyKind.APARTMENT, state.kindFilter)
             assertEquals(listOf("p1"), state.properties.map { it.localId })
         }
+    }
+
+    @Test
+    fun `filtra por estado ordena y distingue lista vacia de filtros`() = runTest {
+        val repository = FakePropertyRepository(
+            listOf(
+                sampleProperty(
+                    localId = "p1",
+                    name = "Zeta",
+                    price = "2000.00",
+                    status = Property.STATUS_OCCUPIED,
+                ),
+                sampleProperty(
+                    localId = "p2",
+                    name = "Alfa",
+                    price = "1000.00",
+                    status = Property.STATUS_VACANT,
+                ),
+                sampleProperty(
+                    localId = "p3",
+                    name = "Beta",
+                    price = "3000.00",
+                    status = Property.STATUS_VACANT,
+                ),
+            ),
+        )
+        val viewModel = viewModel(repository)
+
+        assertTrue(viewModel.uiState.value.hasAnyData)
+        assertEquals(listOf("p2", "p3", "p1"), viewModel.uiState.value.properties.map { it.localId })
+
+        viewModel.onStatusFilterChange(PropertyStatusFilter.VACANT)
+        assertEquals(listOf("p2", "p3"), viewModel.uiState.value.properties.map { it.localId })
+
+        viewModel.onSortOrderChange(PropertySortOrder.PRICE_DESC)
+        assertEquals(listOf("p3", "p2"), viewModel.uiState.value.properties.map { it.localId })
+
+        viewModel.onStatusFilterChange(PropertyStatusFilter.OCCUPIED)
+        assertEquals(listOf("p1"), viewModel.uiState.value.properties.map { it.localId })
+
+        viewModel.onQueryChange("no existe")
+        assertTrue(viewModel.uiState.value.properties.isEmpty())
+        assertTrue(viewModel.uiState.value.hasAnyData)
+        assertTrue(viewModel.uiState.value.hasActiveFilters)
+
+        viewModel.clearFilters()
+        assertEquals("", viewModel.uiState.value.query)
+        assertEquals(PropertyStatusFilter.ALL, viewModel.uiState.value.statusFilter)
+        assertNull(viewModel.uiState.value.kindFilter)
+        assertEquals(3, viewModel.uiState.value.properties.size)
+    }
+
+    @Test
+    fun `sin datos hasAnyData es falso`() = runTest {
+        val viewModel = viewModel(FakePropertyRepository())
+
+        assertFalse(viewModel.uiState.value.hasAnyData)
+        assertTrue(viewModel.uiState.value.properties.isEmpty())
     }
 
     @Test

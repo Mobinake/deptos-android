@@ -119,6 +119,45 @@ class TenantsViewModelTest {
     }
 
     @Test
+    fun `ordena inquilinos y distingue lista vacia de filtros`() = runTest {
+        val repository = FakeTenantRepository(
+            listOf(
+                sampleTenant(localId = "t1", name = "Zoe", endDate = "2026-12-31"),
+                sampleTenant(localId = "t2", name = "Ana", endDate = "2026-03-01"),
+                sampleTenant(localId = "t3", name = "Beto", endDate = "2026-06-01"),
+            ),
+        )
+        val viewModel = viewModel(repository)
+
+        assertTrue(viewModel.uiState.value.hasAnyData)
+        assertEquals(listOf("t2", "t3", "t1"), viewModel.uiState.value.tenants.map { it.localId })
+
+        viewModel.onSortOrderChange(TenantSortOrder.NAME_DESC)
+        assertEquals(listOf("t1", "t3", "t2"), viewModel.uiState.value.tenants.map { it.localId })
+
+        viewModel.onSortOrderChange(TenantSortOrder.END_DATE_ASC)
+        assertEquals(listOf("t2", "t3", "t1"), viewModel.uiState.value.tenants.map { it.localId })
+
+        viewModel.onQueryChange("no existe")
+        assertTrue(viewModel.uiState.value.tenants.isEmpty())
+        assertTrue(viewModel.uiState.value.hasAnyData)
+        assertTrue(viewModel.uiState.value.hasActiveFilters)
+
+        viewModel.clearFilters()
+        assertEquals("", viewModel.uiState.value.query)
+        assertNull(viewModel.uiState.value.statusFilter)
+        assertEquals(3, viewModel.uiState.value.tenants.size)
+    }
+
+    @Test
+    fun `sin datos hasAnyData es falso`() = runTest {
+        val viewModel = viewModel(FakeTenantRepository())
+
+        assertFalse(viewModel.uiState.value.hasAnyData)
+        assertTrue(viewModel.uiState.value.tenants.isEmpty())
+    }
+
+    @Test
     fun `validar formulario no llama al repositorio y guardar crea borrador completo`() = runTest {
         val repository = FakeTenantRepository()
         val viewModel = viewModel(repository)

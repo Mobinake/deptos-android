@@ -88,6 +88,9 @@ fun PropertiesScreen(viewModel: PropertiesViewModel = hiltViewModel()) {
             state = state,
             onQueryChange = viewModel::onQueryChange,
             onKindChange = viewModel::onKindFilterChange,
+            onStatusChange = viewModel::onStatusFilterChange,
+            onSortChange = viewModel::onSortOrderChange,
+            onClearFilters = viewModel::clearFilters,
             onCreate = viewModel::openCreateForm,
             onOpen = viewModel::openDetail,
             onRetry = viewModel::retryConflict,
@@ -102,6 +105,9 @@ private fun PropertyListScreen(
     state: PropertiesUiState,
     onQueryChange: (String) -> Unit,
     onKindChange: (PropertyKind?) -> Unit,
+    onStatusChange: (PropertyStatusFilter) -> Unit,
+    onSortChange: (PropertySortOrder) -> Unit,
+    onClearFilters: () -> Unit,
     onCreate: () -> Unit,
     onOpen: (String) -> Unit,
     onRetry: (String) -> Unit,
@@ -139,6 +145,34 @@ private fun PropertyListScreen(
                 )
             }
         }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            PropertyStatusFilter.entries.forEach { filter ->
+                FilterChip(
+                    selected = state.statusFilter == filter,
+                    onClick = { onStatusChange(filter) },
+                    label = { Text(propertyStatusFilterLabel(filter)) },
+                )
+            }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            PropertySortOrder.entries.forEach { order ->
+                FilterChip(
+                    selected = state.sortOrder == order,
+                    onClick = { onSortChange(order) },
+                    label = { Text(propertySortLabel(order)) },
+                )
+            }
+        }
         if (state.canWrite) {
             Button(onClick = onCreate, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.property_new))
@@ -164,10 +198,25 @@ private fun PropertyListScreen(
                     .semantics { contentDescription = loadingDescription },
             )
         } else if (state.properties.isEmpty()) {
-            Text(
-                text = stringResource(R.string.properties_empty),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(
+                        if (state.hasAnyData) R.string.properties_empty else R.string.properties_empty_no_data,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (state.hasAnyData) {
+                    if (state.hasActiveFilters) {
+                        TextButton(onClick = onClearFilters) {
+                            Text(stringResource(R.string.properties_clear_filters))
+                        }
+                    }
+                } else if (state.canWrite) {
+                    Button(onClick = onCreate) {
+                        Text(stringResource(R.string.property_new))
+                    }
+                }
+            }
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -232,6 +281,25 @@ private fun propertyStatusLabel(status: String): String = stringResource(
         R.string.property_status_occupied
     } else {
         R.string.property_status_vacant
+    },
+)
+
+@Composable
+private fun propertyStatusFilterLabel(filter: PropertyStatusFilter): String = stringResource(
+    when (filter) {
+        PropertyStatusFilter.ALL -> R.string.search_filter_all
+        PropertyStatusFilter.VACANT -> R.string.property_status_vacant
+        PropertyStatusFilter.OCCUPIED -> R.string.property_status_occupied
+    },
+)
+
+@Composable
+private fun propertySortLabel(order: PropertySortOrder): String = stringResource(
+    when (order) {
+        PropertySortOrder.NAME_ASC -> R.string.sort_name_asc
+        PropertySortOrder.NAME_DESC -> R.string.sort_name_desc
+        PropertySortOrder.PRICE_ASC -> R.string.sort_price_asc
+        PropertySortOrder.PRICE_DESC -> R.string.sort_price_desc
     },
 )
 

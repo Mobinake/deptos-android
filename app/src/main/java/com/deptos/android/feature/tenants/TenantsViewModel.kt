@@ -26,6 +26,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
+import java.util.Locale
 import java.util.UUID
 import javax.inject.Inject
 import kotlinx.coroutines.Job
@@ -36,11 +37,25 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 
+enum class TenantSortOrder {
+    NAME_ASC,
+    NAME_DESC,
+    END_DATE_ASC,
+    ;
+
+    companion object {
+        fun fromName(value: String?): TenantSortOrder =
+            entries.firstOrNull { it.name == value } ?: NAME_ASC
+    }
+}
+
 data class TenantsUiState(
     val loading: Boolean = true,
     val tenants: List<Tenant> = emptyList(),
     val query: String = "",
     val statusFilter: TenantStatus? = null,
+    val sortOrder: TenantSortOrder = TenantSortOrder.NAME_ASC,
+    val hasAnyData: Boolean = false,
     val canWrite: Boolean = false,
     val leases: List<Lease> = emptyList(),
     val properties: List<Property> = emptyList(),
@@ -78,7 +93,9 @@ data class TenantsUiState(
     val terminating: Boolean = false,
     val terminationResult: TenantTerminationResult? = null,
     val error: ApiFailure? = null,
-)
+) {
+    val hasActiveFilters: Boolean get() = query.isNotBlank() || statusFilter != null
+}
 
 @HiltViewModel
 class TenantsViewModel @Inject constructor(
@@ -92,12 +109,15 @@ class TenantsViewModel @Inject constructor(
     private val json: Json,
 ) : ViewModel() {
     private var listJob: Job? = null
+    private var allJob: Job? = null
     private var detailJob: Job? = null
+    private var latestTenants: List<Tenant> = emptyList()
 
     private val _uiState = MutableStateFlow(
         TenantsUiState(
             query = savedStateHandle[QUERY_KEY] ?: "",
             statusFilter = savedStateHandle.get<String>(STATUS_KEY)?.let(TenantStatus::fromWire),
+            sortOrder = TenantSortOrder.fromName(savedStateHandle[SORT_KEY]),
             canWrite = canWrite(auth.state.value),
             formVisible = savedStateHandle.get<Boolean>(FORM_VISIBLE_KEY) == true,
             editingLocalId = savedStateHandle[EDITING_KEY],
@@ -118,6 +138,7 @@ class TenantsViewModel @Inject constructor(
 
     init {
         observeList()
+        observeHasData()
         viewModelScope.launch {
             auth.state.collect { state ->
                 val allowed = canWrite(state)
@@ -166,6 +187,23 @@ class TenantsViewModel @Inject constructor(
     fun onStatusFilterChange(status: TenantStatus?) {
         savedStateHandle[STATUS_KEY] = status?.wire
         _uiState.update { it.copy(statusFilter = status) }
+        observeList()
+    }
+
+    fun onSortOrderChange(order: TenantSortOrder) {
+        savedStateHandle[SORT_KEY] = order.name
+        _uiState.update { state ->
+            state.copy(
+                sortOrder = order,
+                tenants = sortTenants(latestTenants, order),
+            )
+        }
+    }
+
+    fun clearFilters() {
+        savedStateHandle[QUERY_KEY] = ""
+        savedStateHandle[STATUS_KEY] = null
+        _uiState.update { it.copy(query = "", statusFilter = null) }
         observeList()
     }
 
@@ -651,9 +689,36 @@ class TenantsViewModel @Inject constructor(
         val state = _uiState.value
         listJob = viewModelScope.launch {
             repository.observeTenants(state.query, state.statusFilter).collect { tenants ->
-                _uiState.update { it.copy(tenants = tenants, loading = false) }
+                latestTenants = tenants
+                _uiState.update { current ->
+                    current.copy(
+                        tenants = sortTenants(tenants, current.sortOrder),
+                        loading = false,
+                    )
+                }
             }
         }
+    }
+
+    private fun observeHasData() {
+        allJob?.cancel()
+        allJob = viewModelScope.launch {
+            repository.observeTenants("", null).collect { tenants ->
+                _uiState.update { it.copy(hasAnyData = tenants.isNotEmpty()) }
+            }
+        }
+    }
+
+    private fun sortTenants(tenants: List<Tenant>, order: TenantSortOrder): List<Tenant> = when (order) {
+        TenantSortOrder.NAME_ASC -> tenants.sortedWith(
+            compareBy<Tenant> { it.name.lowercase(Locale.ROOT) }.thenBy { it.localId },
+        )
+        TenantSortOrder.NAME_DESC -> tenants.sortedWith(
+            compareByDescending<Tenant> { it.name.lowercase(Locale.ROOT) }.thenBy { it.localId },
+        )
+        TenantSortOrder.END_DATE_ASC -> tenants.sortedWith(
+            compareBy<Tenant> { it.endDate }.thenBy { it.name.lowercase(Locale.ROOT) }.thenBy { it.localId },
+        )
     }
 
     private fun openRouteDetail(localId: String?, serverId: Int?) {
@@ -776,6 +841,7 @@ class TenantsViewModel @Inject constructor(
     private companion object {
         const val QUERY_KEY = "tenants_query"
         const val STATUS_KEY = "tenants_status"
+        const val SORT_KEY = "tenants_sort"
         const val FORM_KEY = "tenant_form"
         const val FORM_VISIBLE_KEY = "tenant_form_visible"
         const val EDITING_KEY = "tenant_editing_local_id"

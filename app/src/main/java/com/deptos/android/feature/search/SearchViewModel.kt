@@ -7,6 +7,7 @@ import com.deptos.android.core.network.ApiFailure
 import com.deptos.android.domain.model.SearchResults
 import com.deptos.android.domain.repository.SearchRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.util.Locale
 import javax.inject.Inject
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,8 +16,23 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+enum class SearchCategory {
+    ALL,
+    PROPERTIES,
+    LEASES,
+    TENANTS,
+    ;
+
+    companion object {
+        fun fromName(value: String?): SearchCategory =
+            entries.firstOrNull { it.name == value } ?: ALL
+    }
+}
+
 data class SearchUiState(
     val query: String = "",
+    val category: SearchCategory = SearchCategory.ALL,
+    val recentQueries: List<String> = emptyList(),
     val localResults: SearchResults = SearchResults(),
     val remoteResults: SearchResults? = null,
     val loadingRemote: Boolean = false,
@@ -24,6 +40,18 @@ data class SearchUiState(
 ) {
     val results: SearchResults
         get() = remoteResults ?: localResults
+
+    val visibleResults: SearchResults
+        get() = when (category) {
+            SearchCategory.ALL -> results
+            SearchCategory.PROPERTIES -> SearchResults(properties = results.properties)
+            SearchCategory.LEASES -> SearchResults(leases = results.leases)
+            SearchCategory.TENANTS -> SearchResults(tenants = results.tenants)
+        }
+
+    val isRemote: Boolean get() = remoteResults != null
+
+    val hasCategoryFilter: Boolean get() = category != SearchCategory.ALL
 }
 
 @HiltViewModel
@@ -35,7 +63,11 @@ class SearchViewModel @Inject constructor(
     private var remoteJob: Job? = null
 
     private val _uiState = MutableStateFlow(
-        SearchUiState(query = savedStateHandle[QUERY_KEY] ?: ""),
+        SearchUiState(
+            query = savedStateHandle[QUERY_KEY] ?: "",
+            category = SearchCategory.fromName(savedStateHandle[CATEGORY_KEY]),
+            recentQueries = savedStateHandle.get<ArrayList<String>>(RECENT_KEY).orEmpty(),
+        ),
     )
     val uiState: StateFlow<SearchUiState> = _uiState.asStateFlow()
 
@@ -57,6 +89,25 @@ class SearchViewModel @Inject constructor(
         observeLocal(value)
     }
 
+    fun clearQuery() {
+        savedStateHandle[QUERY_KEY] = ""
+        remoteJob?.cancel()
+        _uiState.update {
+            it.copy(
+                query = "",
+                remoteResults = null,
+                loadingRemote = false,
+                error = null,
+            )
+        }
+        observeLocal("")
+    }
+
+    fun onCategoryChange(category: SearchCategory) {
+        savedStateHandle[CATEGORY_KEY] = category.name
+        _uiState.update { it.copy(category = category) }
+    }
+
     fun submitSearch() {
         val query = _uiState.value.query.trim()
         remoteJob?.cancel()
@@ -66,7 +117,11 @@ class SearchViewModel @Inject constructor(
             }
             return
         }
-        _uiState.update { it.copy(loadingRemote = true, error = null) }
+        val recent = (listOf(query) + _uiState.value.recentQueries)
+            .distinctBy { it.lowercase(Locale.ROOT) }
+            .take(MAX_RECENT_QUERIES)
+        savedStateHandle[RECENT_KEY] = ArrayList(recent)
+        _uiState.update { it.copy(loadingRemote = true, error = null, recentQueries = recent) }
         remoteJob = viewModelScope.launch {
             repository.searchRemote(query)
                 .onSuccess { results ->
@@ -105,5 +160,8 @@ class SearchViewModel @Inject constructor(
 
     private companion object {
         const val QUERY_KEY = "search_query"
+        const val CATEGORY_KEY = "search_category"
+        const val RECENT_KEY = "search_recent"
+        const val MAX_RECENT_QUERIES = 5
     }
 }

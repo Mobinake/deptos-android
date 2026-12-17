@@ -72,6 +72,49 @@ class LeasesViewModelTest {
     }
 
     @Test
+    fun `filtra por estado ordena y distingue lista vacia de filtros`() = runTest {
+        val repository = FakeLeaseRepository(
+            listOf(
+                sampleLease(localId = "l1", name = "Anual", active = false, numberOfTerms = 1),
+                sampleLease(localId = "l2", name = "Mensual", active = true, numberOfTerms = 4),
+                sampleLease(localId = "l3", name = "Semanal", active = true, numberOfTerms = 12),
+            ),
+        )
+        val viewModel = viewModel(repository)
+
+        assertTrue(viewModel.uiState.value.hasAnyData)
+        assertEquals(listOf("l1", "l2", "l3"), viewModel.uiState.value.leases.map { it.localId })
+
+        viewModel.onActiveFilterChange(LeaseStatusFilter.ACTIVE)
+        assertEquals(listOf("l2", "l3"), viewModel.uiState.value.leases.map { it.localId })
+
+        viewModel.onSortOrderChange(LeaseSortOrder.TERMS_DESC)
+        assertEquals(listOf("l3", "l2"), viewModel.uiState.value.leases.map { it.localId })
+
+        viewModel.onActiveFilterChange(LeaseStatusFilter.INACTIVE)
+        assertEquals(listOf("l1"), viewModel.uiState.value.leases.map { it.localId })
+
+        viewModel.onActiveOnlyChange(false)
+        assertFalse(viewModel.uiState.value.activeOnly)
+        assertEquals(3, viewModel.uiState.value.leases.size)
+
+        viewModel.onActiveFilterChange(LeaseStatusFilter.INACTIVE)
+        viewModel.onSortOrderChange(LeaseSortOrder.NAME_DESC)
+        viewModel.onActiveFilterChange(LeaseStatusFilter.ACTIVE)
+        viewModel.clearFilters()
+        assertFalse(viewModel.uiState.value.hasActiveFilters)
+        assertEquals(3, viewModel.uiState.value.leases.size)
+    }
+
+    @Test
+    fun `sin datos hasAnyData es falso`() = runTest {
+        val viewModel = viewModel(FakeLeaseRepository())
+
+        assertFalse(viewModel.uiState.value.hasAnyData)
+        assertTrue(viewModel.uiState.value.leases.isEmpty())
+    }
+
+    @Test
     fun `validar nombre y cantidad de periodos y crear plantilla`() = runTest {
         val repository = FakeLeaseRepository()
         val viewModel = viewModel(repository)
