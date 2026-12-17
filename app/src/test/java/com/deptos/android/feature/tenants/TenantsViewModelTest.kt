@@ -223,6 +223,62 @@ class TenantsViewModelTest {
     }
 
     @Test
+    fun `preview de renovacion calcula la nueva fecha de fin segun la plantilla`() = runTest {
+        val repository = FakeTenantRepository(
+            listOf(sampleTenant(localId = "t1", serverId = 21, endDate = "2026-12-31", leaseId = 3)),
+        )
+        val viewModel = viewModel(repository)
+        viewModel.openDetail("t1")
+
+        viewModel.requestRenew("t1")
+
+        val preview = viewModel.uiState.value.renewPreview
+        assertEquals("2026-12-31", preview?.currentEndDate)
+        assertEquals("2027-12-31", preview?.newEndDate)
+    }
+
+    @Test
+    fun `preview de terminacion refleja deposito y periodos futuros en vivo`() = runTest {
+        val tenant = sampleTenant(
+            localId = "t1",
+            serverId = 21,
+            beginDate = "2026-01-01",
+            endDate = "2026-12-31",
+            depositBalance = "1500000.00",
+            deposits = listOf(
+                SecurityDeposit(
+                    id = 1,
+                    kind = SecurityDepositKind.ENTRY,
+                    amount = "1500000.00",
+                    date = "2026-01-05",
+                    paymentType = PaymentType.TRANSFER,
+                ),
+            ),
+        )
+        val repository = FakeTenantRepository(listOf(tenant))
+        val viewModel = viewModel(repository)
+        viewModel.openDetail("t1")
+        viewModel.openTerminateDialog()
+
+        viewModel.onTerminationDateChange("2026-06-15")
+        viewModel.onTerminationRefundAmountChange("500000.00")
+
+        val preview = viewModel.uiState.value.terminationPreview
+        assertEquals(BigDecimal("1500000.00"), preview?.depositBalance)
+        assertEquals(BigDecimal("500000.00"), preview?.refundAmount)
+        assertEquals(BigDecimal("1000000.00"), preview?.resultingDepositBalance)
+        assertEquals(6, preview?.futurePeriods)
+
+        viewModel.fillFullDepositRefund()
+        val fullPreview = viewModel.uiState.value.terminationPreview
+        assertEquals(BigDecimal("1500000.00"), fullPreview?.refundAmount)
+        assertEquals(BigDecimal("0.00"), fullPreview?.resultingDepositBalance)
+
+        viewModel.onTerminationDateChange("fecha-invalida")
+        assertNull(viewModel.uiState.value.terminationPreview?.futurePeriods)
+    }
+
+    @Test
     fun `cancelar confirmacion de renovacion no llama al repositorio`() = runTest {
         val repository = FakeTenantRepository(listOf(sampleTenant(localId = "t1", serverId = 21)))
         val viewModel = viewModel(repository)

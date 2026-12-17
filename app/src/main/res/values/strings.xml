@@ -418,7 +418,7 @@
     <string name="rents_pick_period">Elegir período</string>
     <string name="rents_period_picker_title">Seleccionar año y mes</string>
     <string name="rents_period_apply">Aplicar</string>
-    <string name="rents_tenant_history_banner">Historial de alquileres del inquilino #%1$d</string>
+    <string name="rents_tenant_history_banner">Historial de alquileres de %1$s</string>
     <string name="rents_view_monthly">Ver mes</string>
     <string name="rents_summary_title">Resumen del período</string>
     <string name="rents_summary_total">Total a cobrar</string>
@@ -568,4 +568,26 @@
     <string name="tenant_error_contact_name">Ingresá un nombre para el contacto.</string>
     <string name="tenant_error_property_select">Elegí una propiedad válida.</string>
     <string name="tenant_error_date">Fecha inválida (AAAA-MM-DD).</string>
+    <string name="rents_quick_charge">Cobrar</string>
+    <string name="rents_tenant_history_banner_fallback">Historial de alquileres del inquilino</string>
+    <string name="rent_breakdown_show_full">Ver desglose completo</string>
+    <string name="rent_breakdown_show_compact">Ver desglose reducido</string>
+    <string name="rent_balance_origin">Saldo arrastrado de %1$s</string>
+    <string name="rent_view_previous_period">Ver período anterior</string>
+    <string name="rent_adjustments_preview_title">Impacto en el total</string>
+    <string name="rent_preview_total_current_label">Total actual</string>
+    <string name="rent_preview_total_new_label">Total con ajustes</string>
+    <string name="rent_preview_delta_label">Diferencia</string>
+    <string name="rent_preview_remaining_new_label">Pendiente resultante</string>
+    <string name="tenant_renew_preview_title">Vista previa de la renovación</string>
+    <string name="tenant_renew_current_end_label">Fin actual</string>
+    <string name="tenant_renew_new_end_label">Nueva fecha de fin</string>
+    <string name="tenant_renew_preview_unavailable">No se pudo calcular la nueva fecha de fin.</string>
+    <string name="tenant_terminate_preview_title">Vista previa de la terminación</string>
+    <string name="tenant_terminate_preview_deposit_balance">Saldo actual del depósito</string>
+    <string name="tenant_terminate_preview_refund">Devolución aplicada</string>
+    <string name="tenant_terminate_preview_deposit_after">Saldo resultante del depósito</string>
+    <string name="tenant_terminate_preview_future_periods">Períodos futuros a cerrar</string>
+    <string name="tenant_terminate_preview_invalid_date">Ingresá una fecha válida para ver los períodos futuros.</string>
+    <string name="tenant_terminate_preview_rent_note">El saldo final de alquileres se recalcula al confirmar.</string>
 </resources>

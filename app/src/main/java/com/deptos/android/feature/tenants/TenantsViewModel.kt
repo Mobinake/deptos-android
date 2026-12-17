@@ -9,6 +9,8 @@ import com.deptos.android.core.session.AuthGateway
 import com.deptos.android.core.session.SessionState
 import com.deptos.android.data.repository.DefaultTenantRepository
 import com.deptos.android.domain.model.Lease
+import com.deptos.android.domain.model.LeaseTimeRange
+import com.deptos.android.domain.model.MoneyFormat
 import com.deptos.android.domain.model.Organization
 import com.deptos.android.domain.model.PaymentType
 import com.deptos.android.domain.model.Permissions
@@ -35,6 +37,18 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
+
+data class TenantRenewPreview(
+    val currentEndDate: String,
+    val newEndDate: String,
+)
+
+data class TenantTerminationPreview(
+    val depositBalance: BigDecimal,
+    val refundAmount: BigDecimal,
+    val resultingDepositBalance: BigDecimal,
+    val futurePeriods: Int?,
+)
 
 data class TenantsUiState(
     val loading: Boolean = true,
@@ -78,7 +92,59 @@ data class TenantsUiState(
     val terminating: Boolean = false,
     val terminationResult: TenantTerminationResult? = null,
     val error: ApiFailure? = null,
-)
+) {
+    val renewPreview: TenantRenewPreview?
+        get() {
+            val tenant = detail ?: return null
+            val lease = leases.firstOrNull { it.serverId == tenant.leaseId } ?: return null
+            val currentEnd = parseLocalDate(tenant.endDate) ?: return null
+            return TenantRenewPreview(
+                currentEndDate = currentEnd.toString(),
+                newEndDate = extendEndDate(currentEnd, lease.numberOfTerms, lease.timeRange).toString(),
+            )
+        }
+
+    val terminationPreview: TenantTerminationPreview?
+        get() {
+            val tenant = detail ?: return null
+            val balance = MoneyFormat.parse(tenant.depositBalance).setScale(2, RoundingMode.HALF_UP)
+            val refund = terminationRefundAmount.trim().toBigDecimalOrNull()
+                ?.takeIf { it >= BigDecimal.ZERO }
+                ?.setScale(2, RoundingMode.HALF_UP)
+                ?: MoneyFormat.ZERO
+            val termination = parseLocalDate(terminationDate)
+            val end = parseLocalDate(tenant.endDate)
+            val futurePeriods = if (termination != null && end != null) {
+                countFuturePeriods(termination, end)
+            } else {
+                null
+            }
+            return TenantTerminationPreview(
+                depositBalance = balance,
+                refundAmount = refund,
+                resultingDepositBalance = balance.subtract(refund).setScale(2, RoundingMode.HALF_UP),
+                futurePeriods = futurePeriods,
+            )
+        }
+}
+
+private fun parseLocalDate(raw: String): LocalDate? =
+    runCatching { LocalDate.parse(raw.trim()) }.getOrNull()
+
+private fun extendEndDate(current: LocalDate, numberOfTerms: Int, timeRange: LeaseTimeRange): LocalDate =
+    when (timeRange) {
+        LeaseTimeRange.HOURS -> current.atStartOfDay().plusHours(numberOfTerms.toLong()).toLocalDate()
+        LeaseTimeRange.DAYS -> current.plusDays(numberOfTerms.toLong())
+        LeaseTimeRange.WEEKS -> current.plusWeeks(numberOfTerms.toLong())
+        LeaseTimeRange.MONTHS -> current.plusMonths(numberOfTerms.toLong())
+        LeaseTimeRange.YEARS -> current.plusYears(numberOfTerms.toLong())
+    }
+
+private fun countFuturePeriods(termination: LocalDate, end: LocalDate): Int {
+    val terminationMonth = termination.year * 12 + (termination.monthValue - 1)
+    val endMonth = end.year * 12 + (end.monthValue - 1)
+    return (endMonth - terminationMonth).coerceAtLeast(0)
+}
 
 @HiltViewModel
 class TenantsViewModel @Inject constructor(
