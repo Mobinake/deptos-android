@@ -18,6 +18,8 @@ interface LeaseRepository {
 
     suspend fun retryConflict(localId: String): Result<Unit>
 
+    suspend fun discardLocalChange(localId: String): Result<Unit>
+
     suspend fun pullDelta(): Result<Unit>
 
     suspend fun applyPull(

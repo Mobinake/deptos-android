@@ -1907,4 +1907,61 @@ class TenantRepositoryTest {
         repository.pullDelta().getOrThrow()
         assertEquals("vacant", database.propertyDao().byServerId(9)?.status)
     }
+
+    @Test
+    fun `descartar conflicto de inquilino restaura el grafo remoto y limpia la cola`() = runBlocking {
+        seedTenant(localId = "local-21", serverId = 21, name = "Local")
+        repository.update(
+            "local-21",
+            TenantDraft(
+                leaseId = 3,
+                name = "Cambio local",
+                beginDate = "2026-01-01",
+                endDate = "2026-12-31",
+                properties = listOf(TenantPropertyDraft(propertyId = 5, rent = "9999.00")),
+            ),
+        ).getOrThrow()
+        database.tenantDao().upsert(
+            database.tenantDao().byLocalId("local-21")!!.copy(syncStatus = SyncStatus.FAILED_CONFLICT.wire),
+        )
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = tenantJson(id = 21, name = "Version servidor"),
+            ),
+        )
+
+        repository.discardLocalChange("local-21").getOrThrow()
+
+        val request = server.takeRequest()
+        assertEquals("GET", request.method)
+        assertEquals("/api/v1/tenants/21", request.target)
+        val stored = database.tenantDao().fullByLocalId("local-21")
+        assertNotNull(stored)
+        assertEquals("Version servidor", stored?.tenant?.name)
+        assertEquals(SyncStatus.SYNCED.wire, stored?.tenant?.syncStatus)
+        assertEquals(1, stored?.contacts?.size)
+        assertEquals(5, stored?.properties?.single()?.propertyId)
+        assertTrue(database.pendingSyncOpDao().allFifo().isEmpty())
+    }
+
+    @Test
+    fun `descartar un alta local de inquilino elimina la fila sin llamar al servidor`() = runBlocking {
+        val created = repository.create(
+            TenantDraft(
+                leaseId = 3,
+                name = "Solo local",
+                beginDate = "2026-01-01",
+                endDate = "2026-12-31",
+                properties = listOf(TenantPropertyDraft(propertyId = 5, rent = "1000.00")),
+            ),
+        ).getOrThrow()
+
+        repository.discardLocalChange(created.localId).getOrThrow()
+
+        assertNull(database.tenantDao().byLocalId(created.localId))
+        assertTrue(database.pendingSyncOpDao().allFifo().isEmpty())
+        assertEquals(0, server.requestCount)
+    }
 }

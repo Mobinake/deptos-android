@@ -6,10 +6,12 @@ import androidx.lifecycle.viewModelScope
 import com.deptos.android.core.network.ApiFailure
 import com.deptos.android.core.session.AuthGateway
 import com.deptos.android.core.session.SessionState
+import com.deptos.android.domain.model.Organization
 import com.deptos.android.domain.model.Permissions
 import com.deptos.android.domain.model.Property
 import com.deptos.android.domain.model.PropertyKind
 import com.deptos.android.domain.repository.PropertyRepository
+import com.deptos.android.domain.repository.RealmRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.Locale
 import javax.inject.Inject
@@ -65,6 +67,9 @@ data class PropertiesUiState(
     val detailLocalId: String? = null,
     val detail: Property? = null,
     val deleting: Boolean = false,
+    val saved: Boolean = false,
+    val deleted: Boolean = false,
+    val currencySymbol: String = Organization.DEFAULT_CURRENCY_SYMBOL,
     val error: ApiFailure? = null,
 ) {
     val hasActiveFilters: Boolean
@@ -74,6 +79,7 @@ data class PropertiesUiState(
 @HiltViewModel
 class PropertiesViewModel @Inject constructor(
     private val repository: PropertyRepository,
+    private val realmRepository: RealmRepository,
     private val auth: AuthGateway,
     private val savedStateHandle: SavedStateHandle,
     private val json: Json,
@@ -102,6 +108,13 @@ class PropertiesViewModel @Inject constructor(
         observeList()
         observeHasData()
         openRouteDetail()
+        viewModelScope.launch {
+            realmRepository.observe().collect { org ->
+                val symbol = org?.currencySymbol?.takeIf { it.isNotBlank() }
+                    ?: Organization.DEFAULT_CURRENCY_SYMBOL
+                _uiState.update { it.copy(currencySymbol = symbol) }
+            }
+        }
     }
 
     fun onQueryChange(value: String) {
@@ -260,6 +273,7 @@ class PropertiesViewModel @Inject constructor(
                     _uiState.update { state ->
                         state.copy(
                             saving = false,
+                            saved = true,
                             formVisible = false,
                             editingLocalId = null,
                             form = PropertyForm(),
@@ -311,6 +325,7 @@ class PropertiesViewModel @Inject constructor(
                     _uiState.update { state ->
                         state.copy(
                             deleting = false,
+                            deleted = true,
                             detailLocalId = null,
                             detail = null,
                             error = null,
@@ -331,6 +346,24 @@ class PropertiesViewModel @Inject constructor(
                     _uiState.update { it.copy(error = failure as? ApiFailure) }
                 }
         }
+    }
+
+    fun discardLocalChange(localId: String) {
+        if (!_uiState.value.canWrite) return
+        viewModelScope.launch {
+            repository.discardLocalChange(localId)
+                .onFailure { failure ->
+                    _uiState.update { it.copy(error = failure as? ApiFailure) }
+                }
+        }
+    }
+
+    fun consumeSaved() {
+        _uiState.update { it.copy(saved = false) }
+    }
+
+    fun consumeDeleted() {
+        _uiState.update { it.copy(deleted = false) }
     }
 
     fun clearError() {

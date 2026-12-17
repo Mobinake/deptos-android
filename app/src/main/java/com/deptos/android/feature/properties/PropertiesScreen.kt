@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.deptos.android.R
+import com.deptos.android.domain.model.MoneyFormat
 import com.deptos.android.domain.model.Property
 import com.deptos.android.domain.model.PropertyKind
 import com.deptos.android.domain.model.SyncStatus
@@ -58,6 +59,7 @@ import com.deptos.android.ui.CollapsibleSection
 import com.deptos.android.ui.ContactAction
 import com.deptos.android.ui.ContactActionsRow
 import com.deptos.android.ui.FormErrorScroller
+import com.deptos.android.ui.LocalAppSnackbar
 import com.deptos.android.ui.SyncStatusBadge
 import com.deptos.android.ui.copyActions
 import com.deptos.android.ui.label
@@ -67,6 +69,21 @@ import com.deptos.android.ui.phoneActions
 @Composable
 fun PropertiesScreen(viewModel: PropertiesViewModel = hiltViewModel()) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val snackbar = LocalAppSnackbar.current
+    val savedMessage = stringResource(R.string.property_saved)
+    val deletedMessage = stringResource(R.string.property_deleted)
+    LaunchedEffect(state.saved) {
+        if (state.saved) {
+            snackbar?.showSnackbar(savedMessage)
+            viewModel.consumeSaved()
+        }
+    }
+    LaunchedEffect(state.deleted) {
+        if (state.deleted) {
+            snackbar?.showSnackbar(deletedMessage)
+            viewModel.consumeDeleted()
+        }
+    }
     when {
         state.formVisible -> {
             PropertyFormScreen(
@@ -85,6 +102,7 @@ fun PropertiesScreen(viewModel: PropertiesViewModel = hiltViewModel()) {
                 onEdit = viewModel::openEditForm,
                 onDelete = viewModel::deleteProperty,
                 onRetry = viewModel::retryConflict,
+                onDiscard = viewModel::discardLocalChange,
                 onClearError = viewModel::clearError,
             )
         }
@@ -98,6 +116,7 @@ fun PropertiesScreen(viewModel: PropertiesViewModel = hiltViewModel()) {
             onCreate = viewModel::openCreateForm,
             onOpen = viewModel::openDetail,
             onRetry = viewModel::retryConflict,
+            onDiscard = viewModel::discardLocalChange,
             onClearError = viewModel::clearError,
         )
     }
@@ -115,6 +134,7 @@ private fun PropertyListScreen(
     onCreate: () -> Unit,
     onOpen: (String) -> Unit,
     onRetry: (String) -> Unit,
+    onDiscard: (String) -> Unit,
     onClearError: () -> Unit,
 ) {
     Column(
@@ -230,9 +250,11 @@ private fun PropertyListScreen(
                 items(state.properties, key = { it.localId }) { property ->
                     PropertyCard(
                         property = property,
+                        currencySymbol = state.currencySymbol,
                         canWrite = state.canWrite,
                         onClick = { onOpen(property.localId) },
                         onRetry = { onRetry(property.localId) },
+                        onDiscard = { onDiscard(property.localId) },
                     )
                 }
             }
@@ -243,9 +265,11 @@ private fun PropertyListScreen(
 @Composable
 private fun PropertyCard(
     property: Property,
+    currencySymbol: String,
     canWrite: Boolean,
     onClick: () -> Unit,
     onRetry: () -> Unit,
+    onDiscard: () -> Unit,
 ) {
     Card(modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
         Column(
@@ -262,18 +286,21 @@ private fun PropertyCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            val priceText = property.price?.let { "$it" } ?: "—"
+            val priceText = property.price
+                ?.takeIf { it.isNotBlank() }
+                ?.let { MoneyFormat.format(MoneyFormat.parse(it), currencySymbol) }
+                ?: "—"
             Text(
                 text = "$priceText · ${propertyStatusLabel(property.status)}",
                 style = MaterialTheme.typography.bodySmall,
             )
             if (property.syncStatus != SyncStatus.SYNCED) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    SyncStatusBadge(property.syncStatus)
-                    if (property.syncStatus == SyncStatus.FAILED_CONFLICT && canWrite) {
-                        TextButton(onClick = onRetry) { Text(stringResource(R.string.sync_retry)) }
-                    }
-                }
+                SyncStatusBadge(
+                    status = property.syncStatus,
+                    canWrite = canWrite,
+                    onRetry = onRetry,
+                    onDiscard = onDiscard,
+                )
             }
         }
     }
@@ -575,6 +602,7 @@ private fun PropertyDetailScreen(
     onEdit: (Property) -> Unit,
     onDelete: (String) -> Unit,
     onRetry: (String) -> Unit,
+    onDiscard: (String) -> Unit,
     onClearError: () -> Unit,
 ) {
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
@@ -614,7 +642,13 @@ private fun PropertyDetailScreen(
             DetailRow(stringResource(R.string.property_kind), property.type.label())
             DetailRow(stringResource(R.string.property_description), property.description.orEmpty())
             DetailRow(stringResource(R.string.property_surface), property.surface.orEmpty())
-            DetailRow(stringResource(R.string.property_price), property.price.orEmpty())
+            DetailRow(
+                stringResource(R.string.property_price),
+                property.price
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { MoneyFormat.format(MoneyFormat.parse(it), state.currencySymbol) }
+                    .orEmpty(),
+            )
             DetailRow(
                 stringResource(R.string.property_phone),
                 property.phone.orEmpty(),
@@ -635,12 +669,20 @@ private fun PropertyDetailScreen(
                 stringResource(R.string.property_status),
                 propertyStatusLabel(property.status),
             )
-            SyncStatusBadge(property.syncStatus)
-            if (property.syncStatus == SyncStatus.FAILED_CONFLICT && state.canWrite) {
-                Button(onClick = { onRetry(property.localId) }) {
-                    Text(stringResource(R.string.sync_retry))
-                }
-            }
+            SyncStatusBadge(
+                status = property.syncStatus,
+                canWrite = state.canWrite,
+                onRetry = if (state.canWrite) {
+                    { onRetry(property.localId) }
+                } else {
+                    null
+                },
+                onDiscard = if (state.canWrite) {
+                    { onDiscard(property.localId) }
+                } else {
+                    null
+                },
+            )
             if (state.canWrite) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { onEdit(property) }) {

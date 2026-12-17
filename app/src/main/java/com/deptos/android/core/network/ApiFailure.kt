@@ -17,18 +17,18 @@ sealed class ApiFailure(message: String? = null, cause: Throwable? = null) : Exc
 
     class LockedOut(val retryAfterSeconds: Int?) : ApiFailure("Cuenta bloqueada por intentos fallidos")
 
-    class Unauthorized(detail: String = "Sesión vencida") : ApiFailure(detail)
+    class Unauthorized(detail: String = "Sesión vencida", val code: String? = null) : ApiFailure(detail)
 
-    class Forbidden(val detail: String? = null) : ApiFailure(detail ?: "Permiso insuficiente")
+    class Forbidden(val detail: String? = null, val code: String? = null) : ApiFailure(detail ?: "Permiso insuficiente")
 
     class Conflict(val detail: String? = null, val code: String? = null, val field: String? = null) :
         ApiFailure(detail ?: "Conflicto de datos")
 
-    class NotFound(val detail: String? = null) : ApiFailure(detail ?: "Recurso inexistente")
+    class NotFound(val detail: String? = null, val code: String? = null) : ApiFailure(detail ?: "Recurso inexistente")
 
     class Validation(val detail: String? = null, val code: String? = null) : ApiFailure(detail ?: "Datos inválidos")
 
-    class BadRequest(val detail: String? = null) : ApiFailure(detail ?: "Solicitud inválida")
+    class BadRequest(val detail: String? = null, val code: String? = null) : ApiFailure(detail ?: "Solicitud inválida")
 
     class Server(val statusCode: Int, val detail: String? = null) : ApiFailure(detail ?: "Error $statusCode")
 
@@ -53,10 +53,10 @@ private fun fromHttp(error: HttpException): ApiFailure {
     val payload = body?.let(::parseError)
     val detail = payload?.message
     return when (error.code()) {
-        400 -> ApiFailure.BadRequest(detail)
-        401 -> ApiFailure.Unauthorized()
-        403 -> ApiFailure.Forbidden(detail)
-        404 -> ApiFailure.NotFound(detail)
+        400 -> ApiFailure.BadRequest(detail, payload?.code)
+        401 -> ApiFailure.Unauthorized(code = payload?.code)
+        403 -> ApiFailure.Forbidden(detail, payload?.code)
+        404 -> ApiFailure.NotFound(detail, payload?.code)
         409 -> ApiFailure.Conflict(detail, payload?.code, parseField(body))
         422 -> ApiFailure.Validation(detail, payload?.code)
         429 -> ApiFailure.LockedOut(error.response()?.headers()?.get("Retry-After")?.toIntOrNull())

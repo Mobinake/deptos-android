@@ -190,6 +190,23 @@ class DefaultPropertyRepository @Inject constructor(
         syncTrigger.requestSync()
     }
 
+    override suspend fun discardLocalChange(localId: String): Result<Unit> = localCall {
+        val existing = dao.byLocalId(localId) ?: failNotFound()
+        val serverId = existing.serverId
+        if (serverId == null) {
+            db.withTransaction {
+                opDao.deleteForLocal(localId)
+                dao.deleteByLocalId(localId)
+            }
+            return@localCall
+        }
+        val remote = api.getProperty(serverId)
+        db.withTransaction {
+            opDao.deleteForLocal(localId)
+            dao.upsert(remote.toEntity(localId = localId, syncStatus = SyncStatus.SYNCED))
+        }
+    }
+
     override suspend fun pullDelta(): Result<Unit> = localCall {
         val sessionId = sessionTokens.sessionId
         val generation = syncState.generation()
