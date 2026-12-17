@@ -2,6 +2,7 @@ package com.deptos.android.data.repository
 
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import com.deptos.android.core.files.DocumentFileTooLargeException
 import com.deptos.android.core.files.DocumentFiles
 import com.deptos.android.core.network.ApiFailure
@@ -19,6 +20,7 @@ import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.JsonObject
@@ -29,6 +31,7 @@ import okhttp3.MultipartBody
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import kotlinx.coroutines.withContext
 
 @Singleton
 class DefaultDocumentRepository @Inject constructor(
@@ -88,22 +91,25 @@ class DefaultDocumentRepository @Inject constructor(
         tenantId: Int?,
         expiryDate: String?,
     ): Result<Document> {
-        val display = DocumentFiles.displayName(context, uri, name.trim().ifBlank { "documento" })
-        val candidate = name.trim().ifBlank { display }
-        val resolvedName = if (DocumentFiles.extensionOf(candidate).isBlank()) display else candidate
-        val extension = DocumentFiles.extensionOf(resolvedName)
-        if (!DocumentFiles.isAllowedExtension(extension)) {
-            return Result.failure(ApiFailure.Validation("Tipo de archivo no permitido."))
-        }
         val localFile = try {
-            DocumentFiles.copyUriToDocuments(context, uri, resolvedName)
+            withContext(Dispatchers.IO) {
+                val display = DocumentFiles.displayName(context, uri, name.trim().ifBlank { "documento" })
+                val candidate = name.trim().ifBlank { display }
+                val resolvedName = if (DocumentFiles.extensionOf(candidate).isBlank()) display else candidate
+                val extension = DocumentFiles.extensionOf(resolvedName)
+                if (!DocumentFiles.isAllowedExtension(extension)) {
+                    throw IllegalArgumentException("Tipo de archivo no permitido.")
+                }
+                DocumentFiles.copyUriToDocuments(context, uri, resolvedName)
+            }
         } catch (error: DocumentFileTooLargeException) {
             return Result.failure(ApiFailure.Validation("El archivo supera el límite de 25 MB."))
         } catch (error: IllegalArgumentException) {
             return Result.failure(ApiFailure.Validation(error.message ?: "Tipo de archivo no permitido."))
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: IOException) {
+        } catch (error: IOException) {
+            Log.w(TAG, "No se pudo leer el archivo seleccionado", error)
             return Result.failure(ApiFailure.Server(0, "No se pudo leer el archivo seleccionado."))
         }
         return apiCall {
@@ -156,26 +162,30 @@ class DefaultDocumentRepository @Inject constructor(
             return Result.failure(error.toApiFailure())
         }
         return try {
-            val dir = DocumentFiles.documentsDir(context)
-            val target = localFile(document)
-            val temp = File(dir, "${target.name}${DocumentFiles.TEMP_SUFFIX}")
-            try {
-                body.use { responseBody ->
-                    temp.outputStream().use { output -> responseBody.byteStream().copyTo(output) }
-                }
-                if (!temp.renameTo(target)) {
-                    temp.copyTo(target, overwrite = true)
+            val target = withContext(Dispatchers.IO) {
+                val dir = DocumentFiles.documentsDir(context)
+                val file = localFile(document)
+                val temp = File(dir, "${file.name}${DocumentFiles.TEMP_SUFFIX}")
+                try {
+                    body.use { responseBody ->
+                        temp.outputStream().use { output -> responseBody.byteStream().copyTo(output) }
+                    }
+                    if (!temp.renameTo(file)) {
+                        temp.copyTo(file, overwrite = true)
+                        temp.delete()
+                    }
+                } catch (error: Throwable) {
                     temp.delete()
+                    throw error
                 }
-            } catch (error: Throwable) {
-                temp.delete()
-                throw error
+                file
             }
             Result.success(target)
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Throwable) {
-            Result.failure(ApiFailure.Server(0, "No se pudo guardar el documento en el dispositivo."))
+        } catch (error: Throwable) {
+            Log.w(TAG, "No se pudo guardar el documento en el dispositivo", error)
+            Result.failure(ApiFailure.Server(0, SAVE_ERROR_MESSAGE))
         }
     }
 
@@ -213,6 +223,8 @@ class DefaultDocumentRepository @Inject constructor(
     }
 
     private companion object {
+        const val TAG = "DefaultDocumentRepository"
+        const val SAVE_ERROR_MESSAGE = "No se pudo guardar el documento en el dispositivo."
         const val PAGE_SIZE = 200
         const val MAX_ITEMS = 1000
         val TEXT_PLAIN = "text/plain; charset=utf-8".toMediaType()

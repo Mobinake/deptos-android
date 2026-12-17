@@ -58,8 +58,13 @@ object DocumentFiles {
         return cleaned.takeIf { it.isNotBlank() } ?: fallback
     }
 
+    /**
+     * Solo resuelve la ruta final: no crea directorios para poder llamarse desde Main
+     * (p.ej. `localFile` en ViewModels). La creación ocurre en las operaciones de escritura
+     * dentro de `Dispatchers.IO`.
+     */
     fun targetFile(context: Context, name: String): File =
-        File(documentsDir(context), safeFileName(name))
+        File(File(context.filesDir, DOCUMENTS_DIR), safeFileName(name))
 
     fun localFile(context: Context, name: String): File = targetFile(context, name)
 

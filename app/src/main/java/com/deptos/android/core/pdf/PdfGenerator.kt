@@ -20,6 +20,9 @@ import java.io.File
 import java.io.OutputStream
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 interface PdfDocumentWriter {
     fun write(output: OutputStream, blocks: List<PdfBlock>, pageWidth: Int, pageHeight: Int)
@@ -155,27 +158,33 @@ class PdfGenerator @Inject constructor(
         "${PdfKind.CONTRACT_SUMMARY.slug}-${tenant.serverId ?: tenant.localId}.pdf"
     }
 
-    private fun generate(kind: PdfKind, blocks: List<PdfBlock>, name: () -> String): Result<File> = try {
-        val dir = pdfsDir(context)
-        val fileName = safePdfName(name())
-        val target = File(dir, fileName)
-        val temp = File(dir, "$fileName${PdfExportFiles.TEMP_SUFFIX}")
+    private suspend fun generate(kind: PdfKind, blocks: List<PdfBlock>, name: () -> String): Result<File> =
         try {
-            temp.outputStream().use { output ->
-                writer.write(output, blocks, PdfExportFiles.PAGE_WIDTH, PdfExportFiles.PAGE_HEIGHT)
+            val target = withContext(Dispatchers.IO) {
+                val dir = pdfsDir(context)
+                val fileName = safePdfName(name())
+                val file = File(dir, fileName)
+                val temp = File(dir, "$fileName${PdfExportFiles.TEMP_SUFFIX}")
+                try {
+                    temp.outputStream().use { output ->
+                        writer.write(output, blocks, PdfExportFiles.PAGE_WIDTH, PdfExportFiles.PAGE_HEIGHT)
+                    }
+                    if (!temp.renameTo(file)) {
+                        temp.copyTo(file, overwrite = true)
+                        temp.delete()
+                    }
+                } catch (error: Throwable) {
+                    temp.delete()
+                    throw error
+                }
+                file
             }
-            if (!temp.renameTo(target)) {
-                temp.copyTo(target, overwrite = true)
-                temp.delete()
-            }
+            Result.success(target)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (error: Throwable) {
-            temp.delete()
-            throw error
+            Result.failure(error)
         }
-        Result.success(target)
-    } catch (error: Throwable) {
-        Result.failure(error)
-    }
 
     private fun safePdfName(raw: String): String {
         val cleaned = raw.filter { it.isLetterOrDigit() || it == '.' || it == '_' || it == '-' }
