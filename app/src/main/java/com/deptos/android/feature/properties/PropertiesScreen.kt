@@ -55,10 +55,14 @@ import com.deptos.android.domain.model.Property
 import com.deptos.android.domain.model.PropertyKind
 import com.deptos.android.domain.model.SyncStatus
 import com.deptos.android.ui.CollapsibleSection
+import com.deptos.android.ui.ContactAction
+import com.deptos.android.ui.ContactActionsRow
 import com.deptos.android.ui.FormErrorScroller
 import com.deptos.android.ui.SyncStatusBadge
+import com.deptos.android.ui.copyActions
 import com.deptos.android.ui.label
 import com.deptos.android.ui.messageText
+import com.deptos.android.ui.phoneActions
 
 @Composable
 fun PropertiesScreen(viewModel: PropertiesViewModel = hiltViewModel()) {
@@ -611,8 +615,16 @@ private fun PropertyDetailScreen(
             DetailRow(stringResource(R.string.property_description), property.description.orEmpty())
             DetailRow(stringResource(R.string.property_surface), property.surface.orEmpty())
             DetailRow(stringResource(R.string.property_price), property.price.orEmpty())
-            DetailRow(stringResource(R.string.property_phone), property.phone.orEmpty())
-            DetailRow(stringResource(R.string.property_digicode), property.digicode.orEmpty())
+            DetailRow(
+                stringResource(R.string.property_phone),
+                property.phone.orEmpty(),
+                actions = phoneActions(property.phone.orEmpty()),
+            )
+            DetailRow(
+                stringResource(R.string.property_digicode),
+                property.digicode.orEmpty(),
+                actions = copyActions(property.digicode.orEmpty()),
+            )
             DetailRow(stringResource(R.string.property_street1), property.street1.orEmpty())
             DetailRow(stringResource(R.string.property_street2), property.street2.orEmpty())
             DetailRow(stringResource(R.string.property_zip), property.zipCode.orEmpty())
@@ -672,7 +684,11 @@ private fun PropertyDetailScreen(
 }
 
 @Composable
-private fun DetailRow(label: String, value: String) {
+private fun DetailRow(
+    label: String,
+    value: String,
+    actions: List<ContactAction> = emptyList(),
+) {
     if (value.isBlank()) return
     Column {
         Text(
@@ -681,6 +697,7 @@ private fun DetailRow(label: String, value: String) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(text = value, style = MaterialTheme.typography.bodyMedium)
+        ContactActionsRow(actions = actions, value = value)
     }
 }
 

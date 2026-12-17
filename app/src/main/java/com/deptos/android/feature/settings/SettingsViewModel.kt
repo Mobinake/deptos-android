@@ -11,6 +11,7 @@ import com.deptos.android.core.session.SessionState
 import com.deptos.android.domain.model.Organization
 import com.deptos.android.domain.model.Permissions
 import com.deptos.android.domain.model.UserAccount
+import com.deptos.android.domain.repository.DashboardRepository
 import com.deptos.android.domain.repository.EmailRepository
 import com.deptos.android.domain.repository.RealmRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -44,6 +45,8 @@ data class SettingsUiState(
     val serverUrlEditable: Boolean = BuildConfig.DEBUG,
     val serverUrlError: String? = null,
     val serverUrlSaved: Boolean = false,
+    val pendingOps: Int = 0,
+    val logoutConfirmVisible: Boolean = false,
 )
 
 @HiltViewModel
@@ -53,6 +56,7 @@ class SettingsViewModel @Inject constructor(
     private val emailRepository: EmailRepository,
     private val serverUrlStore: ServerUrlStorage,
     private val savedStateHandle: SavedStateHandle,
+    private val dashboardRepository: DashboardRepository,
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(
         SettingsUiState(
@@ -76,6 +80,11 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             realmRepository.observe().collect { organization ->
                 _uiState.update { it.copy(organization = organization) }
+            }
+        }
+        viewModelScope.launch {
+            dashboardRepository.observePendingOps().collect { count ->
+                _uiState.update { it.copy(pendingOps = count) }
             }
         }
         refreshOrganization()
@@ -180,6 +189,19 @@ class SettingsViewModel @Inject constructor(
                     }
                 }
         }
+    }
+
+    fun requestLogout() {
+        _uiState.update { it.copy(logoutConfirmVisible = true) }
+    }
+
+    fun cancelLogout() {
+        _uiState.update { it.copy(logoutConfirmVisible = false) }
+    }
+
+    fun confirmLogout() {
+        _uiState.update { it.copy(logoutConfirmVisible = false) }
+        logout()
     }
 
     fun logout() {

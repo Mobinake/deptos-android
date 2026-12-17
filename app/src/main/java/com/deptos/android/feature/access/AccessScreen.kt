@@ -10,7 +10,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -47,7 +50,9 @@ fun AccessScreen(viewModel: AccessViewModel = hiltViewModel()) {
         onLastnameChange = viewModel::onLastnameChange,
         onPasswordChange = viewModel::onPasswordChange,
         onAdd = viewModel::addMember,
-        onRemove = viewModel::removeMember,
+        onRequestRemove = viewModel::requestRemoveMember,
+        onConfirmRemove = viewModel::confirmRemoveMember,
+        onCancelRemove = viewModel::cancelRemoveMember,
         onRetry = viewModel::load,
     )
 }
@@ -60,7 +65,9 @@ fun AccessContent(
     onLastnameChange: (String) -> Unit,
     onPasswordChange: (String) -> Unit,
     onAdd: () -> Unit,
-    onRemove: (Int) -> Unit,
+    onRequestRemove: (Int) -> Unit,
+    onConfirmRemove: () -> Unit,
+    onCancelRemove: () -> Unit,
     onRetry: () -> Unit,
 ) {
     Column(
@@ -81,6 +88,22 @@ fun AccessContent(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+
+        if (state.added) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+            ) {
+                Text(
+                    text = stringResource(R.string.members_added),
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(12.dp),
+                )
+            }
+        }
 
         if (state.loading) {
             val loadingDescription = stringResource(R.string.loading_content_description)
@@ -130,7 +153,7 @@ fun AccessContent(
                 }
                 if (state.canManage && member.role != RealmRole.OWNER) {
                     TextButton(
-                        onClick = { onRemove(member.id) },
+                        onClick = { onRequestRemove(member.id) },
                         enabled = state.removingId == null,
                     ) {
                         Text(stringResource(R.string.members_remove))
@@ -213,5 +236,32 @@ fun AccessContent(
         Button(onClick = onAdd, enabled = !state.adding, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.members_add_submit))
         }
+    }
+    if (state.pendingRemoveId != null) {
+        val pendingMember = state.members.firstOrNull { it.id == state.pendingRemoveId }
+        val pendingName = pendingMember?.fullName?.takeIf { it.isNotBlank() } ?: pendingMember?.email.orEmpty()
+        AlertDialog(
+            onDismissRequest = onCancelRemove,
+            title = { Text(stringResource(R.string.members_remove_confirm_title)) },
+            text = {
+                Text(
+                    if (pendingName.isNotBlank()) {
+                        stringResource(R.string.members_remove_confirm, pendingName)
+                    } else {
+                        stringResource(R.string.members_remove_confirm_generic)
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = onConfirmRemove) {
+                    Text(stringResource(R.string.members_remove_confirm_button))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onCancelRemove) {
+                    Text(stringResource(R.string.members_remove_cancel))
+                }
+            },
+        )
     }
 }
