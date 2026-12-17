@@ -5,6 +5,8 @@ import com.deptos.android.domain.model.Tenant
 import com.deptos.android.domain.model.TenantContactDraft
 import com.deptos.android.domain.model.TenantDraft
 import com.deptos.android.domain.model.TenantPropertyDraft
+import java.math.BigDecimal
+import java.time.LocalDate
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -154,3 +156,67 @@ fun TenantForm.toDraft(): TenantDraft = TenantDraft(
         )
     },
 )
+
+fun TenantForm.withCompany(value: Boolean): TenantForm = if (value) {
+    copy(isCompany = true)
+} else {
+    copy(
+        isCompany = false,
+        company = "",
+        manager = "",
+        legalForm = "",
+        taxId = "",
+        capital = "",
+    )
+}
+
+fun TenantForm.withVat(value: Boolean): TenantForm = if (value) {
+    copy(isVat = true)
+} else {
+    copy(isVat = false, vatRatio = "0")
+}
+
+fun TenantForm.contactNameErrorIndices(): Set<Int> = contacts.mapIndexedNotNull { index, contact ->
+    if (contact.hasNameError()) index else null
+}.toSet()
+
+fun TenantForm.propertyIdErrorIndices(): Set<Int> = properties.mapIndexedNotNull { index, property ->
+    if (property.hasIdError()) index else null
+}.toSet()
+
+fun TenantForm.propertyRentErrorIndices(): Set<Int> = properties.mapIndexedNotNull { index, property ->
+    if (property.hasRentError()) index else null
+}.toSet()
+
+fun TenantContactForm.hasNameError(): Boolean = name.isBlank()
+
+fun TenantPropertyForm.hasIdError(): Boolean = propertyId.trim().toIntOrNull()?.let { it > 0 } != true
+
+fun TenantPropertyForm.hasRentValueError(): Boolean = !rent.isValidTenantAmount()
+
+fun TenantPropertyForm.hasEntryDateError(): Boolean = !entryDate.isValidTenantDate()
+
+fun TenantPropertyForm.hasExitDateError(): Boolean = !exitDate.isValidTenantDate()
+
+fun TenantPropertyForm.hasRentError(): Boolean =
+    hasRentValueError() ||
+        hasEntryDateError() ||
+        hasExitDateError() ||
+        expenses.any { it.hasAmountError() || it.hasBeginDateError() || it.hasEndDateError() }
+
+fun ExpenseForm.hasAmountError(): Boolean = !amount.isValidTenantAmount()
+
+fun ExpenseForm.hasBeginDateError(): Boolean = !beginDate.isValidTenantDate()
+
+fun ExpenseForm.hasEndDateError(): Boolean = !endDate.isValidTenantDate()
+
+private val TENANT_DATE_REGEX = Regex("^\\d{4}-\\d{2}-\\d{2}$")
+
+private fun String.isValidTenantDate(): Boolean {
+    val value = trim()
+    if (value.isEmpty()) return true
+    return TENANT_DATE_REGEX.matches(value) && runCatching { LocalDate.parse(value) }.isSuccess
+}
+
+private fun String.isValidTenantAmount(): Boolean =
+    trim().ifEmpty { "0" }.toBigDecimalOrNull()?.let { it >= BigDecimal.ZERO } == true

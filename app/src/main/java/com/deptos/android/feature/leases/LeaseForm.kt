@@ -32,3 +32,17 @@ fun LeaseForm.toDraft(): LeaseDraft = LeaseDraft(
     active = active,
     autoRenew = autoRenew,
 )
+
+enum class LeaseFormField {
+    NAME,
+    NUMBER_OF_TERMS,
+}
+
+fun LeaseForm.firstErrorField(
+    nameError: Boolean,
+    termsError: Boolean,
+): LeaseFormField? = when {
+    nameError -> LeaseFormField.NAME
+    termsError -> LeaseFormField.NUMBER_OF_TERMS
+    else -> null
+}
