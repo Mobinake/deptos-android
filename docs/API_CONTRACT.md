@@ -11,6 +11,7 @@ Especificación del contrato HTTP JSON entre el cliente Android (`app/`) y el ba
 - **Prefijo base:** `/api/v1` (salvo `/health` en raíz).
 - **Formato:** JSON UTF-8 (`Content-Type: application/json`), fechas/horas en **ISO-8601 UTC** (`2026-12-15T18:00:00Z`) o fecha civil `YYYY-MM-DD` según corresponda.
 - **Montos monetarios:** serializados como string decimal exacto (ej. `"1500000.00"` o `"1500000"` según moneda) validados y operados en el servidor con `decimal.Decimal` (nunca `float` binario).
+- **Porcentajes (`vat_ratio`):** expresados en escala porcentual `0` a `100` como string decimal (ej. `"10.00"` para 10% de IVA, `"21.00"` para 21%). El servidor divide `vat_ratio / 100` al calcular el impuesto; nunca enviar fracciones decimales como `"0.10"` para representar 10%.
 - **Períodos (`term`):** entero `YYYYMMDDHH` compatible con `deptos` (ej. `2026120100` para diciembre 2026 mensual).
 - **Autenticación:** `Authorization: Bearer <access_token>` (JWT HS256). Refresh mediante token rotativo en `POST /api/v1/auth/refresh`.
 - **Paginación:** `?limit=50&offset=0` → `{ "items": [...], "total": N, "limit": 50, "offset": 0 }`.
@@ -94,7 +95,7 @@ Códigos HTTP esperados:
 | Método | Ruta | Permiso | Descripción |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/v1/tenants` | `tenant.view` | Listado paginado con `?q=`, `?status=active\|terminated`, `?updated_since=`. |
-| `POST` | `/api/v1/tenants` | `tenant.write` | Crea inquilino + contactos + propiedades asignadas + genera grilla inicial de `rents` en transacción. |
+| `POST` | `/api/v1/tenants` | `tenant.write` | Crea inquilino + contactos + propiedades asignadas + genera grilla inicial de `rents` en transacción (`vat_ratio` en escala porcentual `0–100`, ej. `"10.00"`). |
 | `GET` | `/api/v1/tenants/{id}` | `tenant.view` | Ficha completa (contactos, propiedades, depósito, resumen de alquileres). |
 | `PATCH` | `/api/v1/tenants/{id}` | `tenant.write` | Actualiza datos, contactos o propiedades y recalcula períodos afectados. |
 | `DELETE` | `/api/v1/tenants/{id}` | `tenant.write` | Elimina inquilino sin pagos cerrados o según regla de integridad (`409` si tiene historial bloqueante). |

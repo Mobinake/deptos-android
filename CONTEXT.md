@@ -29,7 +29,7 @@ Glosario canónico compartido entre el backend (`server/`) y el cliente Android 
   - Datos personales / societarios: `name`, `is_company`, `company`, `manager`, `legal_form`, `tax_id` (equivalente a `siret`/`rcs`), `capital`, dirección, `contacts` (`TenantContact`: `name`, `email`, `phone1`, `phone2`).
   - Datos contractuales: `reference`, `lease_id`, `begin_date`, `end_date`, `termination_date`, `last_renewed_at`, `renewal_count`.
   - Propiedades asignadas (`TenantProperty`): `property_id`, `rent` (renta acordada), `expenses` (`title`, `amount`, `begin_date`, `end_date`), `entry_date`, `exit_date`.
-  - Facturación e impuestos: `is_vat`, `vat_ratio`, `discount` (descuento excepcional del contrato).
+  - Facturación e impuestos: `is_vat`, `vat_ratio` (porcentaje en escala `0–100`, ej. `"10.00"` para 10% de IVA), `discount` (descuento excepcional del contrato).
   - **Depósito en Garantía**: `expected_security_deposit`, movimientos de entrada (`security_deposit`: `amount`, `date`, `payment_type`, `reference`) y devoluciones (`security_deposit_refund`: mismas columnas).
 
 - **Alquiler (`Rent`) y Pago (`RentPayment`)** — período de cobro identificado por `term` (`YYYYMMDDHH`, ej. `2026120100` para diciembre 2026 en contratos mensuales).
@@ -37,7 +37,7 @@ Glosario canónico compartido entre el backend (`server/`) y el cliente Android 
     1. `base`: renta base (`pre_tax_amounts`) y gastos/expensas activas (`charges`) por propiedad vigente en el período.
     2. `debts`: cargos o deudas extra manuales del período (`debts`).
     3. `discounts`: descuento contractual + descuentos manuales (`discounts`).
-    4. `vats`: IVA sobre base, expensas, deudas y negativo sobre descuentos (`vats`) según `vat_ratio`.
+    4. `vats`: IVA sobre base, expensas, deudas y negativo sobre descuentos (`vats`) según `vat_ratio / 100` (escala porcentual `0–100`).
     5. `balance`: saldo arrastrado del período inmediatamente anterior (`previous_rent.grand_total - previous_rent.payment`).
     6. `payments`: pagos registrados para ese `term` (`RentPayment`: `date`, `amount`, `payment_type`, `reference`).
     7. `total`: consolidación de `pre_tax_amount`, `charges`, `debts`, `discount`, `vat`, `balance`, `grand_total` y `payment`.
