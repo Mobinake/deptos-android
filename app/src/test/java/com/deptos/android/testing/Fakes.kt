@@ -7,6 +7,8 @@ import com.deptos.android.core.datastore.RentFilterStorage
 import com.deptos.android.core.datastore.RentPeriodFilter
 import com.deptos.android.core.datastore.ServerUrlStorage
 import com.deptos.android.core.datastore.SyncStateStorage
+import com.deptos.android.core.i18n.AppLanguage
+import com.deptos.android.core.i18n.LanguageStorage
 import com.deptos.android.core.network.NetworkMonitor
 import com.deptos.android.core.security.CryptoManager
 import com.deptos.android.core.session.AuthGateway
@@ -26,6 +28,8 @@ import com.deptos.android.domain.model.EmailKind
 import com.deptos.android.domain.model.EmailLog
 import com.deptos.android.domain.model.EmailSendRequest
 import com.deptos.android.domain.model.EmailStatus
+import com.deptos.android.domain.model.DeleteCheck
+import com.deptos.android.domain.model.DuplicateWarning
 import com.deptos.android.domain.model.Template
 import com.deptos.android.domain.model.TemplateDraft
 import com.deptos.android.domain.model.TemplateKind
@@ -44,6 +48,7 @@ import com.deptos.android.domain.model.DashboardTodo
 import com.deptos.android.domain.model.Lease
 import com.deptos.android.domain.model.LeaseDraft
 import com.deptos.android.domain.model.LeaseTimeRange
+import com.deptos.android.domain.model.MemberUpdate
 import com.deptos.android.domain.model.NewMember
 import com.deptos.android.domain.model.Organization
 import com.deptos.android.domain.model.OrganizationContact
@@ -114,6 +119,14 @@ import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import com.deptos.android.domain.model.ReminderThresholds
+import com.deptos.android.domain.model.WhatsappReminders
+import com.deptos.android.domain.repository.ReminderRepository
+import com.deptos.android.domain.model.PaymentMethod
+import com.deptos.android.domain.model.ReceiptSeries
+import com.deptos.android.domain.model.ReceiptSeriesDraft
+import com.deptos.android.domain.repository.PaymentMethodRepository
+import com.deptos.android.domain.repository.ReceiptSeriesRepository
 import retrofit2.HttpException
 
 /** Datos de prueba generados: nunca credenciales literales. */
@@ -214,6 +227,18 @@ class MemoryServerUrlStorage : ServerUrlStorage {
     override suspend fun clear() {
         stored = null
         clearCalls += 1
+    }
+}
+
+class MemoryLanguageStorage(initial: AppLanguage = AppLanguage.default) : LanguageStorage {
+    private val state = MutableStateFlow(initial)
+
+    override val language: Flow<AppLanguage> = state
+
+    override suspend fun read(): AppLanguage = state.value
+
+    override suspend fun write(language: AppLanguage) {
+        state.value = language
     }
 }
 
@@ -378,6 +403,15 @@ class FakeRealmRepository(
     var updatePatches = mutableListOf<OrganizationPatch>()
     var addedMembers = mutableListOf<NewMember>()
     var removedIds = mutableListOf<Int>()
+    var updateMemberResult: Result<OrganizationMember>? = null
+    var activateMemberResult: Result<OrganizationMember>? = null
+    var deactivateMemberResult: Result<OrganizationMember>? = null
+    var resetMemberPassResult: Result<Unit> = Result.success(Unit)
+    val membersIncludeInactiveCalls = mutableListOf<Boolean>()
+    val updatedMembers = mutableListOf<Pair<Int, MemberUpdate>>()
+    val activatedIds = mutableListOf<Int>()
+    val deactivatedIds = mutableListOf<Int>()
+    val resetPassCalls = mutableListOf<Pair<Int, String>>()
 
     override fun observe(): Flow<Organization?> = flow
 
@@ -399,7 +433,11 @@ class FakeRealmRepository(
         return result
     }
 
-    override suspend fun members(): Result<List<OrganizationMember>> = membersResult
+    override suspend fun members(includeInactive: Boolean): Result<List<OrganizationMember>> {
+        membersIncludeInactiveCalls += includeInactive
+        val result = membersResult
+        return if (includeInactive) result else result.map { list -> list.filter { it.isActive } }
+    }
 
     override suspend fun addMember(member: NewMember): Result<OrganizationMember> {
         addedMembers += member
@@ -411,6 +449,38 @@ class FakeRealmRepository(
     override suspend fun removeMember(userId: Int): Result<Unit> {
         removedIds += userId
         return removeMemberResult
+    }
+
+    override suspend fun updateMember(userId: Int, update: MemberUpdate): Result<OrganizationMember> {
+        updatedMembers += userId to update
+        return updateMemberResult ?: Result.success(
+            OrganizationMember(
+                id = userId,
+                email = update.email.orEmpty(),
+                firstname = update.firstname.orEmpty(),
+                lastname = update.lastname.orEmpty(),
+                role = RealmRole.COLLABORATOR,
+            ),
+        )
+    }
+
+    override suspend fun activateMember(userId: Int): Result<OrganizationMember> {
+        activatedIds += userId
+        return activateMemberResult ?: Result.success(
+            OrganizationMember(id = userId, email = TestData.email, role = RealmRole.COLLABORATOR, isActive = true),
+        )
+    }
+
+    override suspend fun deactivateMember(userId: Int): Result<OrganizationMember> {
+        deactivatedIds += userId
+        return deactivateMemberResult ?: Result.success(
+            OrganizationMember(id = userId, email = TestData.email, role = RealmRole.COLLABORATOR, isActive = false),
+        )
+    }
+
+    override suspend fun resetMemberPassword(userId: Int, newPass: String): Result<Unit> {
+        resetPassCalls += userId to newPass
+        return resetMemberPassResult
     }
 }
 
@@ -652,6 +722,20 @@ class FakePropertyRepository(initial: List<Property> = emptyList()) : PropertyRe
 
     override suspend fun findLocalIdByServerId(serverId: Int): String? =
         items.value.firstOrNull { it.serverId == serverId }?.localId
+
+    val deleteCheckCalls = mutableListOf<Int>()
+    var deleteCheckResult: Result<DeleteCheck>? = null
+    var duplicateWarningResult: DuplicateWarning? = null
+
+    override suspend fun deleteCheck(serverId: Int): Result<DeleteCheck> {
+        deleteCheckCalls += serverId
+        return deleteCheckResult ?: Result.success(
+            DeleteCheck(resource = "property", id = serverId, name = "", blocked = false),
+        )
+    }
+
+    override suspend fun duplicateWarning(localId: String?, draft: PropertyDraft): DuplicateWarning? =
+        duplicateWarningResult
 }
 
 class FakeLeaseRepository(initial: List<Lease> = emptyList()) : LeaseRepository {
@@ -766,6 +850,16 @@ class FakeLeaseRepository(initial: List<Lease> = emptyList()) : LeaseRepository 
 
     override suspend fun findLocalIdByServerId(serverId: Int): String? =
         items.value.firstOrNull { it.serverId == serverId }?.localId
+
+    val deleteCheckCalls = mutableListOf<Int>()
+    var deleteCheckResult: Result<DeleteCheck>? = null
+
+    override suspend fun deleteCheck(serverId: Int): Result<DeleteCheck> {
+        deleteCheckCalls += serverId
+        return deleteCheckResult ?: Result.success(
+            DeleteCheck(resource = "lease", id = serverId, name = "", blocked = false),
+        )
+    }
 }
 
 fun sampleTenant(
@@ -1112,6 +1206,20 @@ class FakeTenantRepository(initial: List<Tenant> = emptyList()) : TenantReposito
         findGate?.await()
         return items.value.firstOrNull { it.serverId == serverId }?.localId
     }
+
+    val deleteCheckCalls = mutableListOf<Int>()
+    var deleteCheckResult: Result<DeleteCheck>? = null
+    var duplicateWarningResult: DuplicateWarning? = null
+
+    override suspend fun deleteCheck(serverId: Int): Result<DeleteCheck> {
+        deleteCheckCalls += serverId
+        return deleteCheckResult ?: Result.success(
+            DeleteCheck(resource = "tenant", id = serverId, name = "", blocked = false),
+        )
+    }
+
+    override suspend fun duplicateWarning(localId: String?, draft: TenantDraft): DuplicateWarning? =
+        duplicateWarningResult
 }
 
 class FakeSearchRepository(
@@ -1960,5 +2068,175 @@ class FakePdfRepository : PdfRepository {
     ): Result<File> {
         summaries += organization to tenant
         return result ?: Result.success(File("/tmp/deptos-pdfs/resumen-contrato.pdf"))
+    }
+}
+
+class FakeReminderRepository : ReminderRepository {
+    val requests = mutableListOf<ReminderThresholds>()
+    private val queued = ArrayDeque<Result<WhatsappReminders>>()
+    var defaultResult: Result<WhatsappReminders> = Result.success(
+        WhatsappReminders(
+            thresholds = ReminderThresholds(),
+            generatedAt = "2026-12-18T14:00:00Z",
+            items = emptyList(),
+        ),
+    )
+    var gate: CompletableDeferred<Unit>? = null
+
+    fun enqueue(result: Result<WhatsappReminders>) {
+        queued.addLast(result)
+    }
+
+    override suspend fun fetch(thresholds: ReminderThresholds): Result<WhatsappReminders> {
+        requests += thresholds
+        gate?.await()
+        return queued.removeFirstOrNull() ?: defaultResult
+    }
+}
+
+class FakePaymentMethodRepository(
+    initial: List<PaymentMethod> = emptyList(),
+) : PaymentMethodRepository {
+    private val flow = MutableStateFlow(initial)
+    private var nextId = (initial.maxOfOrNull { it.id } ?: 0) + 1
+    val refreshCalls = mutableListOf<Boolean>()
+    val created = mutableListOf<Pair<String, String?>>()
+    val updates = mutableListOf<Triple<Int, String?, Boolean?>>()
+    val deleted = mutableListOf<Int>()
+    var refreshResult: Result<Unit> = Result.success(Unit)
+    var createResult: Result<PaymentMethod>? = null
+    var updateResult: Result<PaymentMethod>? = null
+    var deleteResult: Result<Unit>? = null
+
+    fun setMethods(methods: List<PaymentMethod>) {
+        flow.value = methods
+    }
+
+    override fun observe(): Flow<List<PaymentMethod>> = flow
+
+    override suspend fun refresh(includeInactive: Boolean): Result<Unit> {
+        refreshCalls += includeInactive
+        return refreshResult
+    }
+
+    override suspend fun create(name: String, code: String?): Result<PaymentMethod> {
+        created += name to code
+        createResult?.let { result ->
+            result.getOrNull()?.let { method -> flow.value = flow.value + method }
+            return result
+        }
+        val slug = code?.lowercase() ?: name.lowercase().replace(" ", "_")
+        val method = PaymentMethod(
+            id = nextId++,
+            code = slug,
+            name = name,
+            isStandard = false,
+            active = true,
+        )
+        flow.value = flow.value + method
+        return Result.success(method)
+    }
+
+    override suspend fun update(id: Int, name: String?, active: Boolean?): Result<PaymentMethod> {
+        updates += Triple(id, name, active)
+        updateResult?.let { return it }
+        val existing = flow.value.firstOrNull { it.id == id }
+            ?: return Result.failure(com.deptos.android.core.network.ApiFailure.NotFound())
+        val updated = existing.copy(name = name?.trim() ?: existing.name, active = active ?: existing.active)
+        flow.value = flow.value.map { if (it.id == id) updated else it }
+        return Result.success(updated)
+    }
+
+    override suspend fun delete(id: Int): Result<Unit> {
+        deleted += id
+        deleteResult?.let { return it }
+        flow.value = flow.value.filterNot { it.id == id }
+        return Result.success(Unit)
+    }
+}
+
+class FakeReceiptSeriesRepository(
+    initial: List<ReceiptSeries> = emptyList(),
+) : ReceiptSeriesRepository {
+    private val flow = MutableStateFlow(initial)
+    private var nextId = (initial.maxOfOrNull { it.id } ?: 0) + 1
+    var refreshCalls = 0
+    val created = mutableListOf<ReceiptSeriesDraft>()
+    val updated = mutableListOf<Pair<Int, ReceiptSeriesDraft>>()
+    val activeChanges = mutableListOf<Pair<Int, Boolean>>()
+    val deleted = mutableListOf<Int>()
+    var refreshResult: Result<Unit> = Result.success(Unit)
+    var createResult: Result<ReceiptSeries>? = null
+    var updateResult: Result<ReceiptSeries>? = null
+    var setActiveResult: Result<ReceiptSeries>? = null
+    var deleteResult: Result<Unit>? = null
+
+    fun setSeries(series: List<ReceiptSeries>) {
+        flow.value = series
+    }
+
+    override fun observe(): Flow<List<ReceiptSeries>> = flow
+
+    override suspend fun refresh(): Result<Unit> {
+        refreshCalls += 1
+        return refreshResult
+    }
+
+    override suspend fun create(draft: ReceiptSeriesDraft): Result<ReceiptSeries> {
+        created += draft
+        createResult?.let { result ->
+            result.getOrNull()?.let { created -> flow.value = flow.value + created }
+            return result
+        }
+        val series = ReceiptSeries(
+            id = nextId++,
+            name = draft.name,
+            prefix = draft.prefix,
+            initialNumber = draft.initialNumber,
+            currentNumber = null,
+            nextNumber = draft.initialNumber,
+            timbrado = draft.timbrado,
+            validFrom = draft.validFrom,
+            validUntil = draft.validUntil,
+            active = draft.active,
+        )
+        flow.value = flow.value + series
+        return Result.success(series)
+    }
+
+    override suspend fun update(id: Int, draft: ReceiptSeriesDraft): Result<ReceiptSeries> {
+        updated += id to draft
+        updateResult?.let { return it }
+        val existing = flow.value.firstOrNull { it.id == id }
+            ?: return Result.failure(com.deptos.android.core.network.ApiFailure.NotFound())
+        val next = existing.copy(
+            name = draft.name,
+            prefix = draft.prefix,
+            initialNumber = draft.initialNumber,
+            nextNumber = draft.initialNumber,
+            timbrado = draft.timbrado,
+            validFrom = draft.validFrom,
+            validUntil = draft.validUntil,
+            active = draft.active,
+        )
+        flow.value = flow.value.map { if (it.id == id) next else it }
+        return Result.success(next)
+    }
+
+    override suspend fun setActive(id: Int, active: Boolean): Result<ReceiptSeries> {
+        activeChanges += id to active
+        setActiveResult?.let { return it }
+        val existing = flow.value.firstOrNull { it.id == id }
+            ?: return Result.failure(com.deptos.android.core.network.ApiFailure.NotFound())
+        val next = existing.copy(active = active)
+        flow.value = flow.value.map { if (it.id == id) next else it }
+        return Result.success(next)
+    }
+
+    override suspend fun delete(id: Int): Result<Unit> {
+        deleted += id
+        deleteResult?.let { return it }
+        flow.value = flow.value.filterNot { it.id == id }
+        return Result.success(Unit)
     }
 }

@@ -4,6 +4,9 @@ import androidx.lifecycle.SavedStateHandle
 import app.cash.turbine.test
 import com.deptos.android.core.network.ApiFailure
 import com.deptos.android.core.session.SessionState
+import com.deptos.android.domain.model.DeleteCheck
+import com.deptos.android.domain.model.DuplicateMatch
+import com.deptos.android.domain.model.DuplicateWarning
 import com.deptos.android.domain.model.Property
 import com.deptos.android.domain.model.PropertyKind
 import com.deptos.android.domain.model.SyncStatus
@@ -15,6 +18,7 @@ import com.deptos.android.testing.ownerUser
 import com.deptos.android.testing.sampleOrganization
 import com.deptos.android.testing.sampleProperty
 import com.deptos.android.testing.testJson
+import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -415,5 +419,158 @@ class PropertiesViewModelTest {
         viewModel.discardLocalChange("p1")
 
         assertTrue(viewModel.uiState.value.error is ApiFailure.Server)
+    }
+
+    @Test
+    fun `delete-check bloqueado muestra dependencias e impide confirmar`() = runTest {
+        val property = sampleProperty(localId = "p1", serverId = 5)
+        val repository = FakePropertyRepository(listOf(property))
+        repository.deleteCheckResult = Result.success(
+            DeleteCheck(
+                resource = "property",
+                id = 5,
+                name = property.name,
+                blocked = true,
+                reason = "La propiedad está asignada a un inquilino.",
+                counts = mapOf("tenant_assignments" to 2, "active_tenants" to 1),
+            ),
+        )
+        val viewModel = viewModel(repository)
+
+        viewModel.openDetail("p1")
+        viewModel.requestDelete("p1")
+
+        val state = viewModel.uiState.value
+        assertEquals(listOf(5), repository.deleteCheckCalls)
+        assertTrue(state.deleteCheckVisible)
+        assertFalse(state.deleteCheckLoading)
+        assertTrue(state.deleteCheck?.blocked == true)
+        assertEquals(2, state.deleteCheck?.counts?.get("tenant_assignments"))
+        assertEquals(1, state.deleteCheck?.counts?.get("active_tenants"))
+
+        viewModel.confirmDelete()
+
+        assertTrue(repository.deleted.isEmpty())
+        assertTrue(viewModel.uiState.value.deleteCheckVisible)
+    }
+
+    @Test
+    fun `delete-check permitido confirma y elimina`() = runTest {
+        val property = sampleProperty(localId = "p1", serverId = 5)
+        val repository = FakePropertyRepository(listOf(property))
+        repository.deleteCheckResult = Result.success(
+            DeleteCheck(
+                resource = "property",
+                id = 5,
+                name = property.name,
+                blocked = false,
+                counts = mapOf("tenant_assignments" to 0, "active_tenants" to 0),
+            ),
+        )
+        val viewModel = viewModel(repository)
+
+        viewModel.openDetail("p1")
+        viewModel.requestDelete("p1")
+        viewModel.confirmDelete()
+
+        assertEquals(listOf("p1"), repository.deleted)
+        assertFalse(viewModel.uiState.value.deleteCheckVisible)
+        assertTrue(viewModel.uiState.value.deleted)
+    }
+
+    @Test
+    fun `delete-check offline informa el error y no bloquea el borrado local`() = runTest {
+        val property = sampleProperty(localId = "p1", serverId = 5)
+        val repository = FakePropertyRepository(listOf(property))
+        repository.deleteCheckResult = Result.failure(ApiFailure.Network(IOException("sin red")))
+        val viewModel = viewModel(repository)
+
+        viewModel.openDetail("p1")
+        viewModel.requestDelete("p1")
+
+        val state = viewModel.uiState.value
+        assertTrue(state.deleteCheckVisible)
+        assertFalse(state.deleteCheckLoading)
+        assertNull(state.deleteCheck)
+        assertTrue(state.deleteCheckError is ApiFailure.Network)
+
+        viewModel.confirmDelete()
+
+        assertEquals(listOf("p1"), repository.deleted)
+    }
+
+    @Test
+    fun `borrar propiedad sin server id no consulta delete-check`() = runTest {
+        val property = sampleProperty(localId = "p1", serverId = null)
+        val repository = FakePropertyRepository(listOf(property))
+        val viewModel = viewModel(repository)
+
+        viewModel.openDetail("p1")
+        viewModel.requestDelete("p1")
+
+        assertTrue(repository.deleteCheckCalls.isEmpty())
+        assertTrue(viewModel.uiState.value.deleteCheckVisible)
+        assertFalse(viewModel.uiState.value.deleteCheckLoading)
+
+        viewModel.confirmDelete()
+
+        assertEquals(listOf("p1"), repository.deleted)
+    }
+
+    @Test
+    fun `aviso de duplicado en alta pide confirmacion y luego guarda`() = runTest {
+        val repository = FakePropertyRepository()
+        repository.duplicateWarningResult = DuplicateWarning(
+            fields = listOf("name"),
+            matches = listOf(DuplicateMatch(id = 2, name = "Casa 1")),
+            message = "Ya existe una propiedad con el mismo nombre: Casa 1.",
+        )
+        val viewModel = viewModel(repository)
+
+        viewModel.openCreateForm()
+        viewModel.onFormChange(PropertyForm(name = "Casa 1"))
+        viewModel.submit()
+
+        assertTrue(repository.created.isEmpty())
+        assertFalse(viewModel.uiState.value.saving)
+        assertTrue(viewModel.uiState.value.formVisible)
+        assertEquals(
+            "Ya existe una propiedad con el mismo nombre: Casa 1.",
+            viewModel.uiState.value.duplicateWarning,
+        )
+
+        viewModel.submit()
+
+        assertEquals(1, repository.created.size)
+        assertNull(viewModel.uiState.value.duplicateWarning)
+        assertFalse(viewModel.uiState.value.formVisible)
+        assertTrue(viewModel.uiState.value.saved)
+    }
+
+    @Test
+    fun `editar propiedad con nombre cambiado limpia el aviso de duplicado`() = runTest {
+        val property = sampleProperty(localId = "p1", serverId = 5, name = "Casa 1")
+        val repository = FakePropertyRepository(listOf(property))
+        repository.duplicateWarningResult = DuplicateWarning(
+            fields = listOf("name"),
+            matches = listOf(DuplicateMatch(id = 2, name = "Casa 1")),
+            message = "Ya existe una propiedad con el mismo nombre: Casa 1.",
+        )
+        val viewModel = viewModel(repository)
+
+        viewModel.openEditForm(property)
+        viewModel.submit()
+        assertEquals(
+            "Ya existe una propiedad con el mismo nombre: Casa 1.",
+            viewModel.uiState.value.duplicateWarning,
+        )
+        assertTrue(repository.updated.isEmpty())
+
+        viewModel.onFormChange(PropertyForm(name = "Casa 2"))
+        assertNull(viewModel.uiState.value.duplicateWarning)
+        repository.duplicateWarningResult = null
+
+        viewModel.submit()
+        assertEquals(1, repository.updated.size)
     }
 }

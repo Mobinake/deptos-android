@@ -14,6 +14,7 @@ from app.schemas.property import (
     PropertyOut,
     PropertyPatchIn,
 )
+from app.schemas.safety import DeleteCheckOut
 from app.services import idempotency
 from app.services import properties as property_service
 
@@ -82,6 +83,15 @@ def get_property(
         status="occupied" if current_tenant is not None else "vacant",
         current_tenant=current_tenant,
     )
+
+
+@router.get("/{property_id}/delete-check", response_model=DeleteCheckOut)
+def property_delete_check(
+    property_id: int,
+    context: PropertyViewer,
+    db: DbSession,
+) -> DeleteCheckOut:
+    return property_service.delete_check(db, context.realm, property_id)
 
 
 @router.patch("/{property_id}", response_model=PropertyOut)

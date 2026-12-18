@@ -68,6 +68,12 @@ internal fun RentPaymentEntity.toDomain(): RentPayment = RentPayment(
     amount = MoneyFormat.parse(amount),
     paymentType = PaymentType.fromWire(paymentType),
     reference = reference,
+    paymentMethodCode = paymentMethod,
+    paymentMethodLabel = paymentMethodLabel,
+    receiptSeriesId = receiptSeriesId,
+    receiptNumber = receiptNumber,
+    receiptPrefix = receiptPrefix,
+    receiptLabel = receiptLabel,
     createdAt = createdAt,
     updatedAt = updatedAt,
 )
@@ -194,6 +200,12 @@ internal fun RentPaymentDto.toDomain(): RentPayment = RentPayment(
     amount = MoneyFormat.parse(amount),
     paymentType = PaymentType.fromWire(paymentType),
     reference = reference,
+    paymentMethodCode = paymentMethod,
+    paymentMethodLabel = paymentMethodLabel,
+    receiptSeriesId = receiptSeriesId,
+    receiptNumber = receiptNumber,
+    receiptPrefix = receiptPrefix,
+    receiptLabel = receiptLabel,
     createdAt = createdAt,
     updatedAt = updatedAt,
 )
@@ -277,8 +289,14 @@ internal fun RentDetailDto.toPaymentEntities(): List<RentPaymentEntity> =
             rentId = id,
             date = payment.date,
             amount = payment.amount,
-            paymentType = payment.paymentType,
+            paymentType = payment.paymentType ?: PaymentType.OTHER.wire,
             reference = payment.reference,
+            paymentMethod = payment.paymentMethod,
+            paymentMethodLabel = payment.paymentMethodLabel,
+            receiptSeriesId = payment.receiptSeriesId,
+            receiptNumber = payment.receiptNumber,
+            receiptPrefix = payment.receiptPrefix,
+            receiptLabel = payment.receiptLabel,
             createdAt = payment.createdAt,
             updatedAt = payment.updatedAt,
         )
@@ -286,10 +304,12 @@ internal fun RentDetailDto.toPaymentEntities(): List<RentPaymentEntity> =
 
 internal fun RentPaymentDraft.toPaymentInDto(): RentPaymentInDto {
     val decimal = MoneyFormat.parse(amount)
+    val customMethod = paymentMethod?.trim()?.takeIf { it.isNotEmpty() }
     return RentPaymentInDto(
         date = date.trim(),
         amount = decimal.setScale(2, RoundingMode.HALF_UP).toPlainString(),
-        paymentType = paymentType.wire,
+        paymentType = if (customMethod == null) paymentType.wire else null,
+        paymentMethod = customMethod,
         reference = reference?.trim()?.takeIf { it.isNotEmpty() },
     )
 }

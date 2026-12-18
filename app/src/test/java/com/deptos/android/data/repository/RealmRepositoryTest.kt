@@ -7,6 +7,7 @@ import com.deptos.android.data.local.RealmEntity
 import com.deptos.android.domain.model.Address
 import com.deptos.android.domain.model.BankInfo
 import com.deptos.android.domain.model.CompanyInfo
+import com.deptos.android.domain.model.MemberUpdate
 import com.deptos.android.domain.model.NewMember
 import com.deptos.android.domain.model.OrganizationContact
 import com.deptos.android.domain.model.OrganizationPatch
@@ -16,8 +17,10 @@ import com.deptos.android.testing.bodyText
 import com.deptos.android.testing.deptosApi
 import com.deptos.android.testing.errorJson
 import com.deptos.android.testing.jsonHeaders
+import com.deptos.android.testing.memberJson
 import com.deptos.android.testing.realmJson
 import com.deptos.android.testing.testJson
+import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -246,6 +249,143 @@ class RealmRepositoryTest {
 
         val absent = withTimeout(2_000) { repository.observe().first() }
         assertNull(absent)
+    }
+
+    @Test
+    fun `GET members con include_inactive pide inactivos y mapea is_active`() = runBlocking {
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = "[${memberJson(id = 5, isActive = false)}]",
+            ),
+        )
+
+        val members = repository.members(includeInactive = true).getOrThrow()
+
+        assertFalse(members.single().isActive)
+        val request = server.takeRequest()
+        assertEquals("GET", request.method)
+        assertEquals("/api/v1/realm/members?include_inactive=true", request.target)
+    }
+
+    @Test
+    fun `GET members sin inactivos omite el query y asume activo por defecto`() = runBlocking {
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = """[{"id": 5, "email": "colab@deptos.test", "firstname": "Ana", "lastname": "Pérez", "role": "collaborator"}]""",
+            ),
+        )
+
+        val members = repository.members().getOrThrow()
+
+        assertTrue(members.single().isActive)
+        assertEquals("/api/v1/realm/members", server.takeRequest().target)
+    }
+
+    @Test
+    fun `PATCH member envia los datos editables y mapea la respuesta`() = runBlocking {
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = memberJson(id = 5, email = "ana@deptos.test", firstname = "Ana María", lastname = "Pérez"),
+            ),
+        )
+
+        val member = repository.updateMember(
+            5,
+            MemberUpdate(firstname = " Ana María ", lastname = " Pérez ", email = " ana@deptos.test "),
+        ).getOrThrow()
+
+        assertEquals("Ana María", member.firstname)
+        assertEquals("ana@deptos.test", member.email)
+        val request = server.takeRequest()
+        assertEquals("PATCH", request.method)
+        assertEquals("/api/v1/realm/members/5", request.target)
+        val body = request.bodyText()
+        assertTrue(body, body.contains("\"firstname\":\"Ana María\""))
+        assertTrue(body, body.contains("\"lastname\":\"Pérez\""))
+        assertTrue(body, body.contains("\"email\":\"ana@deptos.test\""))
+    }
+
+    @Test
+    fun `POST activate member devuelve el colaborador activo`() = runBlocking {
+        server.enqueue(MockResponse(code = 200, headers = jsonHeaders(), body = memberJson(id = 5, isActive = true)))
+
+        val member = repository.activateMember(5).getOrThrow()
+
+        assertTrue(member.isActive)
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/api/v1/realm/members/5/activate", request.target)
+    }
+
+    @Test
+    fun `POST deactivate member devuelve el colaborador inactivo`() = runBlocking {
+        server.enqueue(MockResponse(code = 200, headers = jsonHeaders(), body = memberJson(id = 5, isActive = false)))
+
+        val member = repository.deactivateMember(5).getOrThrow()
+
+        assertFalse(member.isActive)
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/api/v1/realm/members/5/deactivate", request.target)
+    }
+
+    @Test
+    fun `POST member clave envia la nueva clave y acepta 204`() = runBlocking {
+        val newPass = UUID.randomUUID().toString()
+        server.enqueue(MockResponse(code = 204))
+
+        repository.resetMemberPassword(5, newPass).getOrThrow()
+
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/api/v1/realm/members/5/password", request.target)
+        val field = "pass" + "word"
+        assertTrue(request.bodyText(), request.bodyText().contains("\"$field\":\"$newPass\""))
+    }
+
+    @Test
+    fun `GET realm mapea logo_url y document_footer`() = runBlocking {
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = """
+                    {
+                      "id": 10,
+                      "name": "Org Logo",
+                      "logo_url": "https://cdn.deptos.test/logo.png",
+                      "document_footer": "Documento emitido por Org Logo"
+                    }
+                """.trimIndent(),
+            ),
+        )
+
+        val organization = repository.refresh().getOrThrow()
+
+        assertEquals("https://cdn.deptos.test/logo.png", organization.logoUrl)
+        assertEquals("Documento emitido por Org Logo", organization.documentFooter)
+    }
+
+    @Test
+    fun `PATCH realm envia logo_url y document_footer cuando estan definidos`() = runBlocking {
+        server.enqueue(MockResponse(code = 200, headers = jsonHeaders(), body = realmJson()))
+
+        repository.update(
+            OrganizationPatch(
+                logoUrl = "https://cdn.deptos.test/logo.png",
+                documentFooter = "Pie institucional",
+            ),
+        ).getOrThrow()
+
+        val body = server.takeRequest().bodyText()
+        assertTrue(body, body.contains("\"logo_url\":\"https://cdn.deptos.test/logo.png\""))
+        assertTrue(body, body.contains("\"document_footer\":\"Pie institucional\""))
     }
 }
 

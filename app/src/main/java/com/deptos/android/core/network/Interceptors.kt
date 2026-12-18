@@ -1,13 +1,23 @@
 package com.deptos.android.core.network
 
+import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import okhttp3.HttpUrl
 import okhttp3.Interceptor
 import okhttp3.Response
 
 data class SessionRequestTag(val sessionId: Long)
+
+data class SessionSnapshot(
+    val sessionId: Long,
+    val accessToken: String?,
+    val refreshToken: String?,
+)
 
 // why: cambiar de servidor en debug surte efecto sin recrear Retrofit ni OkHttp — #6
 @Singleton
@@ -36,30 +46,34 @@ class BaseUrlInterceptor @Inject constructor(private val endpoint: ApiEndpoint) 
 class SessionTokens @Inject constructor() {
     val mutex = Mutex()
 
-    @Volatile
-    var accessToken: String? = null
+    private val state = AtomicReference(SessionSnapshot(0L, accessToken = null, refreshToken = null))
 
-    @Volatile
-    var refreshToken: String? = null
+    private val _session = MutableStateFlow(0L)
+    val session: StateFlow<Long> = _session.asStateFlow()
 
-    @Volatile
-    var sessionId: Long = 0L
-        private set
+    val snapshot: SessionSnapshot get() = state.get()
+    val accessToken: String? get() = snapshot.accessToken
+    val refreshToken: String? get() = snapshot.refreshToken
+    val sessionId: Long get() = snapshot.sessionId
 
     fun set(access: String?, refresh: String?) {
-        accessToken = access
-        refreshToken = refresh
+        state.updateAndGet { current -> current.copy(accessToken = access, refreshToken = refresh) }
     }
 
-    fun advanceSession(): Long {
-        sessionId += 1
-        return sessionId
+    @Synchronized
+    fun advanceSession(): Long = publishSession { current ->
+        SessionSnapshot(current.sessionId + 1, accessToken = null, refreshToken = null)
     }
 
-    fun beginSession(access: String, refresh: String): Long {
-        sessionId += 1
-        set(access, refresh)
-        return sessionId
+    @Synchronized
+    fun beginSession(access: String, refresh: String): Long = publishSession { current ->
+        SessionSnapshot(current.sessionId + 1, accessToken = access, refreshToken = refresh)
+    }
+
+    private fun publishSession(transform: (SessionSnapshot) -> SessionSnapshot): Long {
+        val next = state.updateAndGet(transform)
+        _session.value = next.sessionId
+        return next.sessionId
     }
 
     fun clear() = set(null, null)
@@ -68,11 +82,11 @@ class SessionTokens @Inject constructor() {
 @Singleton
 class AuthInterceptor @Inject constructor(private val tokens: SessionTokens) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
-        val token = tokens.accessToken
+        val snapshot = tokens.snapshot
         val builder = chain.request().newBuilder()
-            .tag(SessionRequestTag::class.java, SessionRequestTag(tokens.sessionId))
-        if (!token.isNullOrBlank()) {
-            builder.header("Authorization", "Bearer $token")
+            .tag(SessionRequestTag::class.java, SessionRequestTag(snapshot.sessionId))
+        if (!snapshot.accessToken.isNullOrBlank()) {
+            builder.header("Authorization", "Bearer ${snapshot.accessToken}")
         }
         return chain.proceed(builder.build())
     }

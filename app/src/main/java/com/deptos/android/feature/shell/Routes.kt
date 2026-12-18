@@ -67,3 +67,12 @@ data class EmailsRoute(
     val tenantId: Int? = null,
     val tenantName: String? = null,
 )
+
+@Serializable
+data object RemindersRoute
+
+@Serializable
+data object PaymentMethodsRoute
+
+@Serializable
+data object InvoiceSeriesRoute

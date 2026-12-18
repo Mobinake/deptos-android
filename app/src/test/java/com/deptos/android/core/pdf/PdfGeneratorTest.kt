@@ -23,6 +23,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -205,5 +206,88 @@ class PdfGeneratorTest {
         assertEquals(Intent.ACTION_CHOOSER, started.action)
         assertTrue(started.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
         assertTrue(started.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+    }
+
+    @Test
+    fun `incluye logo y pie institucional cuando estan configurados`() = runBlocking {
+        val loader = FakeLogoLoader(bytes = "logo-bytes".toByteArray())
+        generator.logoLoader = loader
+        val organization = sampleOrganization().copy(
+            logoUrl = "https://cdn.deptos.test/logo.png",
+            documentFooter = "Pie institucional",
+        )
+
+        val file = generator.paymentReceipt(organization, tenant(), rentDetail()).getOrThrow()
+
+        assertTrue(file.isFile)
+        assertEquals("https://cdn.deptos.test/logo.png", loader.requested)
+        val blocks = writer.capturedBlocks
+        assertEquals("logo-bytes", blocks.first().image?.decodeToString())
+        assertEquals("Pie institucional", blocks.last().text)
+    }
+
+    @Test
+    fun `si el logo falla genera el pdf sin logo y conserva el pie`() = runBlocking {
+        generator.logoLoader = FakeLogoLoader(error = IllegalStateException("logo inaccesible"))
+        val organization = sampleOrganization().copy(
+            logoUrl = "https://cdn.deptos.test/missing.png",
+            documentFooter = "Pie institucional",
+        )
+
+        val result = generator.rentNotice(organization, tenant(), rentDetail())
+
+        assertTrue(result.isSuccess)
+        assertTrue(writer.capturedBlocks.none { it.image != null })
+        assertTrue(writer.capturedBlocks.any { it.text == "Pie institucional" })
+    }
+
+    @Test
+    fun `sin logo_url no intenta descargar logo`() = runBlocking {
+        val loader = FakeLogoLoader(bytes = "logo-bytes".toByteArray())
+        generator.logoLoader = loader
+
+        generator.contractSummary(sampleOrganization(), tenant()).getOrThrow()
+
+        assertNull(loader.requested)
+        assertTrue(writer.capturedBlocks.none { it.image != null })
+    }
+
+    @Test
+    fun `limites del logo reducen el bitmap al tamano de dibujo y descartan dimensiones inseguras`() {
+        assertEquals(32, LogoBitmapLimits.sampleSize(4000, 3000, 523f, 96f))
+        assertEquals(1, LogoBitmapLimits.sampleSize(120, 60, 523f, 96f))
+        assertEquals(8, LogoBitmapLimits.sampleSize(800, 600, 110f, 96f))
+        assertNull(LogoBitmapLimits.sampleSize(8000, 6000, 523f, 96f))
+        assertNull(LogoBitmapLimits.sampleSize(5000, 100, 523f, 96f))
+        assertNull(LogoBitmapLimits.sampleSize(0, 100, 523f, 96f))
+        assertNull(LogoBitmapLimits.sampleSize(-10, -10, 523f, 96f))
+    }
+
+    @Test
+    fun `tamano de dibujo sale de los bounds originales sin agrandar`() {
+        val sampled = LogoBitmapLimits.drawSize(1000, 200, 523f, 96f)
+        assertEquals(480f, sampled.width, 0.01f)
+        assertEquals(96f, sampled.height, 0.01f)
+
+        val small = LogoBitmapLimits.drawSize(120, 60, 523f, 96f)
+        assertEquals(120f, small.width, 0.01f)
+        assertEquals(60f, small.height, 0.01f)
+
+        val large = LogoBitmapLimits.drawSize(4000, 3000, 523f, 96f)
+        assertEquals(128f, large.width, 0.01f)
+        assertEquals(96f, large.height, 0.01f)
+    }
+}
+
+private class FakeLogoLoader(
+    private val bytes: ByteArray? = null,
+    private val error: Throwable? = null,
+) : LogoLoader {
+    var requested: String? = null
+
+    override fun load(url: String): ByteArray? {
+        requested = url
+        error?.let { throw it }
+        return bytes
     }
 }

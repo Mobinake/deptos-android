@@ -84,6 +84,12 @@ data class RentPayment(
     val amount: BigDecimal,
     val paymentType: PaymentType,
     val reference: String? = null,
+    val paymentMethodCode: String? = null,
+    val paymentMethodLabel: String? = null,
+    val receiptSeriesId: Int? = null,
+    val receiptNumber: Int? = null,
+    val receiptPrefix: String? = null,
+    val receiptLabel: String? = null,
     val createdAt: String = "",
     val updatedAt: String = "",
 )
@@ -164,6 +170,7 @@ data class RentPaymentDraft(
     val date: String,
     val paymentType: PaymentType,
     val reference: String? = null,
+    val paymentMethod: String? = null,
 )
 
 data class RentAdjustmentDraft(

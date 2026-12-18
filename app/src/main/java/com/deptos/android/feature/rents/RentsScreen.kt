@@ -62,6 +62,7 @@ import com.deptos.android.R
 import com.deptos.android.core.pdf.PdfExportFiles
 import com.deptos.android.core.share.WhatsAppShare
 import com.deptos.android.domain.model.MoneyFormat
+import com.deptos.android.domain.model.PaymentMethod
 import com.deptos.android.domain.model.PaymentType
 import com.deptos.android.domain.model.RentDetail
 import com.deptos.android.domain.model.RentLineItem
@@ -99,6 +100,11 @@ fun RentsScreen(
             onAmountChange = viewModel::onPaymentAmountChange,
             onDateChange = viewModel::onPaymentDateChange,
             onTypeChange = viewModel::onPaymentTypeChange,
+            onPaymentMethodSelect = viewModel::onPaymentMethodSelect,
+            onOpenNewPaymentMethod = viewModel::openNewPaymentMethod,
+            onCloseNewPaymentMethod = viewModel::closeNewPaymentMethod,
+            onNewPaymentMethodNameChange = viewModel::onNewPaymentMethodNameChange,
+            onConfirmNewPaymentMethod = viewModel::createPaymentMethod,
             onReferenceChange = viewModel::onPaymentReferenceChange,
             onFillRemaining = viewModel::fillRemainingAmount,
             onSubmitPayment = viewModel::submitPayment,
@@ -591,6 +597,11 @@ private fun RentDetailScreen(
     onAmountChange: (String) -> Unit,
     onDateChange: (String) -> Unit,
     onTypeChange: (PaymentType) -> Unit,
+    onPaymentMethodSelect: (String) -> Unit,
+    onOpenNewPaymentMethod: () -> Unit,
+    onCloseNewPaymentMethod: () -> Unit,
+    onNewPaymentMethodNameChange: (String) -> Unit,
+    onConfirmNewPaymentMethod: () -> Unit,
     onReferenceChange: (String) -> Unit,
     onFillRemaining: () -> Unit,
     onSubmitPayment: () -> Unit,
@@ -802,11 +813,20 @@ private fun RentDetailScreen(
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
                                 )
+                                val methodLabel = payment.paymentMethodLabel
+                                    ?.takeIf { it.isNotBlank() }
+                                    ?: payment.paymentType.label()
                                 Text(
-                                    text = "${payment.date} · ${payment.paymentType.label()}",
+                                    text = "${payment.date} · $methodLabel",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                                payment.receiptLabel?.takeIf { it.isNotBlank() }?.let { label ->
+                                    Text(
+                                        text = stringResource(R.string.rent_payment_receipt, label),
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
                                 payment.reference?.takeIf { it.isNotBlank() }?.let { ref ->
                                     Text(text = ref, style = MaterialTheme.typography.bodySmall)
                                 }
@@ -869,6 +889,11 @@ private fun RentDetailScreen(
             onAmountChange = onAmountChange,
             onDateChange = onDateChange,
             onTypeChange = onTypeChange,
+            onPaymentMethodSelect = onPaymentMethodSelect,
+            onOpenNewPaymentMethod = onOpenNewPaymentMethod,
+            onCloseNewPaymentMethod = onCloseNewPaymentMethod,
+            onNewPaymentMethodNameChange = onNewPaymentMethodNameChange,
+            onConfirmNewPaymentMethod = onConfirmNewPaymentMethod,
             onReferenceChange = onReferenceChange,
             onFillRemaining = onFillRemaining,
             onConfirm = onSubmitPayment,
@@ -894,6 +919,13 @@ private fun RentDetailScreen(
 
 private fun RentDetail.propertyId(): Int? =
     (preTaxAmounts + charges + debts + discounts + vats).firstNotNullOfOrNull { it.propertyId }
+
+private fun isPaymentMethodSelected(state: RentsUiState, method: PaymentMethod): Boolean =
+    if (method.isStandard) {
+        state.paymentMethod == null && state.paymentType == PaymentType.fromWire(method.code)
+    } else {
+        state.paymentMethod == method.code
+    }
 
 @Composable
 private fun RentBreakdownCard(
@@ -1079,6 +1111,11 @@ private fun RecordPaymentDialog(
     onAmountChange: (String) -> Unit,
     onDateChange: (String) -> Unit,
     onTypeChange: (PaymentType) -> Unit,
+    onPaymentMethodSelect: (String) -> Unit,
+    onOpenNewPaymentMethod: () -> Unit,
+    onCloseNewPaymentMethod: () -> Unit,
+    onNewPaymentMethodNameChange: (String) -> Unit,
+    onConfirmNewPaymentMethod: () -> Unit,
     onReferenceChange: (String) -> Unit,
     onFillRemaining: () -> Unit,
     onConfirm: () -> Unit,
@@ -1132,7 +1169,7 @@ private fun RecordPaymentDialog(
                     onChange = onDateChange,
                 )
                 Text(
-                    text = stringResource(R.string.rent_payment_type),
+                    text = stringResource(R.string.rent_payment_method),
                     style = MaterialTheme.typography.labelLarge,
                 )
                 Row(
@@ -1141,13 +1178,55 @@ private fun RecordPaymentDialog(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    PaymentType.entries.forEach { option ->
+                    if (state.paymentMethods.isEmpty()) {
+                        PaymentType.entries.forEach { option ->
+                            FilterChip(
+                                selected = state.paymentMethod == null && state.paymentType == option,
+                                onClick = { if (enabled) onTypeChange(option) },
+                                enabled = enabled,
+                                label = { Text(option.label()) },
+                            )
+                        }
+                    } else {
+                        state.paymentMethods.forEach { method ->
+                            FilterChip(
+                                selected = isPaymentMethodSelected(state, method),
+                                onClick = { if (enabled) onPaymentMethodSelect(method.code) },
+                                enabled = enabled,
+                                label = { Text(method.name) },
+                            )
+                        }
                         FilterChip(
-                            selected = state.paymentType == option,
-                            onClick = { if (enabled) onTypeChange(option) },
+                            selected = state.newPaymentMethodVisible,
+                            onClick = {
+                                if (!enabled) return@FilterChip
+                                if (state.newPaymentMethodVisible) onCloseNewPaymentMethod() else onOpenNewPaymentMethod()
+                            },
                             enabled = enabled,
-                            label = { Text(option.label()) },
+                            label = { Text(stringResource(R.string.rent_payment_new_method)) },
                         )
+                    }
+                }
+                if (state.paymentMethods.isNotEmpty() && state.newPaymentMethodVisible) {
+                    OutlinedTextField(
+                        value = state.newPaymentMethodName,
+                        onValueChange = onNewPaymentMethodNameChange,
+                        label = { Text(stringResource(R.string.rent_payment_new_method_name)) },
+                        enabled = !state.creatingPaymentMethod && enabled,
+                        singleLine = true,
+                        isError = state.newPaymentMethodError,
+                        supportingText = if (state.newPaymentMethodError) {
+                            { Text(stringResource(R.string.rent_payment_new_method_error)) }
+                        } else {
+                            null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedButton(
+                        onClick = onConfirmNewPaymentMethod,
+                        enabled = enabled && !state.creatingPaymentMethod,
+                    ) {
+                        Text(stringResource(R.string.rent_payment_new_method_create))
                     }
                 }
                 OutlinedTextField(

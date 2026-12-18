@@ -53,7 +53,9 @@ data class SecurityDepositDto(
     val kind: String,
     val amount: String,
     val date: String,
-    @SerialName("payment_type") val paymentType: String,
+    @SerialName("payment_type") val paymentType: String? = null,
+    @SerialName("payment_method") val paymentMethod: String? = null,
+    @SerialName("payment_method_label") val paymentMethodLabel: String? = null,
     val reference: String? = null,
     @SerialName("created_at") val createdAt: String = "",
     @SerialName("updated_at") val updatedAt: String = "",
@@ -64,7 +66,8 @@ data class SecurityDepositCreateDto(
     val kind: String,
     val amount: String,
     val date: String,
-    @SerialName("payment_type") val paymentType: String,
+    @SerialName("payment_type") val paymentType: String? = null,
+    @SerialName("payment_method") val paymentMethod: String? = null,
     val reference: String? = null,
 )
 
@@ -102,6 +105,7 @@ data class TenantDto(
     @SerialName("deposit_balance") val depositBalance: String = "0",
     @SerialName("created_at") val createdAt: String = "",
     @SerialName("updated_at") val updatedAt: String = "",
+    @SerialName("duplicate_warning") val duplicateWarning: DuplicateWarningDto? = null,
 )
 
 @Serializable

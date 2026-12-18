@@ -166,4 +166,32 @@ class OrganizationViewModelTest {
         assertEquals("es-PY", patch.locale)
         assertEquals("America/Asuncion", patch.timezone)
     }
+
+    @Test
+    fun `carga y guarda logo y pie de documento`() = runTest(dispatcher) {
+        val repository = FakeRealmRepository(
+            organization = sampleOrganization().copy(
+                logoUrl = "https://cdn.deptos.test/logo.png",
+                documentFooter = "Pie original",
+            ),
+        )
+        val viewModel = viewModel(repository)
+        advanceUntilIdle()
+
+        assertEquals("https://cdn.deptos.test/logo.png", viewModel.uiState.value.form.logoUrl)
+        assertEquals("Pie original", viewModel.uiState.value.form.documentFooter)
+
+        viewModel.onFormChange(
+            viewModel.uiState.value.form.copy(
+                logoUrl = " https://cdn.deptos.test/nuevo.png ",
+                documentFooter = " Pie nuevo ",
+            ),
+        )
+        viewModel.submit()
+        advanceUntilIdle()
+
+        val patch = repository.updatePatches.single()
+        assertEquals("https://cdn.deptos.test/nuevo.png", patch.logoUrl)
+        assertEquals("Pie nuevo", patch.documentFooter)
+    }
 }

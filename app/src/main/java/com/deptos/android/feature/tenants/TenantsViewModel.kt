@@ -8,6 +8,7 @@ import com.deptos.android.core.network.NetworkMonitor
 import com.deptos.android.core.session.AuthGateway
 import com.deptos.android.core.session.SessionState
 import com.deptos.android.data.repository.DefaultTenantRepository
+import com.deptos.android.domain.model.DeleteCheck
 import com.deptos.android.domain.model.Document
 import com.deptos.android.domain.model.EmailKind
 import com.deptos.android.domain.model.EmailSendRequest
@@ -15,6 +16,7 @@ import com.deptos.android.domain.model.Lease
 import com.deptos.android.domain.model.LeaseTimeRange
 import com.deptos.android.domain.model.MoneyFormat
 import com.deptos.android.domain.model.Organization
+import com.deptos.android.domain.model.PaymentMethod
 import com.deptos.android.domain.model.PaymentType
 import com.deptos.android.domain.model.Permissions
 import com.deptos.android.domain.model.Property
@@ -28,6 +30,7 @@ import com.deptos.android.domain.repository.DocumentRepository
 import com.deptos.android.domain.repository.EmailRepository
 import com.deptos.android.domain.repository.LeaseRepository
 import com.deptos.android.domain.repository.PdfRepository
+import com.deptos.android.domain.repository.PaymentMethodRepository
 import com.deptos.android.domain.repository.PropertyRepository
 import com.deptos.android.domain.repository.RealmRepository
 import com.deptos.android.domain.repository.TemplateRepository
@@ -107,6 +110,7 @@ data class TenantsUiState(
     val pendingRenewLocalId: String? = null,
     val depositSaving: Boolean = false,
     val depositSaved: Boolean = false,
+    val paymentMethods: List<PaymentMethod> = emptyList(),
     val isOnline: Boolean = true,
     val currencySymbol: String = Organization.DEFAULT_CURRENCY_SYMBOL,
     val terminateDialogVisible: Boolean = false,
@@ -134,6 +138,12 @@ data class TenantsUiState(
     val emailSent: Boolean = false,
     val generatedPdf: File? = null,
     val error: ApiFailure? = null,
+    val deleteCheck: DeleteCheck? = null,
+    val deleteCheckLoading: Boolean = false,
+    val deleteCheckError: ApiFailure? = null,
+    val deleteCheckLocalId: String? = null,
+    val deleteCheckVisible: Boolean = false,
+    val duplicateWarning: String? = null,
 ) {
     val hasActiveFilters: Boolean get() = query.isNotBlank() || statusFilter != null
 
@@ -200,6 +210,7 @@ class TenantsViewModel @Inject constructor(
     private val emailRepository: EmailRepository,
     private val templateRepository: TemplateRepository,
     private val documentRepository: DocumentRepository,
+    private val paymentMethodRepository: PaymentMethodRepository,
     private val networkMonitor: NetworkMonitor,
     private val auth: AuthGateway,
     private val savedStateHandle: SavedStateHandle,
@@ -267,6 +278,14 @@ class TenantsViewModel @Inject constructor(
             networkMonitor.isOnline.collect { online ->
                 _uiState.update { it.copy(isOnline = online) }
             }
+        }
+        viewModelScope.launch {
+            paymentMethodRepository.observe().collect { methods ->
+                _uiState.update { it.copy(paymentMethods = methods.filter { method -> method.active }) }
+            }
+        }
+        viewModelScope.launch {
+            paymentMethodRepository.refresh(includeInactive = false)
         }
         viewModelScope.launch {
             realmRepository.observe().collect { org ->
@@ -408,6 +427,13 @@ class TenantsViewModel @Inject constructor(
         _uiState.update { it.copy(saving = true, error = null) }
         viewModelScope.launch {
             val draft = current.form.toDraft()
+            if (current.duplicateWarning == null) {
+                val warning = repository.duplicateWarning(current.editingLocalId, draft)
+                if (warning != null) {
+                    _uiState.update { it.copy(saving = false, duplicateWarning = warning.message) }
+                    return@launch
+                }
+            }
             val result = if (current.editingLocalId == null) {
                 repository.create(draft)
             } else {
@@ -513,6 +539,78 @@ class TenantsViewModel @Inject constructor(
         }
     }
 
+    fun requestDelete(localId: String) {
+        val current = _uiState.value
+        if (!current.canWrite || current.deleting || current.saving || current.renewing) return
+        val serverId = current.detail?.takeIf { it.localId == localId }?.serverId
+            ?: latestTenants.firstOrNull { it.localId == localId }?.serverId
+        _uiState.update {
+            it.copy(
+                deleteCheckVisible = true,
+                deleteCheckLocalId = localId,
+                deleteCheck = null,
+                deleteCheckError = null,
+                deleteCheckLoading = serverId != null,
+                error = null,
+            )
+        }
+        if (serverId == null) return
+        viewModelScope.launch {
+            repository.deleteCheck(serverId)
+                .onSuccess { check ->
+                    _uiState.update { state ->
+                        if (state.deleteCheckLocalId != localId) {
+                            state
+                        } else {
+                            state.copy(deleteCheck = check, deleteCheckLoading = false, deleteCheckError = null)
+                        }
+                    }
+                }
+                .onFailure { failure ->
+                    _uiState.update { state ->
+                        if (state.deleteCheckLocalId != localId) {
+                            state
+                        } else {
+                            state.copy(
+                                deleteCheck = null,
+                                deleteCheckLoading = false,
+                                deleteCheckError = failure as? ApiFailure,
+                            )
+                        }
+                    }
+                }
+        }
+    }
+
+    fun cancelDelete() {
+        if (_uiState.value.deleting) return
+        _uiState.update {
+            it.copy(
+                deleteCheckVisible = false,
+                deleteCheckLocalId = null,
+                deleteCheck = null,
+                deleteCheckError = null,
+                deleteCheckLoading = false,
+            )
+        }
+    }
+
+    fun confirmDelete() {
+        val current = _uiState.value
+        val localId = current.deleteCheckLocalId ?: return
+        if (current.deleteCheck?.blocked == true) return
+        _uiState.update {
+            it.copy(
+                deleteCheckVisible = false,
+                deleteCheckLocalId = null,
+                deleteCheck = null,
+                deleteCheckError = null,
+                deleteCheckLoading = false,
+            )
+        }
+        deleteTenant(localId)
+    }
+
     fun retryConflict(localId: String) {
         if (!_uiState.value.canWrite) return
         viewModelScope.launch {
@@ -579,6 +677,7 @@ class TenantsViewModel @Inject constructor(
             amount.setScale(2, RoundingMode.HALF_UP).toPlainString(),
             draft.date.trim(),
             draft.paymentType.wire,
+            draft.paymentMethod.orEmpty(),
             draft.reference.orEmpty().trim(),
         ).joinToString("|")
         val storedSignature = savedStateHandle.get<String>(DEPOSIT_SIGNATURE_KEY)
@@ -1055,6 +1154,7 @@ class TenantsViewModel @Inject constructor(
     }
 
     private fun TenantsUiState.clearedErrors(): TenantsUiState = copy(
+        duplicateWarning = null,
         nameError = false,
         leaseError = false,
         datesError = false,

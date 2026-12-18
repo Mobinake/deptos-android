@@ -54,6 +54,8 @@ data class RealmDto(
     @SerialName("currency_symbol") val currencySymbol: String = "₲",
     val locale: String = "es",
     val timezone: String = "America/Asuncion",
+    @SerialName("logo_url") val logoUrl: String? = null,
+    @SerialName("document_footer") val documentFooter: String? = null,
 )
 
 @Serializable
@@ -68,6 +70,8 @@ data class RealmUpdateDto(
     @SerialName("currency_symbol") val currencySymbol: String? = null,
     val locale: String? = null,
     val timezone: String? = null,
+    @SerialName("logo_url") val logoUrl: String? = null,
+    @SerialName("document_footer") val documentFooter: String? = null,
 )
 
 @Serializable
@@ -77,6 +81,7 @@ data class MemberDto(
     val firstname: String = "",
     val lastname: String = "",
     val role: String = "",
+    @SerialName("is_active") val isActive: Boolean = true,
 )
 
 @Serializable
@@ -85,4 +90,16 @@ data class MemberCreateDto(
     val firstname: String,
     val lastname: String,
     val password: String,
+)
+
+@Serializable
+data class MemberUpdateDto(
+    val email: String? = null,
+    val firstname: String? = null,
+    val lastname: String? = null,
+)
+
+@Serializable
+data class MemberResetDto(
+    @SerialName("password") val newPass: String,
 )

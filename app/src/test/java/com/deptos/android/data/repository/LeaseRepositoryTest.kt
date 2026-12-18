@@ -19,6 +19,7 @@ import com.deptos.android.domain.model.SyncStatus
 import com.deptos.android.testing.MemorySyncStateStorage
 import com.deptos.android.testing.RecordingSyncTrigger
 import com.deptos.android.testing.bodyText
+import com.deptos.android.testing.deleteCheckJson
 import com.deptos.android.testing.deptosApi
 import com.deptos.android.testing.jsonHeaders
 import com.deptos.android.testing.syncPullJson
@@ -508,6 +509,36 @@ class LeaseRepositoryTest {
         assertTrue(result.isFailure)
         assertNull(database.leaseDao().byServerId(4))
         assertNull(syncState.lastSyncAt(SyncEntityType.LEASE))
+    }
+
+    @Test
+    fun `deleteCheck consulta dependencias de la plantilla`() = runBlocking {
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = deleteCheckJson(
+                    resource = "lease",
+                    id = 7,
+                    name = "Anual",
+                    blocked = true,
+                    reason = "La plantilla de contrato está asignada a un inquilino.",
+                    countsJson = "{\"tenants_total\":2,\"active_tenants\":1,\"terminated_tenants\":1}",
+                ),
+            ),
+        )
+
+        val check = repository.deleteCheck(7).getOrThrow()
+
+        assertEquals("lease", check.resource)
+        assertTrue(check.blocked)
+        assertEquals("La plantilla de contrato está asignada a un inquilino.", check.reason)
+        assertEquals(2, check.counts["tenants_total"])
+        assertEquals(1, check.counts["active_tenants"])
+        assertEquals(1, check.counts["terminated_tenants"])
+        val request = server.takeRequest()
+        assertEquals("GET", request.method)
+        assertEquals("/api/v1/leases/7/delete-check", request.target)
     }
 }
 

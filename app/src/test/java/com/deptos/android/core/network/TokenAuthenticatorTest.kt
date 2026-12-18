@@ -207,8 +207,7 @@ class TokenAuthenticatorTest {
             override fun refreshSync(refreshToken: String) = RefreshOutcome.REJECTED
 
             override fun refreshSync(refreshToken: String, sessionId: Long): RefreshOutcome {
-                tokens.advanceSession()
-                tokens.set("nuevo", "refresh-2")
+                tokens.beginSession("nuevo", "refresh-2")
                 return RefreshOutcome.REJECTED
             }
         }
@@ -228,8 +227,7 @@ class TokenAuthenticatorTest {
     fun `no reintenta una peticion con el token de otra cuenta`() {
         val tokens = SessionTokens().apply { beginSession("viejo", "refresh-1") }
         val origin = tokens.sessionId
-        tokens.advanceSession()
-        tokens.set("cuenta-b", "refresh-b")
+        tokens.beginSession("cuenta-b", "refresh-b")
         val calls = AtomicInteger(0)
         val refresher = object : TokenRefresher {
             override fun refreshSync(refreshToken: String): RefreshOutcome {

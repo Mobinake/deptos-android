@@ -14,6 +14,7 @@ import com.deptos.android.data.local.PropertyEntity
 import com.deptos.android.data.local.RentEntity
 import com.deptos.android.data.local.SecurityDepositEntity
 import com.deptos.android.data.local.TenantContactEntity
+import com.deptos.android.data.local.TenantDao
 import com.deptos.android.data.local.TenantEntity
 import com.deptos.android.data.local.TenantPropertyEntity
 import com.deptos.android.data.local.TenantWithChildren
@@ -34,6 +35,7 @@ import com.deptos.android.testing.FakeNetworkMonitor
 import com.deptos.android.testing.MemorySyncStateStorage
 import com.deptos.android.testing.RecordingSyncTrigger
 import com.deptos.android.testing.bodyText
+import com.deptos.android.testing.deleteCheckJson
 import com.deptos.android.testing.deptosApi
 import com.deptos.android.testing.errorJson
 import com.deptos.android.testing.jsonHeaders
@@ -569,6 +571,51 @@ class TenantRepositoryTest {
         val stored = database.tenantDao().fullByLocalId("local-21")
         assertEquals(2, stored?.deposits?.size)
         assertEquals("1000000.00", stored?.tenant?.depositBalance)
+    }
+
+    @Test
+    fun `addDeposit con metodo custom tolera payment_type nulo en la respuesta`() = runBlocking {
+        seedTenant(localId = "local-21", serverId = 21)
+        server.enqueue(
+            MockResponse(
+                code = 201,
+                headers = jsonHeaders(),
+                body = """{"id":31,"kind":"entry","amount":"1500000.00","date":"2026-01-05","payment_type":null,"payment_method":"alias_sipap","payment_method_label":"Alias SIPAP","reference":"DEP-1","created_at":"2026-01-05T10:00:00Z","updated_at":"2026-01-05T10:00:00Z"}""",
+            ),
+        )
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = tenantJson(
+                    id = 21,
+                    depositBalance = "1500000.00",
+                    depositsJson = """[{"id":31,"kind":"entry","amount":"1500000.00","date":"2026-01-05","payment_type":null,"payment_method":"alias_sipap","payment_method_label":"Alias SIPAP","reference":"DEP-1","created_at":"2026-01-05T10:00:00Z","updated_at":"2026-01-05T10:00:00Z"}]""",
+                ),
+            ),
+        )
+
+        val deposit = repository.addDeposit(
+            "local-21",
+            SecurityDepositDraft(
+                kind = SecurityDepositKind.ENTRY,
+                amount = "1500000.00",
+                date = "2026-01-05",
+                paymentType = PaymentType.OTHER,
+                paymentMethod = "alias_sipap",
+                reference = "DEP-1",
+            ),
+        ).getOrThrow()
+
+        assertEquals(31, deposit.id)
+        assertEquals(PaymentType.OTHER, deposit.paymentType)
+        assertEquals("alias_sipap", deposit.paymentMethodCode)
+        assertEquals("Alias SIPAP", deposit.paymentMethodLabel)
+        val request = server.takeRequest()
+        assertTrue(request.bodyText().contains("\"payment_method\":\"alias_sipap\""))
+        val stored = database.tenantDao().depositsFor("local-21").single()
+        assertEquals("other", stored.paymentType)
+        assertEquals("alias_sipap", stored.paymentMethod)
     }
 
     @Test
@@ -1962,6 +2009,124 @@ class TenantRepositoryTest {
 
         assertNull(database.tenantDao().byLocalId(created.localId))
         assertTrue(database.pendingSyncOpDao().allFifo().isEmpty())
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun `deleteCheck del inquilino mapea conteos y bloqueo`() = runBlocking {
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = deleteCheckJson(
+                    resource = "tenant",
+                    id = 21,
+                    name = "Ana Pérez",
+                    blocked = true,
+                    reason = "El inquilino tiene depósitos o pagos registrados.",
+                    countsJson = "{\"rents\":3,\"rent_payments\":2,\"deposit_entries\":1," +
+                        "\"documents\":4,\"contacts\":1,\"property_assignments\":1}",
+                ),
+            ),
+        )
+
+        val check = repository.deleteCheck(21).getOrThrow()
+
+        assertEquals("tenant", check.resource)
+        assertEquals(21, check.id)
+        assertTrue(check.blocked)
+        assertEquals("El inquilino tiene depósitos o pagos registrados.", check.reason)
+        assertEquals(3, check.counts["rents"])
+        assertEquals(2, check.counts["rent_payments"])
+        assertEquals(1, check.counts["deposit_entries"])
+        assertEquals(4, check.counts["documents"])
+        assertEquals(1, check.counts["contacts"])
+        assertEquals(1, check.counts["property_assignments"])
+        val request = server.takeRequest()
+        assertEquals("GET", request.method)
+        assertEquals("/api/v1/tenants/21/delete-check", request.target)
+    }
+
+    @Test
+    fun `duplicateWarning del inquilino compara nombre y documento`() = runBlocking {
+        val first = repository.create(
+            TenantDraft(
+                leaseId = 3,
+                name = "Ana Pérez",
+                taxId = "800123",
+                beginDate = "2026-01-01",
+                endDate = "2026-12-31",
+                properties = listOf(TenantPropertyDraft(propertyId = 5, rent = "1000.00")),
+            ),
+        ).getOrThrow()
+        assertNull(first.duplicateWarning)
+
+        val byName = repository.create(
+            TenantDraft(
+                leaseId = 3,
+                name = " ana pérez ",
+                taxId = "999999",
+                beginDate = "2026-01-01",
+                endDate = "2026-12-31",
+                properties = listOf(TenantPropertyDraft(propertyId = 5, rent = "1000.00")),
+            ),
+        ).getOrThrow()
+        val nameWarning = byName.duplicateWarning
+        assertNotNull(nameWarning)
+        assertEquals(listOf("name"), nameWarning?.fields)
+        assertEquals(first.name, nameWarning?.matches?.single()?.name)
+        assertTrue(nameWarning?.message.orEmpty().contains("mismo nombre"))
+
+        val byTaxId = repository.create(
+            TenantDraft(
+                leaseId = 3,
+                name = "Otro Inquilino",
+                taxId = "800123",
+                beginDate = "2026-01-01",
+                endDate = "2026-12-31",
+                properties = listOf(TenantPropertyDraft(propertyId = 5, rent = "1000.00")),
+            ),
+        ).getOrThrow()
+        val taxWarning = byTaxId.duplicateWarning
+        assertNotNull(taxWarning)
+        assertEquals(listOf("tax_id"), taxWarning?.fields)
+        assertEquals("800123", taxWarning?.matches?.single()?.taxId)
+        assertTrue(taxWarning?.message.orEmpty().contains("documento"))
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun `fallo al leer duplicados no rompe el alta ni duplica la operacion pendiente`() = runBlocking {
+        val failingDao = object : TenantDao by database.tenantDao() {
+            override suspend fun all(): List<TenantEntity> = throw IllegalStateException("lectura fallida")
+        }
+        val failingRepository = DefaultTenantRepository(
+            api = deptosApi(server.url("/")),
+            db = database,
+            dao = failingDao,
+            opDao = database.pendingSyncOpDao(),
+            syncState = syncState,
+            syncTrigger = trigger,
+            json = testJson,
+            networkMonitor = networkMonitor,
+            sessionTokens = tokens,
+        )
+
+        val created = failingRepository.create(
+            TenantDraft(
+                leaseId = 3,
+                name = "Ana Pérez",
+                taxId = "800123",
+                beginDate = "2026-01-01",
+                endDate = "2026-12-31",
+                properties = listOf(TenantPropertyDraft(propertyId = 5, rent = "1000.00")),
+            ),
+        )
+
+        assertTrue(created.isSuccess)
+        assertNull(created.getOrThrow().duplicateWarning)
+        assertEquals(1, database.tenantDao().all().size)
+        assertEquals(1, database.pendingSyncOpDao().allFifo().size)
         assertEquals(0, server.requestCount)
     }
 }

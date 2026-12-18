@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.deptos.android.core.network.ApiFailure
 import com.deptos.android.core.session.AuthGateway
 import com.deptos.android.core.session.SessionState
+import com.deptos.android.domain.model.DeleteCheck
 import com.deptos.android.domain.model.Organization
 import com.deptos.android.domain.model.Permissions
 import com.deptos.android.domain.model.Property
@@ -71,6 +72,12 @@ data class PropertiesUiState(
     val deleted: Boolean = false,
     val currencySymbol: String = Organization.DEFAULT_CURRENCY_SYMBOL,
     val error: ApiFailure? = null,
+    val deleteCheck: DeleteCheck? = null,
+    val deleteCheckLoading: Boolean = false,
+    val deleteCheckError: ApiFailure? = null,
+    val deleteCheckLocalId: String? = null,
+    val deleteCheckVisible: Boolean = false,
+    val duplicateWarning: String? = null,
 ) {
     val hasActiveFilters: Boolean
         get() = query.isNotBlank() || kindFilter != null || statusFilter != PropertyStatusFilter.ALL
@@ -179,6 +186,7 @@ class PropertiesViewModel @Inject constructor(
                 surfaceError = false,
                 priceError = false,
                 error = null,
+                duplicateWarning = null,
             )
         }
     }
@@ -203,6 +211,7 @@ class PropertiesViewModel @Inject constructor(
                 surfaceError = false,
                 priceError = false,
                 error = null,
+                duplicateWarning = null,
             )
         }
     }
@@ -222,6 +231,7 @@ class PropertiesViewModel @Inject constructor(
                 surfaceError = false,
                 priceError = false,
                 error = null,
+                duplicateWarning = null,
             )
         }
     }
@@ -237,6 +247,7 @@ class PropertiesViewModel @Inject constructor(
                 surfaceError = false,
                 priceError = false,
                 error = null,
+                duplicateWarning = null,
             )
         }
     }
@@ -259,6 +270,13 @@ class PropertiesViewModel @Inject constructor(
         _uiState.update { it.copy(saving = true, error = null) }
         viewModelScope.launch {
             val draft = current.form.toDraft()
+            if (current.duplicateWarning == null) {
+                val warning = repository.duplicateWarning(current.editingLocalId, draft)
+                if (warning != null) {
+                    _uiState.update { it.copy(saving = false, duplicateWarning = warning.message) }
+                    return@launch
+                }
+            }
             val result = if (current.editingLocalId == null) {
                 repository.create(draft)
             } else {
@@ -283,6 +301,7 @@ class PropertiesViewModel @Inject constructor(
                             surfaceError = false,
                             priceError = false,
                             error = null,
+                            duplicateWarning = null,
                         )
                     }
                 }
@@ -336,6 +355,78 @@ class PropertiesViewModel @Inject constructor(
                     _uiState.update { it.copy(deleting = false, error = failure as? ApiFailure) }
                 }
         }
+    }
+
+    fun requestDelete(localId: String) {
+        val current = _uiState.value
+        if (!current.canWrite || current.deleting || current.saving) return
+        val serverId = current.detail?.takeIf { it.localId == localId }?.serverId
+            ?: latestProperties.firstOrNull { it.localId == localId }?.serverId
+        _uiState.update {
+            it.copy(
+                deleteCheckVisible = true,
+                deleteCheckLocalId = localId,
+                deleteCheck = null,
+                deleteCheckError = null,
+                deleteCheckLoading = serverId != null,
+                error = null,
+            )
+        }
+        if (serverId == null) return
+        viewModelScope.launch {
+            repository.deleteCheck(serverId)
+                .onSuccess { check ->
+                    _uiState.update { state ->
+                        if (state.deleteCheckLocalId != localId) {
+                            state
+                        } else {
+                            state.copy(deleteCheck = check, deleteCheckLoading = false, deleteCheckError = null)
+                        }
+                    }
+                }
+                .onFailure { failure ->
+                    _uiState.update { state ->
+                        if (state.deleteCheckLocalId != localId) {
+                            state
+                        } else {
+                            state.copy(
+                                deleteCheck = null,
+                                deleteCheckLoading = false,
+                                deleteCheckError = failure as? ApiFailure,
+                            )
+                        }
+                    }
+                }
+        }
+    }
+
+    fun cancelDelete() {
+        if (_uiState.value.deleting) return
+        _uiState.update {
+            it.copy(
+                deleteCheckVisible = false,
+                deleteCheckLocalId = null,
+                deleteCheck = null,
+                deleteCheckError = null,
+                deleteCheckLoading = false,
+            )
+        }
+    }
+
+    fun confirmDelete() {
+        val current = _uiState.value
+        val localId = current.deleteCheckLocalId ?: return
+        if (current.deleteCheck?.blocked == true) return
+        _uiState.update {
+            it.copy(
+                deleteCheckVisible = false,
+                deleteCheckLocalId = null,
+                deleteCheck = null,
+                deleteCheckError = null,
+                deleteCheckLoading = false,
+            )
+        }
+        deleteProperty(localId)
     }
 
     fun retryConflict(localId: String) {

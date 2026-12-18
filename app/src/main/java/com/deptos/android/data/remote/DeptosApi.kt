@@ -4,12 +4,15 @@ import com.deptos.android.data.remote.dto.ChangePasswordRequestDto
 import com.deptos.android.data.remote.dto.ContractNearRenewalDto
 import com.deptos.android.data.remote.dto.DashboardActivityDto
 import com.deptos.android.data.remote.dto.DashboardSummaryDto
+import com.deptos.android.data.remote.dto.DeleteCheckDto
 import com.deptos.android.data.remote.dto.LeaseDto
 import com.deptos.android.data.remote.dto.LeaseWriteDto
 import com.deptos.android.data.remote.dto.LoginRequestDto
 import com.deptos.android.data.remote.dto.MeDto
 import com.deptos.android.data.remote.dto.MemberCreateDto
 import com.deptos.android.data.remote.dto.MemberDto
+import com.deptos.android.data.remote.dto.MemberResetDto
+import com.deptos.android.data.remote.dto.MemberUpdateDto
 import com.deptos.android.data.remote.dto.MonthlyRentsDto
 import com.deptos.android.data.remote.dto.PageDto
 import com.deptos.android.data.remote.dto.PropertyDto
@@ -41,6 +44,13 @@ import com.deptos.android.data.remote.dto.SmtpTestRequestDto
 import com.deptos.android.data.remote.dto.SmtpTestResponseDto
 import com.deptos.android.data.remote.dto.TemplateCreateDto
 import com.deptos.android.data.remote.dto.TemplateDto
+import com.deptos.android.data.remote.dto.WhatsappRemindersDto
+import com.deptos.android.data.remote.dto.PaymentMethodCreateDto
+import com.deptos.android.data.remote.dto.PaymentMethodDto
+import com.deptos.android.data.remote.dto.PaymentMethodUpdateDto
+import com.deptos.android.data.remote.dto.ReceiptSeriesCreateDto
+import com.deptos.android.data.remote.dto.ReceiptSeriesDto
+import com.deptos.android.data.remote.dto.ReceiptSeriesUpdateDto
 import kotlinx.serialization.json.JsonElement
 import okhttp3.MultipartBody
 import okhttp3.RequestBody
@@ -74,6 +84,12 @@ interface DeptosApi {
     @POST("api/v1/auth/logout")
     suspend fun logout(@Body body: RefreshRequestDto)
 
+    @POST("api/v1/auth/logout")
+    suspend fun logoutWithToken(
+        @Header("Authorization") authorization: String,
+        @Body body: RefreshRequestDto,
+    )
+
     @POST("api/v1/auth/change-password")
     suspend fun changePassword(@Body body: ChangePasswordRequestDto)
 
@@ -90,7 +106,7 @@ interface DeptosApi {
     suspend fun updateRealm(@Body body: RealmUpdateDto): RealmDto
 
     @GET("api/v1/realm/members")
-    suspend fun members(): List<MemberDto>
+    suspend fun members(@Query("include_inactive") includeInactive: Boolean? = null): List<MemberDto>
 
     @POST("api/v1/realm/members")
     suspend fun addMember(@Body body: MemberCreateDto): MemberDto
@@ -336,4 +352,70 @@ interface DeptosApi {
 
     @POST("api/v1/realm/test-smtp")
     suspend fun testSmtp(@Body body: SmtpTestRequestDto): SmtpTestResponseDto
+
+    @PATCH("api/v1/realm/members/{id}")
+    suspend fun updateMember(
+        @Path("id") userId: Int,
+        @Body body: MemberUpdateDto,
+    ): MemberDto
+
+    @POST("api/v1/realm/members/{id}/activate")
+    suspend fun activateMember(@Path("id") userId: Int): MemberDto
+
+    @POST("api/v1/realm/members/{id}/deactivate")
+    suspend fun deactivateMember(@Path("id") userId: Int): MemberDto
+
+    @POST("api/v1/realm/members/{id}/password")
+    suspend fun resetMemberPassword(
+        @Path("id") userId: Int,
+        @Body body: MemberResetDto,
+    )
+
+    @GET("api/v1/properties/{id}/delete-check")
+    suspend fun propertyDeleteCheck(@Path("id") id: Int): DeleteCheckDto
+
+    @GET("api/v1/leases/{id}/delete-check")
+    suspend fun leaseDeleteCheck(@Path("id") id: Int): DeleteCheckDto
+
+    @GET("api/v1/tenants/{id}/delete-check")
+    suspend fun tenantDeleteCheck(@Path("id") id: Int): DeleteCheckDto
+
+    @GET("api/v1/reminders/whatsapp")
+    suspend fun whatsappReminders(
+        @Query("unpaid_days") unpaidDays: Int = 0,
+        @Query("contract_days") contractDays: Int = 30,
+        @Query("document_days") documentDays: Int = 30,
+    ): WhatsappRemindersDto
+
+    @GET("api/v1/realm/payment-methods")
+    suspend fun paymentMethods(
+        @Query("include_inactive") includeInactive: Boolean = false,
+    ): List<PaymentMethodDto>
+
+    @POST("api/v1/realm/payment-methods")
+    suspend fun createPaymentMethod(@Body body: PaymentMethodCreateDto): PaymentMethodDto
+
+    @PATCH("api/v1/realm/payment-methods/{id}")
+    suspend fun updatePaymentMethod(
+        @Path("id") id: Int,
+        @Body body: PaymentMethodUpdateDto,
+    ): PaymentMethodDto
+
+    @DELETE("api/v1/realm/payment-methods/{id}")
+    suspend fun deletePaymentMethod(@Path("id") id: Int)
+
+    @GET("api/v1/realm/receipt-series")
+    suspend fun receiptSeries(): List<ReceiptSeriesDto>
+
+    @POST("api/v1/realm/receipt-series")
+    suspend fun createReceiptSeries(@Body body: ReceiptSeriesCreateDto): ReceiptSeriesDto
+
+    @PATCH("api/v1/realm/receipt-series/{id}")
+    suspend fun updateReceiptSeries(
+        @Path("id") id: Int,
+        @Body body: ReceiptSeriesUpdateDto,
+    ): ReceiptSeriesDto
+
+    @DELETE("api/v1/realm/receipt-series/{id}")
+    suspend fun deleteReceiptSeries(@Path("id") id: Int)
 }

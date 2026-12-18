@@ -68,6 +68,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.deptos.android.R
 import com.deptos.android.core.pdf.PdfExportFiles
 import com.deptos.android.domain.model.MoneyFormat
+import com.deptos.android.domain.model.PaymentMethod
 import com.deptos.android.domain.model.PaymentType
 import com.deptos.android.domain.model.Property
 import com.deptos.android.domain.model.SecurityDepositDraft
@@ -80,6 +81,8 @@ import com.deptos.android.ui.CollapsibleSection
 import com.deptos.android.ui.ContactAction
 import com.deptos.android.ui.ContactActionsRow
 import com.deptos.android.ui.DatePickerField
+import com.deptos.android.ui.DeleteCheckDialog
+import com.deptos.android.ui.DuplicateWarningBanner
 import com.deptos.android.ui.FormErrorScroller
 import com.deptos.android.feature.emails.SendEmailDialog
 import com.deptos.android.ui.LocalAppSnackbar
@@ -160,7 +163,9 @@ fun TenantsScreen(
                 state = state,
                 onBack = viewModel::closeDetail,
                 onEdit = viewModel::openEditForm,
-                onDelete = viewModel::deleteTenant,
+                onRequestDelete = viewModel::requestDelete,
+                onConfirmDelete = viewModel::confirmDelete,
+                onCancelDelete = viewModel::cancelDelete,
                 onRetry = viewModel::retryConflict,
                 onDiscard = viewModel::discardLocalChange,
                 onRequestRenew = viewModel::requestRenew,
@@ -388,7 +393,9 @@ private fun TenantDetailScreen(
     state: TenantsUiState,
     onBack: () -> Unit,
     onEdit: (Tenant) -> Unit,
-    onDelete: (String) -> Unit,
+    onRequestDelete: (String) -> Unit,
+    onConfirmDelete: () -> Unit,
+    onCancelDelete: () -> Unit,
     onRetry: (String) -> Unit,
     onDiscard: (String) -> Unit,
     onRequestRenew: (String) -> Unit,
@@ -422,10 +429,19 @@ private fun TenantDetailScreen(
     onConsumeGeneratedPdf: () -> Unit,
     onClearError: () -> Unit,
 ) {
-    var confirmDelete by rememberSaveable { mutableStateOf(false) }
     var depositDialogVisible by rememberSaveable { mutableStateOf(false) }
     var moreActionsExpanded by rememberSaveable { mutableStateOf(false) }
     val tenant = state.detail
+    val countLabels = remember {
+        mapOf(
+            "rents" to R.string.delete_count_rents,
+            "rent_payments" to R.string.delete_count_rent_payments,
+            "deposit_entries" to R.string.delete_count_deposit_entries,
+            "documents" to R.string.delete_count_documents,
+            "contacts" to R.string.delete_count_contacts,
+            "property_assignments" to R.string.delete_count_property_assignments,
+        )
+    }
     val context = LocalContext.current
     val snackbar = LocalAppSnackbar.current
     val shareFailedMessage = stringResource(R.string.pdf_share_failed)
@@ -679,7 +695,10 @@ private fun TenantDetailScreen(
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                text = "${deposit.date} · ${deposit.paymentType.label()}",
+                                text = "${deposit.date} · ${
+                                    deposit.paymentMethodLabel?.takeIf { it.isNotBlank() }
+                                        ?: deposit.paymentType.label()
+                                }",
                                 style = MaterialTheme.typography.bodySmall,
                             )
                             deposit.reference?.takeIf { it.isNotBlank() }?.let {
@@ -773,7 +792,7 @@ private fun TenantDetailScreen(
                                 },
                                 onClick = {
                                     moreActionsExpanded = false
-                                    confirmDelete = true
+                                    onRequestDelete(tenant.localId)
                                 },
                                 enabled = actions.canDelete,
                             )
@@ -788,26 +807,20 @@ private fun TenantDetailScreen(
             }
         }
     }
-    if (confirmDelete && tenant != null) {
-        AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text(stringResource(R.string.tenant_delete)) },
-            text = { Text(stringResource(R.string.tenant_delete_confirm)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmDelete = false
-                        onDelete(tenant.localId)
-                    },
-                ) {
-                    Text(stringResource(R.string.tenant_confirm_delete))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmDelete = false }) {
-                    Text(stringResource(R.string.tenant_cancel))
-                }
-            },
+    if (state.deleteCheckVisible && tenant != null) {
+        DeleteCheckDialog(
+            title = stringResource(R.string.tenant_delete),
+            intro = stringResource(R.string.tenant_delete_confirm),
+            confirmLabel = stringResource(R.string.tenant_confirm_delete),
+            cancelLabel = stringResource(R.string.tenant_cancel),
+            check = state.deleteCheck,
+            loading = state.deleteCheckLoading,
+            failure = state.deleteCheckError,
+            blockedFallback = stringResource(R.string.delete_check_blocked_fallback),
+            unverifiedMessage = stringResource(R.string.delete_check_unverified),
+            countLabels = countLabels,
+            onConfirm = onConfirmDelete,
+            onDismiss = onCancelDelete,
         )
     }
     if (state.pendingRenewLocalId != null) {
@@ -863,6 +876,7 @@ private fun TenantDetailScreen(
     if (depositDialogVisible && tenant != null) {
         DepositDialog(
             saving = state.depositSaving,
+            paymentMethods = state.paymentMethods,
             error = state.error?.messageText(),
             onDismiss = { depositDialogVisible = false },
             onConfirm = { draft -> onAddDeposit(tenant.localId, draft) },
@@ -1283,9 +1297,34 @@ private fun SettlementRow(
     }
 }
 
+internal fun depositDraftForSelection(
+    kind: String,
+    amount: String,
+    date: String,
+    selectedCode: String,
+    reference: String,
+    paymentMethods: List<PaymentMethod>,
+): SecurityDepositDraft {
+    val selectedMethod = paymentMethods.firstOrNull { it.code == selectedCode }
+    val paymentType = when {
+        selectedMethod == null -> PaymentType.fromWire(selectedCode)
+        selectedMethod.isStandard -> PaymentType.fromWire(selectedMethod.code)
+        else -> PaymentType.OTHER
+    }
+    return SecurityDepositDraft(
+        kind = SecurityDepositKind.fromWire(kind),
+        amount = amount.trim(),
+        date = date.trim(),
+        paymentType = paymentType,
+        reference = reference.trim(),
+        paymentMethod = selectedMethod?.takeIf { !it.isStandard }?.code,
+    )
+}
+
 @Composable
 private fun DepositDialog(
     saving: Boolean,
+    paymentMethods: List<PaymentMethod>,
     error: String?,
     onDismiss: () -> Unit,
     onConfirm: (SecurityDepositDraft) -> Unit,
@@ -1333,12 +1372,22 @@ private fun DepositDialog(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    PaymentType.entries.forEach { option ->
-                        FilterChip(
-                            selected = paymentType == option.wire,
-                            onClick = { paymentType = option.wire },
-                            label = { Text(option.label()) },
-                        )
+                    if (paymentMethods.isEmpty()) {
+                        PaymentType.entries.forEach { option ->
+                            FilterChip(
+                                selected = paymentType == option.wire,
+                                onClick = { paymentType = option.wire },
+                                label = { Text(option.label()) },
+                            )
+                        }
+                    } else {
+                        paymentMethods.forEach { method ->
+                            FilterChip(
+                                selected = paymentType == method.code,
+                                onClick = { paymentType = method.code },
+                                label = { Text(method.name) },
+                            )
+                        }
                     }
                 }
                 TenantField(reference, stringResource(R.string.tenant_deposit_reference), true) { reference = it }
@@ -1352,12 +1401,13 @@ private fun DepositDialog(
                 enabled = !saving,
                 onClick = {
                     onConfirm(
-                        SecurityDepositDraft(
-                            kind = SecurityDepositKind.fromWire(kind),
-                            amount = amount.trim(),
-                            date = date.trim(),
-                            paymentType = PaymentType.fromWire(paymentType),
-                            reference = reference.trim(),
+                        depositDraftForSelection(
+                            kind = kind,
+                            amount = amount,
+                            date = date,
+                            selectedCode = paymentType,
+                            reference = reference,
+                            paymentMethods = paymentMethods,
                         ),
                     )
                 },
@@ -1516,6 +1566,9 @@ private fun TenantFormScreen(
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
             )
+        }
+        state.duplicateWarning?.let { warning ->
+            DuplicateWarningBanner(message = warning)
         }
         CollapsibleSection(
             title = stringResource(R.string.tenant_section_personal),
@@ -2167,7 +2220,15 @@ private fun TenantFormScreen(
                 enabled = !state.saving,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(stringResource(if (state.saving) R.string.tenant_saving else R.string.tenant_save))
+                Text(
+                    stringResource(
+                        when {
+                            state.saving -> R.string.tenant_saving
+                            state.duplicateWarning != null -> R.string.duplicate_warning_save_anyway
+                            else -> R.string.tenant_save
+                        },
+                    ),
+                )
             }
         }
     }

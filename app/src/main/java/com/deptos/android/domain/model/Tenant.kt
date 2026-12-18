@@ -72,6 +72,8 @@ data class SecurityDeposit(
     val date: String,
     val paymentType: PaymentType,
     val reference: String? = null,
+    val paymentMethodCode: String? = null,
+    val paymentMethodLabel: String? = null,
     val createdAt: String = "",
     val updatedAt: String = "",
 )
@@ -111,6 +113,7 @@ data class Tenant(
     val syncStatus: SyncStatus = SyncStatus.SYNCED,
     val createdAt: String = "",
     val updatedAt: String = "",
+    val duplicateWarning: DuplicateWarning? = null,
 )
 
 data class TenantContactDraft(
@@ -160,6 +163,7 @@ data class SecurityDepositDraft(
     val date: String,
     val paymentType: PaymentType,
     val reference: String? = null,
+    val paymentMethod: String? = null,
 )
 
 data class TenantTerminationDraft(

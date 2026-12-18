@@ -28,7 +28,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         EmailLogEntity::class,
         NotificationLogEntity::class,
     ],
-    version = 8,
+    version = 9,
     exportSchema = true,
 )
 abstract class DeptosDatabase : RoomDatabase() {
@@ -270,6 +270,19 @@ object DatabaseMigrations {
                     "`alert_key` TEXT NOT NULL, `kind` TEXT NOT NULL, `title` TEXT NOT NULL, " +
                     "`body` TEXT NOT NULL, `created_at` INTEGER NOT NULL, PRIMARY KEY(`alert_key`))",
             )
+        }
+    }
+
+    val MIGRATION_8_9 = object : Migration(8, 9) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `rent_payments` ADD COLUMN `payment_method` TEXT")
+            db.execSQL("ALTER TABLE `rent_payments` ADD COLUMN `payment_method_label` TEXT")
+            db.execSQL("ALTER TABLE `rent_payments` ADD COLUMN `receipt_series_id` INTEGER")
+            db.execSQL("ALTER TABLE `rent_payments` ADD COLUMN `receipt_number` INTEGER")
+            db.execSQL("ALTER TABLE `rent_payments` ADD COLUMN `receipt_prefix` TEXT")
+            db.execSQL("ALTER TABLE `rent_payments` ADD COLUMN `receipt_label` TEXT")
+            db.execSQL("ALTER TABLE `security_deposits` ADD COLUMN `payment_method` TEXT")
+            db.execSQL("ALTER TABLE `security_deposits` ADD COLUMN `payment_method_label` TEXT")
         }
     }
 }

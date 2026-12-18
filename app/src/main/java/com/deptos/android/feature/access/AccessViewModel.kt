@@ -6,9 +6,11 @@ import androidx.lifecycle.viewModelScope
 import com.deptos.android.core.network.ApiFailure
 import com.deptos.android.core.session.AuthGateway
 import com.deptos.android.core.session.SessionState
+import com.deptos.android.domain.model.MemberUpdate
 import com.deptos.android.domain.model.NewMember
 import com.deptos.android.domain.model.OrganizationMember
 import com.deptos.android.domain.model.Permissions
+import com.deptos.android.domain.model.RealmRole
 import com.deptos.android.domain.repository.RealmRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -23,6 +25,7 @@ data class AccessUiState(
     val members: List<OrganizationMember> = emptyList(),
     val canManage: Boolean = false,
     val error: ApiFailure? = null,
+    val showInactive: Boolean = false,
     val email: String = "",
     val firstname: String = "",
     val lastname: String = "",
@@ -34,6 +37,27 @@ data class AccessUiState(
     val pendingRemoveId: Int? = null,
     val added: Boolean = false,
     val removed: Boolean = false,
+    val editingId: Int? = null,
+    val editFirstname: String = "",
+    val editLastname: String = "",
+    val editEmail: String = "",
+    val editing: Boolean = false,
+    val editError: ApiFailure? = null,
+    val editMissingFields: Boolean = false,
+    val editEmailInvalid: Boolean = false,
+    val updated: Boolean = false,
+    val resetId: Int? = null,
+    val resetPass: String = "",
+    val resetConfirm: String = "",
+    val resetting: Boolean = false,
+    val resetError: ApiFailure? = null,
+    val resetTooShort: Boolean = false,
+    val resetMismatch: Boolean = false,
+    val resetDone: Boolean = false,
+    val pendingToggleId: Int? = null,
+    val togglingId: Int? = null,
+    val activated: Boolean = false,
+    val deactivated: Boolean = false,
 )
 
 @HiltViewModel
@@ -58,8 +82,9 @@ class AccessViewModel @Inject constructor(
 
     fun load() {
         _uiState.update { it.copy(loading = true, error = null) }
+        val includeInactive = _uiState.value.showInactive
         viewModelScope.launch {
-            realmRepository.members()
+            realmRepository.members(includeInactive)
                 .onSuccess { members ->
                     _uiState.update { it.copy(loading = false, members = members, error = null) }
                 }
@@ -67,6 +92,13 @@ class AccessViewModel @Inject constructor(
                     _uiState.update { it.copy(loading = false, error = failure as? ApiFailure) }
                 }
         }
+    }
+
+    fun onShowInactiveChange(include: Boolean) {
+        val current = _uiState.value
+        if (current.showInactive == include || current.loading) return
+        _uiState.update { it.copy(showInactive = include) }
+        load()
     }
 
     fun onEmailChange(value: String) {
@@ -165,12 +197,247 @@ class AccessViewModel @Inject constructor(
         }
     }
 
+    fun requestEditMember(userId: Int) {
+        val current = _uiState.value
+        if (!current.canManage || current.editing || current.removingId != null) return
+        val member = current.members.firstOrNull { it.id == userId } ?: return
+        if (member.role == RealmRole.OWNER) return
+        _uiState.update {
+            it.copy(
+                editingId = member.id,
+                editFirstname = member.firstname,
+                editLastname = member.lastname,
+                editEmail = member.email,
+                editError = null,
+                editMissingFields = false,
+                editEmailInvalid = false,
+                updated = false,
+            )
+        }
+    }
+
+    fun onEditFirstnameChange(value: String) {
+        if (_uiState.value.editing) return
+        _uiState.update {
+            it.copy(editFirstname = value, editError = null, editMissingFields = false, updated = false)
+        }
+    }
+
+    fun onEditLastnameChange(value: String) {
+        if (_uiState.value.editing) return
+        _uiState.update {
+            it.copy(editLastname = value, editError = null, editMissingFields = false, updated = false)
+        }
+    }
+
+    fun onEditEmailChange(value: String) {
+        if (_uiState.value.editing) return
+        _uiState.update {
+            it.copy(
+                editEmail = value,
+                editError = null,
+                editMissingFields = false,
+                editEmailInvalid = false,
+                updated = false,
+            )
+        }
+    }
+
+    fun cancelEditMember() {
+        if (_uiState.value.editing) return
+        _uiState.update {
+            it.copy(
+                editingId = null,
+                editError = null,
+                editMissingFields = false,
+                editEmailInvalid = false,
+            )
+        }
+    }
+
+    fun confirmEditMember() {
+        val current = _uiState.value
+        val userId = current.editingId ?: return
+        if (!current.canManage || current.editing) return
+        if (listOf(current.editFirstname, current.editLastname, current.editEmail).any { it.isBlank() }) {
+            _uiState.update { it.copy(editMissingFields = true) }
+            return
+        }
+        val email = current.editEmail.trim()
+        if (!EMAIL_REGEX.matches(email)) {
+            _uiState.update { it.copy(editEmailInvalid = true) }
+            return
+        }
+
+        _uiState.update { it.copy(editing = true, editError = null, updated = false) }
+        viewModelScope.launch {
+            realmRepository.updateMember(
+                userId,
+                MemberUpdate(
+                    firstname = current.editFirstname.trim(),
+                    lastname = current.editLastname.trim(),
+                    email = email,
+                ),
+            ).onSuccess {
+                _uiState.update { it.copy(editing = false, editingId = null, updated = true, editError = null) }
+                load()
+            }.onFailure { failure ->
+                _uiState.update { it.copy(editing = false, editError = failure as? ApiFailure) }
+            }
+        }
+    }
+
+    fun requestResetMemberPassword(userId: Int) {
+        val current = _uiState.value
+        if (!current.canManage || current.resetting || current.removingId != null) return
+        val member = current.members.firstOrNull { it.id == userId } ?: return
+        if (member.role == RealmRole.OWNER) return
+        _uiState.update {
+            it.copy(
+                resetId = member.id,
+                resetPass = "",
+                resetConfirm = "",
+                resetError = null,
+                resetTooShort = false,
+                resetMismatch = false,
+                resetDone = false,
+            )
+        }
+    }
+
+    fun onResetPassChange(value: String) {
+        if (_uiState.value.resetting) return
+        _uiState.update {
+            it.copy(
+                resetPass = value,
+                resetError = null,
+                resetTooShort = false,
+                resetMismatch = false,
+                resetDone = false,
+            )
+        }
+    }
+
+    fun onResetConfirmChange(value: String) {
+        if (_uiState.value.resetting) return
+        _uiState.update {
+            it.copy(resetConfirm = value, resetError = null, resetMismatch = false, resetDone = false)
+        }
+    }
+
+    fun cancelResetMemberPassword() {
+        if (_uiState.value.resetting) return
+        _uiState.update {
+            it.copy(
+                resetId = null,
+                resetPass = "",
+                resetConfirm = "",
+                resetError = null,
+                resetTooShort = false,
+                resetMismatch = false,
+            )
+        }
+    }
+
+    fun confirmResetMemberPassword() {
+        val current = _uiState.value
+        val userId = current.resetId ?: return
+        if (!current.canManage || current.resetting) return
+        if (current.resetPass.length < MIN_PASS_LENGTH) {
+            _uiState.update { it.copy(resetTooShort = true) }
+            return
+        }
+        if (current.resetPass != current.resetConfirm) {
+            _uiState.update { it.copy(resetMismatch = true) }
+            return
+        }
+
+        _uiState.update { it.copy(resetting = true, resetError = null, resetDone = false) }
+        viewModelScope.launch {
+            realmRepository.resetMemberPassword(userId, current.resetPass)
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(
+                            resetting = false,
+                            resetId = null,
+                            resetPass = "",
+                            resetConfirm = "",
+                            resetDone = true,
+                        )
+                    }
+                }
+                .onFailure { failure ->
+                    _uiState.update { it.copy(resetting = false, resetError = failure as? ApiFailure) }
+                }
+        }
+    }
+
+    fun requestToggleMember(userId: Int) {
+        val current = _uiState.value
+        if (!current.canManage || current.togglingId != null || current.pendingToggleId != null) return
+        val member = current.members.firstOrNull { it.id == userId } ?: return
+        if (member.role == RealmRole.OWNER) return
+        _uiState.update {
+            it.copy(pendingToggleId = userId, activated = false, deactivated = false)
+        }
+    }
+
+    fun cancelToggleMember() {
+        if (_uiState.value.togglingId != null) return
+        _uiState.update { it.copy(pendingToggleId = null) }
+    }
+
+    fun confirmToggleMember() {
+        val current = _uiState.value
+        val userId = current.pendingToggleId ?: return
+        if (!current.canManage || current.togglingId != null) return
+        val member = current.members.firstOrNull { it.id == userId } ?: return
+        val deactivating = member.isActive
+
+        _uiState.update { it.copy(pendingToggleId = null, togglingId = userId, error = null) }
+        viewModelScope.launch {
+            val result = if (deactivating) {
+                realmRepository.deactivateMember(userId)
+            } else {
+                realmRepository.activateMember(userId)
+            }
+            result.onSuccess {
+                _uiState.update {
+                    it.copy(
+                        togglingId = null,
+                        activated = !deactivating,
+                        deactivated = deactivating,
+                    )
+                }
+                load()
+            }.onFailure { failure ->
+                _uiState.update { it.copy(togglingId = null, error = failure as? ApiFailure) }
+            }
+        }
+    }
+
     fun consumeAdded() {
         _uiState.update { it.copy(added = false) }
     }
 
     fun consumeRemoved() {
         _uiState.update { it.copy(removed = false) }
+    }
+
+    fun consumeUpdated() {
+        _uiState.update { it.copy(updated = false) }
+    }
+
+    fun consumeResetDone() {
+        _uiState.update { it.copy(resetDone = false) }
+    }
+
+    fun consumeActivated() {
+        _uiState.update { it.copy(activated = false) }
+    }
+
+    fun consumeDeactivated() {
+        _uiState.update { it.copy(deactivated = false) }
     }
 
     private fun canManage(): Boolean {
@@ -182,5 +449,7 @@ class AccessViewModel @Inject constructor(
         const val EMAIL_KEY = "member_email"
         const val FIRSTNAME_KEY = "member_firstname"
         const val LASTNAME_KEY = "member_lastname"
+        const val MIN_PASS_LENGTH = 8
+        val EMAIL_REGEX = Regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")
     }
 }

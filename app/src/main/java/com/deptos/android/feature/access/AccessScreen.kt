@@ -2,6 +2,8 @@ package com.deptos.android.feature.access
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,8 +14,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -57,9 +59,29 @@ fun AccessScreen(viewModel: AccessViewModel = hiltViewModel()) {
         onRetry = viewModel::load,
         onConsumeAdded = viewModel::consumeAdded,
         onConsumeRemoved = viewModel::consumeRemoved,
+        onShowInactiveChange = viewModel::onShowInactiveChange,
+        onRequestEdit = viewModel::requestEditMember,
+        onEditFirstnameChange = viewModel::onEditFirstnameChange,
+        onEditLastnameChange = viewModel::onEditLastnameChange,
+        onEditEmailChange = viewModel::onEditEmailChange,
+        onConfirmEdit = viewModel::confirmEditMember,
+        onCancelEdit = viewModel::cancelEditMember,
+        onRequestResetPass = viewModel::requestResetMemberPassword,
+        onResetPassChange = viewModel::onResetPassChange,
+        onResetConfirmChange = viewModel::onResetConfirmChange,
+        onConfirmResetPass = viewModel::confirmResetMemberPassword,
+        onCancelResetPass = viewModel::cancelResetMemberPassword,
+        onRequestToggle = viewModel::requestToggleMember,
+        onConfirmToggle = viewModel::confirmToggleMember,
+        onCancelToggle = viewModel::cancelToggleMember,
+        onConsumeUpdated = viewModel::consumeUpdated,
+        onConsumeResetDone = viewModel::consumeResetDone,
+        onConsumeActivated = viewModel::consumeActivated,
+        onConsumeDeactivated = viewModel::consumeDeactivated,
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AccessContent(
     state: AccessUiState,
@@ -74,10 +96,33 @@ fun AccessContent(
     onRetry: () -> Unit,
     onConsumeAdded: () -> Unit = {},
     onConsumeRemoved: () -> Unit = {},
+    onShowInactiveChange: (Boolean) -> Unit = {},
+    onRequestEdit: (Int) -> Unit = {},
+    onEditFirstnameChange: (String) -> Unit = {},
+    onEditLastnameChange: (String) -> Unit = {},
+    onEditEmailChange: (String) -> Unit = {},
+    onConfirmEdit: () -> Unit = {},
+    onCancelEdit: () -> Unit = {},
+    onRequestResetPass: (Int) -> Unit = {},
+    onResetPassChange: (String) -> Unit = {},
+    onResetConfirmChange: (String) -> Unit = {},
+    onConfirmResetPass: () -> Unit = {},
+    onCancelResetPass: () -> Unit = {},
+    onRequestToggle: (Int) -> Unit = {},
+    onConfirmToggle: () -> Unit = {},
+    onCancelToggle: () -> Unit = {},
+    onConsumeUpdated: () -> Unit = {},
+    onConsumeResetDone: () -> Unit = {},
+    onConsumeActivated: () -> Unit = {},
+    onConsumeDeactivated: () -> Unit = {},
 ) {
     val snackbar = LocalAppSnackbar.current
     val addedMessage = stringResource(R.string.members_added)
     val removedMessage = stringResource(R.string.members_removed)
+    val updatedMessage = stringResource(R.string.members_updated)
+    val resetDoneMessage = stringResource(R.string.members_reset_pass_done)
+    val activatedMessage = stringResource(R.string.members_activated)
+    val deactivatedMessage = stringResource(R.string.members_deactivated)
     LaunchedEffect(state.added) {
         if (state.added) {
             snackbar?.showSnackbar(addedMessage)
@@ -88,6 +133,30 @@ fun AccessContent(
         if (state.removed) {
             snackbar?.showSnackbar(removedMessage)
             onConsumeRemoved()
+        }
+    }
+    LaunchedEffect(state.updated) {
+        if (state.updated) {
+            snackbar?.showSnackbar(updatedMessage)
+            onConsumeUpdated()
+        }
+    }
+    LaunchedEffect(state.resetDone) {
+        if (state.resetDone) {
+            snackbar?.showSnackbar(resetDoneMessage)
+            onConsumeResetDone()
+        }
+    }
+    LaunchedEffect(state.activated) {
+        if (state.activated) {
+            snackbar?.showSnackbar(activatedMessage)
+            onConsumeActivated()
+        }
+    }
+    LaunchedEffect(state.deactivated) {
+        if (state.deactivated) {
+            snackbar?.showSnackbar(deactivatedMessage)
+            onConsumeDeactivated()
         }
     }
     Column(
@@ -109,6 +178,13 @@ fun AccessContent(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
+        FilterChip(
+            selected = state.showInactive,
+            onClick = { onShowInactiveChange(!state.showInactive) },
+            label = { Text(stringResource(R.string.members_show_inactive)) },
+            enabled = !state.loading,
+        )
+
         if (state.loading) {
             val loadingDescription = stringResource(R.string.loading_content_description)
             CircularProgressIndicator(
@@ -127,40 +203,86 @@ fun AccessContent(
             }
         }
 
+        val actionsEnabled = !state.editing &&
+            !state.resetting &&
+            state.removingId == null &&
+            state.togglingId == null
         state.members.forEach { member ->
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = member.fullName,
-                        style = MaterialTheme.typography.bodyLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = member.email,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = stringResource(
-                            if (member.role == RealmRole.OWNER) R.string.members_owner else R.string.members_collaborator,
-                        ),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = member.fullName,
+                            style = MaterialTheme.typography.bodyLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = member.email,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = stringResource(
+                                    if (member.role == RealmRole.OWNER) {
+                                        R.string.members_owner
+                                    } else {
+                                        R.string.members_collaborator
+                                    },
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            if (!member.isActive) {
+                                Text(
+                                    text = stringResource(R.string.members_inactive),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
+                    }
                 }
                 if (state.canManage && member.role != RealmRole.OWNER) {
-                    TextButton(
-                        onClick = { onRequestRemove(member.id) },
-                        enabled = state.removingId == null,
-                    ) {
-                        Text(stringResource(R.string.members_remove))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(
+                            onClick = { onRequestEdit(member.id) },
+                            enabled = actionsEnabled,
+                        ) {
+                            Text(stringResource(R.string.members_edit))
+                        }
+                        TextButton(
+                            onClick = { onRequestResetPass(member.id) },
+                            enabled = actionsEnabled,
+                        ) {
+                            Text(stringResource(R.string.members_reset_pass))
+                        }
+                        TextButton(
+                            onClick = { onRequestToggle(member.id) },
+                            enabled = actionsEnabled,
+                        ) {
+                            Text(
+                                stringResource(
+                                    if (member.isActive) R.string.members_deactivate else R.string.members_reactivate,
+                                ),
+                            )
+                        }
+                        TextButton(
+                            onClick = { onRequestRemove(member.id) },
+                            enabled = actionsEnabled,
+                        ) {
+                            Text(stringResource(R.string.members_remove))
+                        }
                     }
                 }
             }
@@ -264,4 +386,190 @@ fun AccessContent(
             },
         )
     }
+    if (state.editingId != null) {
+        AlertDialog(
+            onDismissRequest = onCancelEdit,
+            title = { Text(stringResource(R.string.members_edit_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = state.editFirstname,
+                        onValueChange = onEditFirstnameChange,
+                        label = { Text(stringResource(R.string.signup_firstname)) },
+                        enabled = !state.editing,
+                        singleLine = true,
+                        isError = state.editMissingFields && state.editFirstname.isBlank(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = state.editLastname,
+                        onValueChange = onEditLastnameChange,
+                        label = { Text(stringResource(R.string.signup_lastname)) },
+                        enabled = !state.editing,
+                        singleLine = true,
+                        isError = state.editMissingFields && state.editLastname.isBlank(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = state.editEmail,
+                        onValueChange = onEditEmailChange,
+                        label = { Text(stringResource(R.string.login_email)) },
+                        enabled = !state.editing,
+                        singleLine = true,
+                        isError = (state.editMissingFields && state.editEmail.isBlank()) || state.editEmailInvalid,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (state.editMissingFields) {
+                        Text(
+                            text = stringResource(R.string.members_edit_missing),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                    }
+                    if (state.editEmailInvalid) {
+                        Text(
+                            text = stringResource(R.string.members_edit_email_invalid),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                    }
+                    state.editError?.let { error ->
+                        Text(
+                            text = error.messageText(),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = onConfirmEdit, enabled = !state.editing) {
+                    Text(stringResource(R.string.members_save))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onCancelEdit, enabled = !state.editing) {
+                    Text(stringResource(R.string.members_cancel))
+                }
+            },
+        )
+    }
+    if (state.resetId != null) {
+        AlertDialog(
+            onDismissRequest = onCancelResetPass,
+            title = { Text(stringResource(R.string.members_reset_pass_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PasswordField(
+                        value = state.resetPass,
+                        onValueChange = onResetPassChange,
+                        label = stringResource(R.string.members_reset_pass_new),
+                        enabled = !state.resetting,
+                        isError = state.resetTooShort,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    PasswordField(
+                        value = state.resetConfirm,
+                        onValueChange = onResetConfirmChange,
+                        label = stringResource(R.string.members_reset_pass_repeat),
+                        enabled = !state.resetting,
+                        isError = state.resetMismatch,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (state.resetTooShort) {
+                        Text(
+                            text = stringResource(R.string.members_reset_pass_too_short),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                    }
+                    if (state.resetMismatch) {
+                        Text(
+                            text = stringResource(R.string.error_password_mismatch),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                    }
+                    state.resetError?.let { error ->
+                        Text(
+                            text = error.messageText(),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = onConfirmResetPass, enabled = !state.resetting) {
+                    Text(stringResource(R.string.members_save))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onCancelResetPass, enabled = !state.resetting) {
+                    Text(stringResource(R.string.members_cancel))
+                }
+            },
+        )
+    }
+    val pendingToggle = state.members.firstOrNull { it.id == state.pendingToggleId }
+    if (state.pendingToggleId != null && pendingToggle != null) {
+        val active = pendingToggle.isActive
+        val pendingName = pendingToggle.fullName.takeIf { it.isNotBlank() } ?: pendingToggle.email
+        AlertDialog(
+            onDismissRequest = onCancelToggle,
+            title = {
+                Text(
+                    stringResource(
+                        if (active) {
+                            R.string.members_deactivate_confirm_title
+                        } else {
+                            R.string.members_activate_confirm_title
+                        },
+                    ),
+                )
+            },
+            text = {
+                Text(toggleConfirmMessage(active, pendingName))
+            },
+            confirmButton = {
+                TextButton(onClick = onConfirmToggle) {
+                    Text(
+                        stringResource(
+                            if (active) {
+                                R.string.members_deactivate_confirm_button
+                            } else {
+                                R.string.members_activate_confirm_button
+                            },
+                        ),
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onCancelToggle) {
+                    Text(stringResource(R.string.members_cancel))
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun toggleConfirmMessage(active: Boolean, name: String): String = if (name.isNotBlank()) {
+    stringResource(
+        if (active) R.string.members_deactivate_confirm else R.string.members_activate_confirm,
+        name,
+    )
+} else {
+    stringResource(
+        if (active) R.string.members_deactivate_confirm_generic else R.string.members_activate_confirm_generic,
+    )
 }

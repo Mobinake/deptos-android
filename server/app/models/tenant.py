@@ -53,6 +53,7 @@ class Tenant(Base, TimestampMixin):
     reference: Mapped[str | None] = mapped_column(String(60), nullable=True)
     lease_id: Mapped[int] = mapped_column(
         ForeignKey("leases.id", ondelete="RESTRICT"),
+        index=True,
         nullable=False,
     )
     name: Mapped[str] = mapped_column(String(180), nullable=False)
@@ -133,6 +134,8 @@ class SecurityDepositEntry(Base, TimestampMixin):
     amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
     date: Mapped[date] = mapped_column(Date, nullable=False)
     payment_type: Mapped[PaymentType] = mapped_column(_PAYMENT_TYPE, nullable=False)
+    payment_method: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    payment_method_label: Mapped[str | None] = mapped_column(String(120), nullable=True)
     reference: Mapped[str | None] = mapped_column(String(120), nullable=True)
 
 

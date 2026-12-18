@@ -46,6 +46,8 @@ data class Organization(
     val currencySymbol: String = DEFAULT_CURRENCY_SYMBOL,
     val locale: String = DEFAULT_LOCALE,
     val timezone: String = DEFAULT_TIMEZONE,
+    val logoUrl: String? = null,
+    val documentFooter: String? = null,
 ) {
     val hasConfiguredData: Boolean
         get() = companyInfo.hasData() ||
@@ -55,7 +57,9 @@ data class Organization(
             currency != DEFAULT_CURRENCY ||
             currencySymbol != DEFAULT_CURRENCY_SYMBOL ||
             locale != DEFAULT_LOCALE ||
-            timezone != DEFAULT_TIMEZONE
+            timezone != DEFAULT_TIMEZONE ||
+            !logoUrl.isNullOrBlank() ||
+            !documentFooter.isNullOrBlank()
 
     companion object {
         const val DEFAULT_CURRENCY = "PYG"
@@ -76,6 +80,8 @@ data class OrganizationPatch(
     val currencySymbol: String? = null,
     val locale: String? = null,
     val timezone: String? = null,
+    val logoUrl: String? = null,
+    val documentFooter: String? = null,
 )
 
 data class OrganizationMember(
@@ -84,6 +90,7 @@ data class OrganizationMember(
     val firstname: String = "",
     val lastname: String = "",
     val role: RealmRole? = null,
+    val isActive: Boolean = true,
 ) {
     val fullName: String
         get() = listOf(firstname.trim(), lastname.trim()).filter { it.isNotBlank() }.joinToString(" ")
@@ -95,6 +102,12 @@ data class NewMember(
     val firstname: String,
     val lastname: String,
     val password: String,
+)
+
+data class MemberUpdate(
+    val firstname: String? = null,
+    val lastname: String? = null,
+    val email: String? = null,
 )
 
 private fun CompanyInfo.hasData(): Boolean =

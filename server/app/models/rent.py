@@ -170,6 +170,13 @@ class RentLineItem(Base):
 
 class RentPayment(Base, TimestampMixin):
     __tablename__ = "rent_payments"
+    __table_args__ = (
+        UniqueConstraint(
+            "receipt_series_id",
+            "receipt_number",
+            name="uq_rent_payments_receipt_number",
+        ),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     rent_id: Mapped[int] = mapped_column(
@@ -180,7 +187,23 @@ class RentPayment(Base, TimestampMixin):
     date: Mapped[date] = mapped_column(Date, nullable=False)
     amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
     payment_type: Mapped[PaymentType] = mapped_column(_RENT_PAYMENT_TYPE, nullable=False)
+    payment_method: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    payment_method_label: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    receipt_series_id: Mapped[int | None] = mapped_column(
+        ForeignKey("receipt_series.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    receipt_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    receipt_prefix: Mapped[str | None] = mapped_column(String(20), nullable=True)
     reference: Mapped[str | None] = mapped_column(String(120), nullable=True)
+
+    @property
+    def receipt_label(self) -> str | None:
+        if self.receipt_number is None:
+            return None
+        prefix = f"{self.receipt_prefix}-" if self.receipt_prefix else ""
+        return f"{prefix}{self.receipt_number:07d}"
 
 
 __all__ = [
