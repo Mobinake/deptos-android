@@ -116,6 +116,8 @@ data class SecurityDepositEntity(
     val date: String,
     @ColumnInfo(name = "payment_type") val paymentType: String,
     val reference: String? = null,
+    @ColumnInfo(name = "payment_method") val paymentMethod: String? = null,
+    @ColumnInfo(name = "payment_method_label") val paymentMethodLabel: String? = null,
     @ColumnInfo(name = "created_at") val createdAt: String = "",
     @ColumnInfo(name = "updated_at") val updatedAt: String = "",
 )

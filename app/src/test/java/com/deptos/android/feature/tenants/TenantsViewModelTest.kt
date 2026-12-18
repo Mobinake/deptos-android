@@ -16,6 +16,7 @@ import com.deptos.android.domain.model.SyncStatus
 import com.deptos.android.domain.model.TenantStatus
 import com.deptos.android.testing.FakeAuthGateway
 import com.deptos.android.testing.FakeDocumentRepository
+import com.deptos.android.testing.FakePaymentMethodRepository
 import com.deptos.android.testing.FakeEmailRepository
 import com.deptos.android.testing.FakeLeaseRepository
 import com.deptos.android.testing.FakeNetworkMonitor
@@ -76,6 +77,7 @@ class TenantsViewModelTest {
         emailRepository = FakeEmailRepository(),
         templateRepository = FakeTemplateRepository(),
         documentRepository = FakeDocumentRepository(),
+        paymentMethodRepository = FakePaymentMethodRepository(),
         networkMonitor = networkMonitor,
         auth = gateway ?: FakeAuthGateway(initialState = state),
         savedStateHandle = handle,

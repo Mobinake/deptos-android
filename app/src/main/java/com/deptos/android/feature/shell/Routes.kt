@@ -70,3 +70,9 @@ data class EmailsRoute(
 
 @Serializable
 data object RemindersRoute
+
+@Serializable
+data object PaymentMethodsRoute
+
+@Serializable
+data object InvoiceSeriesRoute

@@ -18,7 +18,8 @@ data class RentLineItemDto(
 data class RentPaymentInDto(
     val date: String,
     val amount: String,
-    @SerialName("payment_type") val paymentType: String,
+    @SerialName("payment_type") val paymentType: String? = null,
+    @SerialName("payment_method") val paymentMethod: String? = null,
     val reference: String? = null,
 )
 
@@ -33,6 +34,12 @@ data class RentPaymentDto(
     val date: String,
     val amount: String,
     @SerialName("payment_type") val paymentType: String,
+    @SerialName("payment_method") val paymentMethod: String? = null,
+    @SerialName("payment_method_label") val paymentMethodLabel: String? = null,
+    @SerialName("receipt_series_id") val receiptSeriesId: Int? = null,
+    @SerialName("receipt_number") val receiptNumber: Int? = null,
+    @SerialName("receipt_prefix") val receiptPrefix: String? = null,
+    @SerialName("receipt_label") val receiptLabel: String? = null,
     val reference: String? = null,
     @SerialName("created_at") val createdAt: String = "",
     @SerialName("updated_at") val updatedAt: String = "",

@@ -117,6 +117,8 @@ internal fun SecurityDepositEntity.toDomain(): SecurityDeposit = SecurityDeposit
     date = date,
     paymentType = PaymentType.fromWire(paymentType),
     reference = reference,
+    paymentMethodCode = paymentMethod,
+    paymentMethodLabel = paymentMethodLabel,
     createdAt = createdAt,
     updatedAt = updatedAt,
 )
@@ -128,6 +130,8 @@ internal fun SecurityDepositDto.toDomain(): SecurityDeposit = SecurityDeposit(
     date = date,
     paymentType = PaymentType.fromWire(paymentType),
     reference = reference,
+    paymentMethodCode = paymentMethod,
+    paymentMethodLabel = paymentMethodLabel,
     createdAt = createdAt,
     updatedAt = updatedAt,
 )
@@ -411,6 +415,8 @@ internal fun TenantWithChildren.toServerDto(): TenantDto = TenantDto(
             date = it.date,
             paymentType = it.paymentType,
             reference = it.reference,
+            paymentMethod = it.paymentMethod,
+            paymentMethodLabel = it.paymentMethodLabel,
             createdAt = it.createdAt,
             updatedAt = it.updatedAt,
         )
@@ -482,6 +488,8 @@ internal fun TenantDto.toDomain(): Tenant = Tenant(
             date = deposit.date,
             paymentType = PaymentType.fromWire(deposit.paymentType),
             reference = deposit.reference,
+            paymentMethodCode = deposit.paymentMethod,
+            paymentMethodLabel = deposit.paymentMethodLabel,
             createdAt = deposit.createdAt,
             updatedAt = deposit.updatedAt,
         )
@@ -565,6 +573,8 @@ internal fun TenantDto.toDepositEntities(localId: String): List<SecurityDepositE
             date = deposit.date,
             paymentType = deposit.paymentType,
             reference = deposit.reference,
+            paymentMethod = deposit.paymentMethod,
+            paymentMethodLabel = deposit.paymentMethodLabel,
             createdAt = deposit.createdAt,
             updatedAt = deposit.updatedAt,
         )
@@ -578,17 +588,23 @@ internal fun SecurityDepositDto.toEntity(localId: String): SecurityDepositEntity
     date = date,
     paymentType = paymentType,
     reference = reference,
+    paymentMethod = paymentMethod,
+    paymentMethodLabel = paymentMethodLabel,
     createdAt = createdAt,
     updatedAt = updatedAt,
 )
 
-internal fun SecurityDepositDraft.toCreateDto(): SecurityDepositCreateDto = SecurityDepositCreateDto(
-    kind = kind.wire,
-    amount = amount.trim(),
-    date = date.trim(),
-    paymentType = paymentType.wire,
-    reference = reference.tenantCleanOrNull(),
-)
+internal fun SecurityDepositDraft.toCreateDto(): SecurityDepositCreateDto {
+    val customMethod = paymentMethod?.trim()?.takeIf { it.isNotEmpty() }
+    return SecurityDepositCreateDto(
+        kind = kind.wire,
+        amount = amount.trim(),
+        date = date.trim(),
+        paymentType = if (customMethod == null) paymentType.wire else null,
+        paymentMethod = customMethod,
+        reference = reference.tenantCleanOrNull(),
+    )
+}
 
 internal fun TenantTerminationDraft.toTerminateRequest(): TenantTerminateRequest {
     val cleanRefund = refundDepositAmount.tenantCleanOrNull()

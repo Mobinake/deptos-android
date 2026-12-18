@@ -45,6 +45,12 @@ import com.deptos.android.data.remote.dto.SmtpTestResponseDto
 import com.deptos.android.data.remote.dto.TemplateCreateDto
 import com.deptos.android.data.remote.dto.TemplateDto
 import com.deptos.android.data.remote.dto.WhatsappRemindersDto
+import com.deptos.android.data.remote.dto.PaymentMethodCreateDto
+import com.deptos.android.data.remote.dto.PaymentMethodDto
+import com.deptos.android.data.remote.dto.PaymentMethodUpdateDto
+import com.deptos.android.data.remote.dto.ReceiptSeriesCreateDto
+import com.deptos.android.data.remote.dto.ReceiptSeriesDto
+import com.deptos.android.data.remote.dto.ReceiptSeriesUpdateDto
 import kotlinx.serialization.json.JsonElement
 import okhttp3.MultipartBody
 import okhttp3.RequestBody
@@ -374,4 +380,36 @@ interface DeptosApi {
         @Query("contract_days") contractDays: Int = 30,
         @Query("document_days") documentDays: Int = 30,
     ): WhatsappRemindersDto
+
+    @GET("api/v1/realm/payment-methods")
+    suspend fun paymentMethods(
+        @Query("include_inactive") includeInactive: Boolean = false,
+    ): List<PaymentMethodDto>
+
+    @POST("api/v1/realm/payment-methods")
+    suspend fun createPaymentMethod(@Body body: PaymentMethodCreateDto): PaymentMethodDto
+
+    @PATCH("api/v1/realm/payment-methods/{id}")
+    suspend fun updatePaymentMethod(
+        @Path("id") id: Int,
+        @Body body: PaymentMethodUpdateDto,
+    ): PaymentMethodDto
+
+    @DELETE("api/v1/realm/payment-methods/{id}")
+    suspend fun deletePaymentMethod(@Path("id") id: Int)
+
+    @GET("api/v1/realm/receipt-series")
+    suspend fun receiptSeries(): List<ReceiptSeriesDto>
+
+    @POST("api/v1/realm/receipt-series")
+    suspend fun createReceiptSeries(@Body body: ReceiptSeriesCreateDto): ReceiptSeriesDto
+
+    @PATCH("api/v1/realm/receipt-series/{id}")
+    suspend fun updateReceiptSeries(
+        @Path("id") id: Int,
+        @Body body: ReceiptSeriesUpdateDto,
+    ): ReceiptSeriesDto
+
+    @DELETE("api/v1/realm/receipt-series/{id}")
+    suspend fun deleteReceiptSeries(@Path("id") id: Int)
 }

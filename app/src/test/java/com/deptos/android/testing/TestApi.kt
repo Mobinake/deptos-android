@@ -622,3 +622,60 @@ fun whatsappRemindersJson(
     itemsJson: String = "",
 ): String = """{"thresholds":{"unpaid_days":$unpaidDays,"contract_days":$contractDays,"document_days":$documentDays},""" +
     """"generated_at":"$generatedAt","items":[$itemsJson]}"""
+
+fun paymentMethodJson(
+    id: Int = 1,
+    code: String = "transfer",
+    name: String = "Transferencia",
+    isStandard: Boolean = true,
+    active: Boolean = true,
+    createdAt: String = "2026-12-01T10:00:00Z",
+    updatedAt: String = "2026-12-01T10:00:00Z",
+): String = """{"id":$id,"code":"$code","name":"$name","is_standard":$isStandard,"active":$active,"created_at":"$createdAt","updated_at":"$updatedAt"}"""
+
+fun receiptSeriesJson(
+    id: Int = 1,
+    name: String? = "Recibos 2026",
+    prefix: String = "R",
+    initialNumber: Int = 1,
+    currentNumber: Int? = null,
+    nextNumber: Int = 1,
+    timbrado: String? = "12345678",
+    validFrom: String? = "2026-01-01",
+    validUntil: String? = "2026-12-31",
+    active: Boolean = true,
+    createdAt: String = "2026-12-01T10:00:00Z",
+    updatedAt: String = "2026-12-01T10:00:00Z",
+): String {
+    val nameJson = if (name == null) "null" else "\"$name\""
+    val currentJson = currentNumber?.toString() ?: "null"
+    val timbradoJson = if (timbrado == null) "null" else "\"$timbrado\""
+    val fromJson = if (validFrom == null) "null" else "\"$validFrom\""
+    val untilJson = if (validUntil == null) "null" else "\"$validUntil\""
+    return """{"id":$id,"name":$nameJson,"prefix":"$prefix","initial_number":$initialNumber,"current_number":$currentJson,"next_number":$nextNumber,"timbrado":$timbradoJson,"valid_from":$fromJson,"valid_until":$untilJson,"active":$active,"created_at":"$createdAt","updated_at":"$updatedAt"}"""
+}
+
+fun rentPaymentJson(
+    id: Int = 50,
+    date: String = "2026-12-03",
+    amount: String = "600000.00",
+    paymentType: String = "other",
+    paymentMethod: String? = null,
+    paymentMethodLabel: String? = null,
+    receiptSeriesId: Int? = null,
+    receiptNumber: Int? = null,
+    receiptPrefix: String? = null,
+    receiptLabel: String? = null,
+    reference: String? = null,
+    createdAt: String = "2026-12-03T10:00:00Z",
+    updatedAt: String = "2026-12-03T10:00:00Z",
+): String {
+    val methodJson = if (paymentMethod == null) "null" else "\"$paymentMethod\""
+    val methodLabelJson = if (paymentMethodLabel == null) "null" else "\"$paymentMethodLabel\""
+    val seriesJson = receiptSeriesId?.toString() ?: "null"
+    val numberJson = receiptNumber?.toString() ?: "null"
+    val prefixJson = if (receiptPrefix == null) "null" else "\"$receiptPrefix\""
+    val receiptLabelJson = if (receiptLabel == null) "null" else "\"$receiptLabel\""
+    val referenceJson = if (reference == null) "null" else "\"$reference\""
+    return """{"id":$id,"date":"$date","amount":"$amount","payment_type":"$paymentType","payment_method":$methodJson,"payment_method_label":$methodLabelJson,"receipt_series_id":$seriesJson,"receipt_number":$numberJson,"receipt_prefix":$prefixJson,"receipt_label":$receiptLabelJson,"reference":$referenceJson,"created_at":"$createdAt","updated_at":"$updatedAt"}"""
+}

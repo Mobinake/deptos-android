@@ -68,6 +68,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.deptos.android.R
 import com.deptos.android.core.pdf.PdfExportFiles
 import com.deptos.android.domain.model.MoneyFormat
+import com.deptos.android.domain.model.PaymentMethod
 import com.deptos.android.domain.model.PaymentType
 import com.deptos.android.domain.model.Property
 import com.deptos.android.domain.model.SecurityDepositDraft
@@ -694,7 +695,10 @@ private fun TenantDetailScreen(
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                text = "${deposit.date} · ${deposit.paymentType.label()}",
+                                text = "${deposit.date} · ${
+                                    deposit.paymentMethodLabel?.takeIf { it.isNotBlank() }
+                                        ?: deposit.paymentType.label()
+                                }",
                                 style = MaterialTheme.typography.bodySmall,
                             )
                             deposit.reference?.takeIf { it.isNotBlank() }?.let {
@@ -872,6 +876,7 @@ private fun TenantDetailScreen(
     if (depositDialogVisible && tenant != null) {
         DepositDialog(
             saving = state.depositSaving,
+            paymentMethods = state.paymentMethods,
             error = state.error?.messageText(),
             onDismiss = { depositDialogVisible = false },
             onConfirm = { draft -> onAddDeposit(tenant.localId, draft) },
@@ -1295,6 +1300,7 @@ private fun SettlementRow(
 @Composable
 private fun DepositDialog(
     saving: Boolean,
+    paymentMethods: List<PaymentMethod>,
     error: String?,
     onDismiss: () -> Unit,
     onConfirm: (SecurityDepositDraft) -> Unit,
@@ -1342,12 +1348,22 @@ private fun DepositDialog(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    PaymentType.entries.forEach { option ->
-                        FilterChip(
-                            selected = paymentType == option.wire,
-                            onClick = { paymentType = option.wire },
-                            label = { Text(option.label()) },
-                        )
+                    if (paymentMethods.isEmpty()) {
+                        PaymentType.entries.forEach { option ->
+                            FilterChip(
+                                selected = paymentType == option.wire,
+                                onClick = { paymentType = option.wire },
+                                label = { Text(option.label()) },
+                            )
+                        }
+                    } else {
+                        paymentMethods.forEach { method ->
+                            FilterChip(
+                                selected = paymentType == method.code,
+                                onClick = { paymentType = method.code },
+                                label = { Text(method.name) },
+                            )
+                        }
                     }
                 }
                 TenantField(reference, stringResource(R.string.tenant_deposit_reference), true) { reference = it }
@@ -1360,6 +1376,8 @@ private fun DepositDialog(
             TextButton(
                 enabled = !saving,
                 onClick = {
+                    val selectedMethod = paymentMethods.firstOrNull { it.code == paymentType }
+                    val customMethod = selectedMethod?.takeIf { !it.isStandard }?.code
                     onConfirm(
                         SecurityDepositDraft(
                             kind = SecurityDepositKind.fromWire(kind),
@@ -1367,6 +1385,7 @@ private fun DepositDialog(
                             date = date.trim(),
                             paymentType = PaymentType.fromWire(paymentType),
                             reference = reference.trim(),
+                            paymentMethod = customMethod,
                         ),
                     )
                 },

@@ -16,6 +16,7 @@ import com.deptos.android.domain.model.Lease
 import com.deptos.android.domain.model.LeaseTimeRange
 import com.deptos.android.domain.model.MoneyFormat
 import com.deptos.android.domain.model.Organization
+import com.deptos.android.domain.model.PaymentMethod
 import com.deptos.android.domain.model.PaymentType
 import com.deptos.android.domain.model.Permissions
 import com.deptos.android.domain.model.Property
@@ -29,6 +30,7 @@ import com.deptos.android.domain.repository.DocumentRepository
 import com.deptos.android.domain.repository.EmailRepository
 import com.deptos.android.domain.repository.LeaseRepository
 import com.deptos.android.domain.repository.PdfRepository
+import com.deptos.android.domain.repository.PaymentMethodRepository
 import com.deptos.android.domain.repository.PropertyRepository
 import com.deptos.android.domain.repository.RealmRepository
 import com.deptos.android.domain.repository.TemplateRepository
@@ -108,6 +110,7 @@ data class TenantsUiState(
     val pendingRenewLocalId: String? = null,
     val depositSaving: Boolean = false,
     val depositSaved: Boolean = false,
+    val paymentMethods: List<PaymentMethod> = emptyList(),
     val isOnline: Boolean = true,
     val currencySymbol: String = Organization.DEFAULT_CURRENCY_SYMBOL,
     val terminateDialogVisible: Boolean = false,
@@ -207,6 +210,7 @@ class TenantsViewModel @Inject constructor(
     private val emailRepository: EmailRepository,
     private val templateRepository: TemplateRepository,
     private val documentRepository: DocumentRepository,
+    private val paymentMethodRepository: PaymentMethodRepository,
     private val networkMonitor: NetworkMonitor,
     private val auth: AuthGateway,
     private val savedStateHandle: SavedStateHandle,
@@ -274,6 +278,14 @@ class TenantsViewModel @Inject constructor(
             networkMonitor.isOnline.collect { online ->
                 _uiState.update { it.copy(isOnline = online) }
             }
+        }
+        viewModelScope.launch {
+            paymentMethodRepository.observe().collect { methods ->
+                _uiState.update { it.copy(paymentMethods = methods.filter { method -> method.active }) }
+            }
+        }
+        viewModelScope.launch {
+            paymentMethodRepository.refresh(includeInactive = false)
         }
         viewModelScope.launch {
             realmRepository.observe().collect { org ->
@@ -665,6 +677,7 @@ class TenantsViewModel @Inject constructor(
             amount.setScale(2, RoundingMode.HALF_UP).toPlainString(),
             draft.date.trim(),
             draft.paymentType.wire,
+            draft.paymentMethod.orEmpty(),
             draft.reference.orEmpty().trim(),
         ).joinToString("|")
         val storedSignature = savedStateHandle.get<String>(DEPOSIT_SIGNATURE_KEY)
