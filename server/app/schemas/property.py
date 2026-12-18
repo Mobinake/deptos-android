@@ -34,7 +34,7 @@ def _normalize_floor(value: Any) -> str | None:
 
 
 class PropertyCreateIn(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     name: str = Field(min_length=1, max_length=180)
     type: PropertyKind
@@ -64,7 +64,7 @@ class PropertyCreateIn(BaseModel):
 
 
 class PropertyPatchIn(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     name: str | None = Field(default=None, min_length=1, max_length=180)
     type: PropertyKind | None = None

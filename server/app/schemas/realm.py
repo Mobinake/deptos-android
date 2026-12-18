@@ -12,7 +12,7 @@ _LOCALE_PATTERN = re.compile(r"^[a-z]{2,3}(?:[-_][A-Za-z]{2,8})?$")
 
 
 class CompanyInfoIn(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     legal_name: str | None = Field(default=None, max_length=180)
     tax_id: str | None = Field(default=None, max_length=40)
@@ -23,7 +23,7 @@ class CompanyInfoIn(BaseModel):
 
 
 class AddressesIn(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     street1: str | None = Field(default=None, max_length=180)
     street2: str | None = Field(default=None, max_length=180)
@@ -34,7 +34,7 @@ class AddressesIn(BaseModel):
 
 
 class ContactsIn(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     name: str | None = Field(default=None, max_length=180)
     email: str | None = Field(default=None, max_length=254)
@@ -48,7 +48,7 @@ class ContactsIn(BaseModel):
 
 
 class BankInfoIn(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     name: str | None = Field(default=None, max_length=180)
     account_name: str | None = Field(default=None, max_length=180)
@@ -59,6 +59,8 @@ class BankInfoIn(BaseModel):
 
 
 class SmtpConfigIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     server: str | None = Field(default=None, max_length=180)
     port: int | None = Field(default=None, ge=1, le=65535)
     encryption: Literal["none", "starttls", "tls", "ssl"] | None = None
@@ -107,7 +109,7 @@ class RealmOut(BaseModel):
 
 
 class RealmPatchIn(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     name: str | None = Field(default=None, min_length=1, max_length=180)
     is_company: bool | None = None
@@ -184,7 +186,7 @@ class MemberOut(BaseModel):
 
 
 class MemberCreateIn(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     email: str
     firstname: str = Field(min_length=1, max_length=120)
@@ -198,7 +200,7 @@ class MemberCreateIn(BaseModel):
 
 
 class MemberPatchIn(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True, populate_by_name=True)
+    model_config = ConfigDict(str_strip_whitespace=True, populate_by_name=True, extra="forbid")
 
     firstname: str | None = Field(
         default=None,
@@ -230,7 +232,7 @@ class MemberPatchIn(BaseModel):
 
 
 class MemberPasswordIn(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
     password: str = Field(
         min_length=8,

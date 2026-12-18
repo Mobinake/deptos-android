@@ -15,6 +15,8 @@ OperationType = Literal["create", "update", "delete"]
 
 
 class SyncPullIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     since: datetime | None = None
 
 
@@ -35,7 +37,7 @@ class SyncPullOut(BaseModel):
 
 
 class SyncPushOpIn(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     idempotency_key: str = Field(min_length=1, max_length=255)
     entity_type: EntityType
@@ -65,6 +67,8 @@ class SyncPushResultOut(BaseModel):
 
 
 class SyncPushIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     operations: list[SyncPushOpIn] = Field(min_length=1, max_length=100)
 
 

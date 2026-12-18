@@ -41,7 +41,7 @@ class RentLineItemOut(BaseModel):
 
 
 class RentPaymentIn(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     date: Date
     amount: Decimal = Field(gt=0, le=MAX_PRICE)
@@ -62,6 +62,8 @@ class RentPaymentIn(BaseModel):
 
 
 class RentPaymentsCreateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     payments: list[RentPaymentIn] = Field(min_length=1, max_length=50)
 
     @model_validator(mode="before")
@@ -221,7 +223,7 @@ class RentDetailOut(TimestampedOut):
 
 
 class RentAdjustmentItemIn(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     description: str = Field(min_length=1, max_length=255)
     amount: Decimal = Field(gt=0, le=MAX_PRICE)
@@ -234,6 +236,8 @@ class RentAdjustmentItemIn(BaseModel):
 
 
 class RentAdjustmentsIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     debts: list[RentAdjustmentItemIn] | None = Field(default=None, max_length=50)
     discounts: list[RentAdjustmentItemIn] | None = Field(default=None, max_length=50)
 
