@@ -11,6 +11,8 @@ import com.deptos.android.data.remote.dto.LoginRequestDto
 import com.deptos.android.data.remote.dto.MeDto
 import com.deptos.android.data.remote.dto.MemberCreateDto
 import com.deptos.android.data.remote.dto.MemberDto
+import com.deptos.android.data.remote.dto.MemberResetDto
+import com.deptos.android.data.remote.dto.MemberUpdateDto
 import com.deptos.android.data.remote.dto.MonthlyRentsDto
 import com.deptos.android.data.remote.dto.PageDto
 import com.deptos.android.data.remote.dto.PropertyDto
@@ -92,7 +94,7 @@ interface DeptosApi {
     suspend fun updateRealm(@Body body: RealmUpdateDto): RealmDto
 
     @GET("api/v1/realm/members")
-    suspend fun members(): List<MemberDto>
+    suspend fun members(@Query("include_inactive") includeInactive: Boolean? = null): List<MemberDto>
 
     @POST("api/v1/realm/members")
     suspend fun addMember(@Body body: MemberCreateDto): MemberDto
@@ -338,6 +340,24 @@ interface DeptosApi {
 
     @POST("api/v1/realm/test-smtp")
     suspend fun testSmtp(@Body body: SmtpTestRequestDto): SmtpTestResponseDto
+
+    @PATCH("api/v1/realm/members/{id}")
+    suspend fun updateMember(
+        @Path("id") userId: Int,
+        @Body body: MemberUpdateDto,
+    ): MemberDto
+
+    @POST("api/v1/realm/members/{id}/activate")
+    suspend fun activateMember(@Path("id") userId: Int): MemberDto
+
+    @POST("api/v1/realm/members/{id}/deactivate")
+    suspend fun deactivateMember(@Path("id") userId: Int): MemberDto
+
+    @POST("api/v1/realm/members/{id}/password")
+    suspend fun resetMemberPassword(
+        @Path("id") userId: Int,
+        @Body body: MemberResetDto,
+    )
 
     @GET("api/v1/properties/{id}/delete-check")
     suspend fun propertyDeleteCheck(@Path("id") id: Int): DeleteCheckDto
