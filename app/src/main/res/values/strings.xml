@@ -420,6 +420,7 @@
     <string name="tenant_settlement_close">Aceptar</string>
 
     <string name="rents_filter_all">Todos</string>
+    <string name="rents_search">Buscar por inquilino o propiedad</string>
     <string name="rent_status_paid">Pagado</string>
     <string name="rent_status_partially_paid">Pago parcial</string>
     <string name="rent_status_unpaid">Impago</string>

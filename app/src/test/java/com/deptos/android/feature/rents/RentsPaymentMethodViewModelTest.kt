@@ -10,6 +10,7 @@ import com.deptos.android.testing.FakeAuthGateway
 import com.deptos.android.testing.FakeNetworkMonitor
 import com.deptos.android.testing.FakePaymentMethodRepository
 import com.deptos.android.testing.FakePdfRepository
+import com.deptos.android.testing.FakePropertyRepository
 import com.deptos.android.testing.FakeRealmRepository
 import com.deptos.android.testing.FakeRentRepository
 import com.deptos.android.testing.FakeTenantRepository
@@ -82,6 +83,7 @@ class RentsPaymentMethodViewModelTest {
         realmRepository = FakeRealmRepository(),
         pdfRepository = FakePdfRepository(),
         tenantRepository = FakeTenantRepository(),
+        propertyRepository = FakePropertyRepository(),
         paymentMethodRepository = methods,
         rentFilterStorage = MemoryRentFilterStorage(RentPeriodFilter(2026, 12)),
         networkMonitor = FakeNetworkMonitor(true),

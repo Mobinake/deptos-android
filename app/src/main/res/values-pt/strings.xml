@@ -401,6 +401,7 @@
     <string name="tenant_settlement_period_range">%1$s → %2$s</string>
     <string name="tenant_settlement_close">Aceitar</string>
     <string name="rents_filter_all">Todos</string>
+    <string name="rents_search">Buscar por inquilino ou imóvel</string>
     <string name="rent_status_paid">Pago</string>
     <string name="rent_status_partially_paid">Pagamento parcial</string>
     <string name="rent_status_unpaid">Não pago</string>

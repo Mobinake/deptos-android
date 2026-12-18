@@ -138,10 +138,13 @@ fun RentsScreen(
     } else {
         RentsListScreen(
             state = state,
+            onQueryChange = viewModel::onQueryChange,
             onPreviousMonth = viewModel::previousMonth,
             onNextMonth = viewModel::nextMonth,
             onSelectPeriod = viewModel::selectPeriod,
             onStatusChange = viewModel::onStatusFilterChange,
+            onBuildingChange = viewModel::onBuildingFilterChange,
+            onClearFilters = viewModel::clearFilters,
             onClearTenantFilter = viewModel::clearTenantFilter,
             onRefresh = viewModel::refresh,
             onOpenDetail = viewModel::openDetail,
@@ -155,10 +158,13 @@ fun RentsScreen(
 @Composable
 private fun RentsListScreen(
     state: RentsUiState,
+    onQueryChange: (String) -> Unit,
     onPreviousMonth: () -> Unit,
     onNextMonth: () -> Unit,
     onSelectPeriod: (Int, Int) -> Unit,
     onStatusChange: (RentStatus?) -> Unit,
+    onBuildingChange: (Int?) -> Unit,
+    onClearFilters: () -> Unit,
     onClearTenantFilter: () -> Unit,
     onRefresh: () -> Unit,
     onOpenDetail: (Int, Long) -> Unit,
@@ -211,6 +217,13 @@ private fun RentsListScreen(
                     onNext = onNextMonth,
                     onPickPeriod = { pickerOpen = true },
                 )
+                OutlinedTextField(
+                    value = state.query,
+                    onValueChange = onQueryChange,
+                    label = { Text(stringResource(R.string.rents_search)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -228,6 +241,28 @@ private fun RentsListScreen(
                             onClick = { onStatusChange(status) },
                             label = { Text(status.label()) },
                         )
+                    }
+                }
+                if (state.buildings.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FilterChip(
+                            selected = state.buildingFilterId == null,
+                            onClick = { onBuildingChange(null) },
+                            label = { Text(stringResource(R.string.properties_building_all)) },
+                        )
+                        state.buildings.forEach { building ->
+                            val buildingId = building.serverId ?: return@forEach
+                            FilterChip(
+                                selected = state.buildingFilterId == buildingId,
+                                onClick = { onBuildingChange(buildingId) },
+                                label = { Text(building.name) },
+                            )
+                        }
                     }
                 }
             }
@@ -269,10 +304,17 @@ private fun RentsListScreen(
                     contentPadding = PaddingValues(vertical = 24.dp),
                 ) {
                     item {
-                        Text(
-                            text = stringResource(R.string.rents_empty),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = stringResource(R.string.rents_empty),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (state.hasActiveFilters) {
+                                TextButton(onClick = onClearFilters) {
+                                    Text(stringResource(R.string.properties_clear_filters))
+                                }
+                            }
+                        }
                     }
                 }
             } else {
@@ -514,6 +556,13 @@ private fun RentSummaryCard(
                     modifier = Modifier.weight(1f),
                 )
                 RentStatusBadge(rent.status)
+            }
+            if (rent.propertyNames.isNotEmpty()) {
+                Text(
+                    text = rent.propertyNames.joinToString(", "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
             }
             Text(
                 text = stringResource(

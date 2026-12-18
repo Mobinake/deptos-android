@@ -8,16 +8,19 @@ import com.deptos.android.core.session.SessionState
 import com.deptos.android.data.repository.DefaultRentRepository
 import com.deptos.android.domain.model.PaymentType
 import com.deptos.android.domain.model.Permissions
+import com.deptos.android.domain.model.PropertyKind
 import com.deptos.android.domain.model.RealmRole
 import com.deptos.android.domain.model.RentLineItem
 import com.deptos.android.domain.model.RentLineKind
 import com.deptos.android.domain.model.RentLineSource
 import com.deptos.android.domain.model.RentStatus
+import com.deptos.android.domain.model.TenantProperty
 import com.deptos.android.domain.model.UserAccount
 import com.deptos.android.testing.FakeAuthGateway
 import com.deptos.android.testing.FakeNetworkMonitor
 import com.deptos.android.testing.FakePdfRepository
 import com.deptos.android.testing.FakePaymentMethodRepository
+import com.deptos.android.testing.FakePropertyRepository
 import com.deptos.android.testing.FakeRealmRepository
 import com.deptos.android.testing.FakeRentRepository
 import com.deptos.android.testing.FakeTenantRepository
@@ -25,8 +28,10 @@ import com.deptos.android.testing.MemoryRentFilterStorage
 import com.deptos.android.testing.collaboratorUser
 import com.deptos.android.testing.ownerUser
 import com.deptos.android.testing.sampleOrganization
+import com.deptos.android.testing.sampleProperty
 import com.deptos.android.testing.sampleRentDetail
 import com.deptos.android.testing.sampleRentSummary
+import com.deptos.android.testing.sampleTenant
 import java.math.BigDecimal
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
@@ -66,11 +71,14 @@ class RentsViewModelTest {
         networkMonitor: FakeNetworkMonitor = FakeNetworkMonitor(true),
         sessionState: SessionState = SessionState.LoggedIn(ownerUser()),
         handle: SavedStateHandle = SavedStateHandle(),
+        tenantRepository: FakeTenantRepository = FakeTenantRepository(),
+        propertyRepository: FakePropertyRepository = FakePropertyRepository(),
     ): RentsViewModel = RentsViewModel(
         repository = repository,
         realmRepository = realmRepository,
         pdfRepository = FakePdfRepository(),
-        tenantRepository = FakeTenantRepository(),
+        tenantRepository = tenantRepository,
+        propertyRepository = propertyRepository,
         paymentMethodRepository = FakePaymentMethodRepository(),
         rentFilterStorage = filterStorage,
         networkMonitor = networkMonitor,
@@ -612,5 +620,60 @@ class RentsViewModelTest {
 
         assertTrue(vm.uiState.value.paymentDialogVisible)
         assertEquals(LocalDate.now().toString(), vm.uiState.value.paymentDate)
+    }
+
+    @Test
+    fun `enriquece RentSummary con nombres de departamento y filtra por texto y edificio`() = runTest {
+        val buildingA = sampleProperty(localId = "b-a", serverId = 10, name = "Torre Norte", type = PropertyKind.BUILDING)
+        val buildingB = sampleProperty(localId = "b-b", serverId = 20, name = "Torre Sur", type = PropertyKind.BUILDING)
+        val deptA = sampleProperty(localId = "p-a", serverId = 101, name = "Depto 1A").copy(parentId = 10, floor = "1")
+        val deptB = sampleProperty(localId = "p-b", serverId = 201, name = "Depto 2B").copy(parentId = 20, floor = "2")
+        val tenantA = sampleTenant(localId = "t-a", serverId = 21, name = "Ana López").copy(
+            properties = listOf(TenantProperty(propertyId = 101, rent = "1000000.00")),
+        )
+        val tenantB = sampleTenant(localId = "t-b", serverId = 22, name = "Bruno Díaz").copy(
+            properties = listOf(TenantProperty(propertyId = 201, rent = "1500000.00")),
+        )
+        val rentA = sampleRentSummary(
+            id = 1,
+            tenantId = 21,
+            tenantName = "Ana López",
+            term = 2026120100L,
+            grandTotal = BigDecimal("1000000.00"),
+            remaining = BigDecimal("1000000.00"),
+            status = RentStatus.UNPAID,
+        )
+        val rentB = sampleRentSummary(
+            id = 2,
+            tenantId = 22,
+            tenantName = "Bruno Díaz",
+            term = 2026120100L,
+            grandTotal = BigDecimal("1500000.00"),
+            remaining = BigDecimal("1500000.00"),
+            status = RentStatus.UNPAID,
+        )
+        val vm = createViewModel(
+            repository = FakeRentRepository(initialSummaries = listOf(rentA, rentB)),
+            filterStorage = MemoryRentFilterStorage(RentPeriodFilter(2026, 12)),
+            tenantRepository = FakeTenantRepository(listOf(tenantA, tenantB)),
+            propertyRepository = FakePropertyRepository(listOf(buildingA, buildingB, deptA, deptB)),
+        )
+
+        assertEquals(2, vm.uiState.value.buildings.size)
+        assertEquals(listOf("Torre Norte · Depto 1A"), vm.uiState.value.rents[0].propertyNames)
+        assertEquals(listOf("Torre Sur · Depto 2B"), vm.uiState.value.rents[1].propertyNames)
+
+        vm.onQueryChange("2B")
+        assertEquals(listOf(2), vm.uiState.value.rents.map { it.id })
+        assertEquals(BigDecimal("1500000.00"), vm.uiState.value.totals.grandTotal)
+
+        vm.onQueryChange("")
+        vm.onBuildingFilterChange(10)
+        assertEquals(listOf(1), vm.uiState.value.rents.map { it.id })
+        assertEquals(BigDecimal("1000000.00"), vm.uiState.value.totals.grandTotal)
+
+        vm.clearFilters()
+        assertFalse(vm.uiState.value.hasActiveFilters)
+        assertEquals(listOf(1, 2), vm.uiState.value.rents.map { it.id })
     }
 }
