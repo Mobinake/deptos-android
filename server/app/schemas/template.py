@@ -8,7 +8,7 @@ TemplateKind = Literal["text", "file_descriptor"]
 
 
 class TemplateCreateIn(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     name: str = Field(min_length=1, max_length=180)
     description: str | None = Field(default=None, max_length=2000)
@@ -23,7 +23,7 @@ class TemplateCreateIn(BaseModel):
 
 
 class TemplatePatchIn(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     name: str | None = Field(default=None, min_length=1, max_length=180)
     description: str | None = Field(default=None, max_length=2000)

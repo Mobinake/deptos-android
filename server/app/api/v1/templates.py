@@ -51,6 +51,7 @@ def create_template(
         idempotency_key,
         method="POST",
         path=_TEMPLATES_PATH,
+        request_hash=idempotency.hash_payload(payload.model_dump(mode="json")),
     )
     outcome = template_service.create_template(
         db,

@@ -13,7 +13,7 @@ from app.schemas.common import Page
 from app.schemas.lease import LeaseCreateIn, LeaseOut, LeasePatchIn
 from app.schemas.safety import DeleteCheckOut
 from app.services import idempotency
-from app.services.querying import lock_realm, overlap_cutoff
+from app.services.querying import lock_realm, name_duplicate_warning, overlap_cutoff
 from app.services.tombstones import record_tombstone
 
 
@@ -118,7 +118,19 @@ def create_lease(
     db.add(lease)
     try:
         db.flush()
-        body = to_lease_out(lease).model_dump(mode="json")
+        warning = name_duplicate_warning(
+            db,
+            Lease,
+            realm.id,
+            lease.name,
+            exclude_id=lease.id,
+            label="una plantilla de contrato",
+        )
+        body = (
+            to_lease_out(lease)
+            .model_copy(update={"duplicate_warning": warning})
+            .model_dump(mode="json")
+        )
         if idempotency_request is not None:
             idempotency.record(
                 db,
@@ -159,7 +171,15 @@ def update_lease(
         db.refresh(lease)
     else:
         db.flush()
-    return to_lease_out(lease)
+    warning = name_duplicate_warning(
+        db,
+        Lease,
+        realm.id,
+        lease.name,
+        exclude_id=lease.id,
+        label="una plantilla de contrato",
+    )
+    return to_lease_out(lease).model_copy(update={"duplicate_warning": warning})
 
 
 def delete_lease(

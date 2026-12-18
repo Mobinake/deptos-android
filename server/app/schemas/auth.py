@@ -8,7 +8,7 @@ class SignupStatusOut(BaseModel):
 
 
 class SignupIn(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     email: str
     password: str = Field(min_length=8, max_length=128)
@@ -23,21 +23,27 @@ class SignupIn(BaseModel):
 
 
 class LoginIn(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     email: str
     password: str = Field(min_length=1, max_length=128)
 
 
 class RefreshIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     refresh_token: str = Field(min_length=1)
 
 
 class LogoutIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     refresh_token: str = Field(min_length=1)
 
 
 class ChangePasswordIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     current_password: str = Field(min_length=1, max_length=128)
     new_password: str = Field(min_length=8, max_length=128)
 

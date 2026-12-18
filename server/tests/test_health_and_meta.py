@@ -55,6 +55,13 @@ def test_openapi_docs_accessible(client) -> None:
     assert "/api/v1/leases/{lease_id}" in paths
     assert "/api/v1/todos" in paths
 
+    components = schema.json()["components"]["schemas"]
+    for schema_name in ("TenantCreateIn", "TenantPatchIn", "TenantOut"):
+        vat_prop = components[schema_name]["properties"]["vat_ratio"]
+        description = vat_prop.get("description", "")
+        assert "0" in description and "100" in description, schema_name
+        assert "10.00" in description, schema_name
+
 
 def test_password_hash_and_verify() -> None:
     raw_secret = secrets.token_urlsafe(16)
@@ -220,6 +227,8 @@ def test_alembic_upgrade_downgrade_roundtrip(tmp_path: Path, monkeypatch) -> Non
                 "state",
                 "country",
                 "price",
+                "parent_id",
+                "floor",
                 "created_at",
                 "updated_at",
             }.issubset(property_columns)

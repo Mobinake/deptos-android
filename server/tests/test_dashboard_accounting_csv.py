@@ -1106,3 +1106,109 @@ def test_realm_isolation_for_dashboard_accounting_and_csv(client, db_session: Se
     assert "999999.00" not in own_accounting_text
     assert "999999.00" in other_accounting_text
     assert "100000.00" not in other_accounting_text
+
+
+def _shift_month(year: int, month: int, delta: int) -> tuple[int, int]:
+    total = year * 12 + (month - 1) + delta
+    return total // 12, (total % 12) + 1
+
+
+def test_dashboard_summary_top_debtors_excludes_future_not_due_periods(client) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+    today, year, month, _, _ = _current_month_range()
+    lease = _create_lease(client, headers)
+    prop_active = _create_property(client, headers, "Depto Vigente")
+    prop_future = _create_property(client, headers, "Depto Futuro")
+
+    prev_y, prev_m = _shift_month(year, month, -1)
+    end_y, end_m = _shift_month(year, month, 10)
+    end_last_day = calendar.monthrange(end_y, end_m)[1]
+
+    active_tenant = _create_tenant(
+        client,
+        headers,
+        lease["id"],
+        prop_active["id"],
+        name="Inquilino Mixto",
+        begin_date=date(prev_y, prev_m, 1).isoformat(),
+        end_date=date(end_y, end_m, end_last_day).isoformat(),
+        rent="1000000",
+    )
+    _pay(
+        client,
+        headers,
+        active_tenant["id"],
+        _term(prev_y, prev_m),
+        date_str=date(prev_y, prev_m, 5).isoformat(),
+        amount="400000",
+        reference="PAGO-PARCIAL",
+    )
+
+    fut_start_y, fut_start_m = _shift_month(year, month, 1)
+    fut_end_y, fut_end_m = _shift_month(year, month, 12)
+    fut_end_last_day = calendar.monthrange(fut_end_y, fut_end_m)[1]
+    _create_tenant(
+        client,
+        headers,
+        lease["id"],
+        prop_future["id"],
+        name="Inquilino Futuro",
+        begin_date=date(fut_start_y, fut_start_m, 1).isoformat(),
+        end_date=date(fut_end_y, fut_end_m, fut_end_last_day).isoformat(),
+        rent="2000000",
+    )
+
+    summary = _get(client, headers, "/api/v1/dashboard/summary", year=prev_y, month=prev_m)
+    assert summary["top_debtors"] == [
+        {
+            "tenant_id": active_tenant["id"],
+            "tenant_name": "Inquilino Mixto",
+            "total_debt": "1600000.00",
+            "months_owed": 2,
+            "property_names": ["Depto Vigente"],
+        }
+    ]
+
+
+def test_dashboard_summary_excludes_buildings_from_occupancy(client) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+    today, year, month, month_start, month_end = _current_month_range()
+
+    for idx in range(2):
+        res = client.post(
+            "/api/v1/properties",
+            headers=headers,
+            json={"name": f"Edificio {idx + 1}", "type": "building"},
+        )
+        assert res.status_code == 201, res.text
+
+    only_buildings = _get(client, headers, "/api/v1/dashboard/summary", year=year, month=month)
+    assert only_buildings["properties"] == {
+        "total": 0,
+        "occupied": 0,
+        "vacant": 0,
+        "occupancy_rate": "0.00",
+    }
+
+    lease = _create_lease(client, headers)
+    apartments = [_create_property(client, headers, f"Depto {idx + 1}") for idx in range(4)]
+    _create_tenant(
+        client,
+        headers,
+        lease["id"],
+        apartments[0]["id"],
+        name="Ocupante",
+        begin_date=month_start.isoformat(),
+        end_date=month_end.isoformat(),
+        rent="1000000",
+    )
+
+    summary = _get(client, headers, "/api/v1/dashboard/summary", year=year, month=month)
+    assert summary["properties"] == {
+        "total": 4,
+        "occupied": 1,
+        "vacant": 3,
+        "occupancy_rate": "25.00",
+    }

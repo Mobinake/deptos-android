@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.errors import ConflictError, DomainError
+from app.core.errors import ConflictError, DomainError, translate_validation_error
 from app.models.document import Document
 from app.models.lease import Lease
 from app.models.property import Property
@@ -46,6 +46,21 @@ class _OperationResult:
     entity_id: int | None
 
 
+def _sync_idempotency_request(
+    op: SyncPushOpIn,
+    *,
+    method: str,
+) -> idempotency.IdempotencyRequest | None:
+    return idempotency.request_from_header(
+        op.idempotency_key,
+        method=method,
+        path=_SYNC_PUSH_PATH,
+        request_hash=idempotency.hash_payload(
+            op.model_dump(mode="json", exclude={"idempotency_key"})
+        ),
+    )
+
+
 def _apply_update(
     db: Session,
     realm: Realm,
@@ -53,11 +68,7 @@ def _apply_update(
     mutate: Callable[[], int],
 ) -> _OperationResult:
     # why: reintentos de update no deben re-aplicar la mutación — #11
-    request = idempotency.request_from_header(
-        op.idempotency_key,
-        method="PATCH",
-        path=_SYNC_PUSH_PATH,
-    )
+    request = _sync_idempotency_request(op, method="PATCH")
     if request is not None:
         replayed = idempotency.replay(db, realm.id, request)
         if replayed is not None:
@@ -138,7 +149,10 @@ def pull_sync(db: Session, realm: Realm, since: datetime | None) -> SyncPullOut:
         template_query = template_query.where(Template.updated_at > cutoff)
         document_query = document_query.where(Document.updated_at > cutoff)
 
-    properties = list(db.scalars(property_query.order_by(Property.id)).all())
+    # why: entregar edificios padre (parent_id IS NULL) antes que unidades hijas — #92
+    properties = list(
+        db.scalars(property_query.order_by(Property.parent_id.is_not(None), Property.id)).all()
+    )
     leases = list(db.scalars(lease_query.order_by(Lease.id)).all())
     tenants = list(db.scalars(tenant_query.order_by(Tenant.id)).all())
     rents = list(db.scalars(rent_query.order_by(Rent.tenant_id, Rent.term, Rent.id)).all())
@@ -245,11 +259,7 @@ def _apply_operation(
     entity_id = op.entity_id if op.entity_id is not None else 0
     if op.entity_type == "property":
         if op.operation == "create":
-            request = idempotency.request_from_header(
-                op.idempotency_key,
-                method="POST",
-                path=_SYNC_PUSH_PATH,
-            )
+            request = _sync_idempotency_request(op, method="POST")
             outcome = property_service.create_property(
                 db,
                 realm,
@@ -280,11 +290,7 @@ def _apply_operation(
 
     if op.entity_type == "lease":
         if op.operation == "create":
-            request = idempotency.request_from_header(
-                op.idempotency_key,
-                method="POST",
-                path=_SYNC_PUSH_PATH,
-            )
+            request = _sync_idempotency_request(op, method="POST")
             outcome = lease_service.create_lease(
                 db,
                 realm,
@@ -315,11 +321,7 @@ def _apply_operation(
 
     if op.entity_type == "template":
         if op.operation == "create":
-            request = idempotency.request_from_header(
-                op.idempotency_key,
-                method="POST",
-                path=_SYNC_PUSH_PATH,
-            )
+            request = _sync_idempotency_request(op, method="POST")
             outcome = template_service.create_template(
                 db,
                 realm,
@@ -350,11 +352,7 @@ def _apply_operation(
 
     if op.entity_type == "document":
         if op.operation == "create":
-            request = idempotency.request_from_header(
-                op.idempotency_key,
-                method="POST",
-                path=_SYNC_PUSH_PATH,
-            )
+            request = _sync_idempotency_request(op, method="POST")
             outcome = document_service.create_document_text(
                 db,
                 realm,
@@ -384,11 +382,7 @@ def _apply_operation(
         )
 
     if op.operation == "create":
-        request = idempotency.request_from_header(
-            op.idempotency_key,
-            method="POST",
-            path=_SYNC_PUSH_PATH,
-        )
+        request = _sync_idempotency_request(op, method="POST")
         outcome = tenant_service.create_tenant(
             db,
             realm,
@@ -421,7 +415,7 @@ def _apply_operation(
 def _error_message(exc: ValidationError) -> str:
     errors = exc.errors()
     if errors:
-        return str(errors[0].get("msg", "Datos de entrada inválidos."))
+        return translate_validation_error(errors[0])
     return "Datos de entrada inválidos."
 
 

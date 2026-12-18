@@ -343,3 +343,41 @@ def test_delete_check_rbac_isolation_and_not_found(client, db_session) -> None:
         "/api/v1/tenants/999999/delete-check",
     ):
         assert client.get(url, headers=headers).status_code == 404
+
+
+def test_lease_duplicate_warning_is_non_blocking_and_case_insensitive(
+    client, db_session
+) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+    first = _create_lease(client, headers, name="Contrato Mensual 12m")
+    assert first["duplicate_warning"] is None
+
+    duplicate = _create_lease(client, headers, name="  contrato mensual 12m  ")
+    assert duplicate["name"] == "contrato mensual 12m"
+    warning = duplicate["duplicate_warning"]
+    assert warning is not None
+    assert warning["fields"] == ["name"]
+    assert [match["id"] for match in warning["matches"]] == [first["id"]]
+    assert "mismo nombre" in warning["message"]
+
+    other_lease = _create_lease(client, headers, name="Contrato Anual")
+    assert other_lease["duplicate_warning"] is None
+    patched = client.patch(
+        f"/api/v1/leases/{other_lease['id']}",
+        headers=headers,
+        json={"name": "CONTRATO MENSUAL 12M"},
+    )
+    assert patched.status_code == 200, patched.text
+    assert {match["id"] for match in patched.json()["duplicate_warning"]["matches"]} == {
+        first["id"],
+        duplicate["id"],
+    }
+
+    other_realm = create_owner_realm(client, db_session)
+    foreign = _create_lease(
+        client,
+        bearer(other_realm["access_token"]),
+        name="Contrato Mensual 12m",
+    )
+    assert foreign["duplicate_warning"] is None
