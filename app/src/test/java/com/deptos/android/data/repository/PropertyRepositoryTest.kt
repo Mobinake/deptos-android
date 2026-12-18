@@ -677,7 +677,7 @@ class PropertyRepositoryTest {
         assertNotNull(warning)
         assertEquals(listOf("name"), warning?.fields)
         assertEquals(first.name, warning?.matches?.single()?.name)
-        assertTrue(warning?.message.orEmpty().contains("Casa 1"))
+        assertEquals("", warning?.message)
         assertEquals(0, server.requestCount)
     }
 

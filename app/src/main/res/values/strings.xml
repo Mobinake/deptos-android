@@ -46,10 +46,6 @@
     <string name="nav_search">Buscar</string>
     <string name="nav_open_menu">Abrir menú</string>
 
-    <string name="placeholder_properties_title">Propiedades</string>
-    <string name="placeholder_properties_body">El listado offline-first de propiedades llega en el bloque #8.</string>
-    <string name="placeholder_leases_title">Contratos</string>
-    <string name="placeholder_leases_body">Las plantillas de contrato llegan en el bloque #8.</string>
     <string name="placeholder_forbidden">No tenés permiso para ver esta sección.</string>
 
     <string name="onboarding_title">Datos de la organización</string>
@@ -171,25 +167,25 @@
     <string name="kind_parking">Estacionamiento</string>
     <string name="kind_letterbox">Buzón</string>
 
-    <string name="leases_active_only">Sólo activas</string>
-    <string name="leases_empty">No hay plantillas de contrato para mostrar.</string>
-    <string name="lease_new">Nueva plantilla</string>
-    <string name="lease_edit">Editar plantilla</string>
+    <string name="leases_active_only">Sólo activos</string>
+    <string name="leases_empty">No hay planes de contrato para mostrar.</string>
+    <string name="lease_new">Nuevo plan</string>
+    <string name="lease_edit">Editar plan</string>
     <string name="lease_back">Volver</string>
     <string name="lease_save">Guardar</string>
     <string name="lease_saving">Guardando…</string>
-    <string name="lease_delete">Eliminar plantilla</string>
-    <string name="lease_delete_confirm">¿Eliminar esta plantilla de contrato?</string>
+    <string name="lease_delete">Eliminar plan</string>
+    <string name="lease_delete_confirm">¿Eliminar este plan de contrato?</string>
     <string name="lease_cancel">Cancelar</string>
     <string name="lease_confirm_delete">Eliminar</string>
     <string name="lease_name">Nombre</string>
     <string name="lease_description">Descripción</string>
     <string name="lease_number_of_terms">Cantidad de períodos</string>
     <string name="lease_time_range">Duración del período</string>
-    <string name="lease_active">Activa</string>
+    <string name="lease_active">Activo</string>
     <string name="lease_auto_renew">Renovación automática</string>
-    <string name="lease_active_label">Activa</string>
-    <string name="lease_inactive_label">Inactiva</string>
+    <string name="lease_active_label">Activo</string>
+    <string name="lease_inactive_label">Inactivo</string>
     <string name="lease_auto_renew_label">Renueva automáticamente</string>
     <string name="lease_error_name">Ingresá un nombre.</string>
     <string name="lease_error_terms">Cantidad de períodos inválida (1 a 1200).</string>
@@ -224,7 +220,7 @@
     <string name="tenant_section_personal">Datos personales o empresa</string>
     <string name="tenant_section_address">Dirección</string>
     <string name="tenant_section_dates">Vigencia</string>
-    <string name="tenant_section_lease">Plantilla de contrato</string>
+    <string name="tenant_section_lease">Plan de contrato</string>
     <string name="tenant_section_billing">IVA, descuento y depósito</string>
     <string name="tenant_section_contacts">Contactos</string>
     <string name="tenant_section_properties">Propiedades asignadas</string>
@@ -247,11 +243,14 @@
     <string name="tenant_end_date">Fecha de fin</string>
     <string name="tenant_termination_date">Fecha de terminación</string>
     <string name="tenant_lease">Plantilla</string>
-    <string name="tenant_lease_none">Elegí una plantilla</string>
+    <string name="tenant_lease_none">Elegí un plan</string>
     <string name="tenant_is_vat">Aplica IVA</string>
     <string name="tenant_vat_ratio">Alícuota IVA</string>
+    <string name="tenant_vat_ratio_helper">Porcentaje de IVA de 0 a 100 (ej. 10)</string>
     <string name="tenant_discount">Descuento</string>
+    <string name="tenant_discount_helper">Monto fijo que se descuenta del alquiler mensual</string>
     <string name="tenant_expected_deposit">Depósito esperado</string>
+    <string name="tenant_expected_deposit_helper">Monto de garantía acordado al firmar (puede diferir del recibido)</string>
     <string name="tenant_deposit_balance">Saldo de depósito</string>
     <string name="tenant_renewal_count">Renovaciones</string>
     <string name="tenant_last_renewed">Última renovación</string>
@@ -287,6 +286,7 @@
     <string name="tenant_expense_remove">Quitar</string>
     <string name="tenant_expense_title">Concepto</string>
     <string name="tenant_expense_amount">Importe</string>
+    <string name="tenant_expense_amount_helper">Monto mensual de la expensa adicional</string>
     <string name="tenant_expense_begin_date">Desde</string>
     <string name="tenant_expense_end_date">Hasta</string>
     <string name="tenant_properties_empty">Sin propiedades asignadas.</string>
@@ -508,7 +508,7 @@
     <string name="first_steps_review">Revisar</string>
     <string name="help_step_organization">Organización y ajustes</string>
     <string name="help_step_organization_desc">Cargá los datos de tu organización, la moneda y el servidor en Ajustes.</string>
-    <string name="help_step_lease_template">Plantilla de contrato</string>
+    <string name="help_step_lease_template">Plan de contrato</string>
     <string name="help_step_lease_template_desc">Definí la duración y la renovación que usarán tus contratos de alquiler.</string>
     <string name="help_step_property">Propiedad</string>
     <string name="help_step_property_desc">Agregá la unidad que vas a administrar: departamento, casa, local u oficina.</string>
@@ -527,8 +527,8 @@
     <string name="help_glossary_intro">Los términos que vas a encontrar en la app, explicados en lenguaje simple.</string>
     <string name="help_glossary_organization_title">Organización</string>
     <string name="help_glossary_organization_body">Es tu cuenta de administración: agrupa propiedades, contratos, inquilinos y alquileres. El dueño configura sus datos, la moneda y los colaboradores.</string>
-    <string name="help_glossary_lease_template_title">Plantilla de contrato vs. inquilino</string>
-    <string name="help_glossary_lease_template_body">La plantilla de contrato define la duración y la renovación (por ejemplo, 12 meses). El inquilino es el contrato concreto de una persona o empresa que usa esa plantilla y se asocia a una o más propiedades.</string>
+    <string name="help_glossary_lease_template_title">Plan de contrato vs. inquilino</string>
+    <string name="help_glossary_lease_template_body">El plan de contrato define la duración y la renovación (por ejemplo, 12 meses). El inquilino es el contrato concreto de una persona o empresa que usa ese plan y se asocia a una o más propiedades.</string>
     <string name="help_glossary_property_title">Propiedad</string>
     <string name="help_glossary_property_body">Es la unidad que administrás (departamento, edificio, habitación, oficina, local, cochera, estacionamiento o casilla). Puede estar ocupada o vacía según los inquilinos activos.</string>
     <string name="help_glossary_rent_title">Alquiler y período</string>
@@ -552,7 +552,7 @@
     <string name="help_faq_sync_title">¿Qué pasa si trabajo sin conexión?</string>
     <string name="help_faq_sync_body">La app muestra los últimos datos guardados en el dispositivo. Los cambios en propiedades, plantillas e inquilinos quedan pendientes y se sincronizan automáticamente cuando hay conexión. Si hay un conflicto, la app te avisa para que lo revises.</string>
     <string name="help_faq_roles_title">¿Qué puede hacer un colaborador?</string>
-    <string name="help_faq_roles_body">Puede operar propiedades, contratos, inquilinos, alquileres y ver la organización, pero no puede editar la organización, invitar o quitar colaboradores ni cambiar el correo (SMTP).</string>
+    <string name="help_faq_roles_body">Puede operar propiedades, contratos, inquilinos, alquileres y ver la organización, pero no puede editar la organización, invitar o quitar colaboradores ni cambiar el envío de correos.</string>
     <string name="help_faq_data_title">¿Cómo empiezo si mi organización ya tiene datos?</string>
     <string name="help_faq_data_body">Si ya hay datos en el servidor, tocá Actualizar en Propiedades, Contratos, Inquilinos y Alquileres para descargarlos al dispositivo. La tarjeta Primeros pasos te mostrará qué falta completar.</string>
     <string name="rent_view_tenant">Ver inquilino</string>
@@ -586,9 +586,9 @@
     <string name="search_show_all_categories">Ver todas las categorías</string>
     <string name="properties_empty_no_data">Todavía no hay propiedades.</string>
     <string name="properties_clear_filters">Limpiar filtros</string>
-    <string name="leases_filter_all">Todas</string>
-    <string name="leases_filter_inactive">Inactivas</string>
-    <string name="leases_empty_no_data">Todavía no hay plantillas de contrato.</string>
+    <string name="leases_filter_all">Todos</string>
+    <string name="leases_filter_inactive">Inactivos</string>
+    <string name="leases_empty_no_data">Todavía no hay planes de contrato.</string>
     <string name="leases_clear_filters">Limpiar filtros</string>
     <string name="tenants_empty_no_data">Todavía no hay inquilinos.</string>
     <string name="tenants_clear_filters">Limpiar filtros</string>
@@ -625,7 +625,7 @@
     <string name="date_picker_clear">Quitar fecha</string>
     <string name="tenant_go_to_leases">Ir a plantillas de contrato</string>
     <string name="tenant_go_to_properties">Ir a propiedades</string>
-    <string name="tenant_lease_unknown">Plantilla no disponible</string>
+    <string name="tenant_lease_unknown">Plan no disponible</string>
     <string name="quick_action_call">Llamar</string>
     <string name="quick_action_whatsapp">WhatsApp</string>
     <string name="quick_action_email">Email</string>
@@ -649,9 +649,9 @@
     <string name="tenant_more_actions">Más</string>
     <string name="tenant_terminated_actions_hint">El contrato está terminado: no se puede editar, renovar ni agregar movimientos.</string>
     <string name="tenant_actions_owner_only">Editar, renovar o eliminar inquilinos es exclusivo del dueño de la organización.</string>
-    <string name="lease_detail_title">Detalle de plantilla</string>
-    <string name="leases_collaborator_readonly_hint">Tu rol es de sólo lectura: podés consultar las plantillas, pero crear, editar o eliminar es exclusivo del dueño.</string>
-    <string name="lease_owner_only_hint">Tu rol es de sólo lectura: crear, editar o eliminar plantillas es exclusivo del dueño de la organización.</string>
+    <string name="lease_detail_title">Detalle del plan</string>
+    <string name="leases_collaborator_readonly_hint">Tu rol es de sólo lectura: podés consultar los planes, pero crear, editar o eliminar es exclusivo del dueño.</string>
+    <string name="lease_owner_only_hint">Tu rol es de sólo lectura: crear, editar o eliminar planes es exclusivo del dueño de la organización.</string>
 
     <string name="documents_title">Documentos</string>
     <string name="documents_title_tenant">Documentos de %1$s</string>
@@ -682,19 +682,21 @@
     <string name="documents_open_failed">No hay una aplicación para abrir el documento.</string>
     <string name="documents_share_failed">No hay una aplicación para compartir el documento.</string>
 
-    <string name="templates_title">Plantillas</string>
-    <string name="templates_search">Buscar plantillas</string>
-    <string name="templates_new">Nueva plantilla</string>
-    <string name="templates_empty">Todavía no hay plantillas.</string>
+    <string name="templates_title">Plantillas de mensaje</string>
+    <string name="templates_search">Buscar plantillas de mensaje</string>
+    <string name="templates_new">Nueva plantilla de mensaje</string>
+    <string name="templates_empty">Todavía no hay plantillas de mensaje.</string>
     <string name="templates_kind_text">Texto</string>
     <string name="templates_kind_file_descriptor">Descriptor de archivo</string>
     <string name="templates_edit">Editar</string>
     <string name="templates_delete">Eliminar</string>
-    <string name="templates_delete_confirm">¿Eliminar esta plantilla?</string>
-    <string name="templates_create_title">Nueva plantilla</string>
-    <string name="templates_edit_title">Editar plantilla</string>
+    <string name="templates_delete_confirm">¿Eliminar esta plantilla de mensaje?</string>
+    <string name="templates_create_title">Nueva plantilla de mensaje</string>
+    <string name="templates_edit_title">Editar plantilla de mensaje</string>
     <string name="templates_description">Descripción</string>
-    <string name="templates_text">Texto de la plantilla</string>
+    <string name="templates_text">Texto del mensaje</string>
+    <string name="templates_error_name">Ingresá un nombre para la plantilla.</string>
+    <string name="templates_error_text">Ingresá el texto de la plantilla.</string>
 
     <string name="emails_title">Historial de correos</string>
     <string name="emails_title_tenant">Correos de %1$s</string>
@@ -714,13 +716,13 @@
     <string name="emails_attach_document">Documento (opcional)</string>
     <string name="emails_attach_none">Ninguno</string>
 
-    <string name="settings_smtp_title">Correo (SMTP)</string>
-    <string name="settings_smtp_body">Enviá un correo de prueba para verificar la configuración SMTP de la organización.</string>
+    <string name="settings_smtp_title">Envío de correos</string>
+    <string name="settings_smtp_body">Enviá un correo de prueba para verificar el servidor de correo de la organización.</string>
     <string name="settings_smtp_to">Correo de prueba (opcional)</string>
     <string name="settings_smtp_sent">Correo de prueba enviado.</string>
-    <string name="settings_smtp_test">Probar envío SMTP</string>
+    <string name="settings_smtp_test">Probar envío de correo</string>
     <string name="settings_documents_title">Documentos y correos</string>
-    <string name="settings_documents_body">Administrá plantillas y revisá el historial de correos enviados.</string>
+    <string name="settings_documents_body">Administrá plantillas de mensaje y revisá el historial de correos enviados.</string>
     <string name="settings_open_templates">Plantillas</string>
     <string name="settings_open_emails">Historial de correos</string>
 
@@ -737,8 +739,8 @@
 
     <string name="property_saved">Propiedad guardada.</string>
     <string name="property_deleted">Propiedad eliminada.</string>
-    <string name="lease_saved">Plantilla guardada.</string>
-    <string name="lease_deleted">Plantilla eliminada.</string>
+    <string name="lease_saved">Plan guardado.</string>
+    <string name="lease_deleted">Plan eliminado.</string>
     <string name="tenant_saved">Inquilino guardado.</string>
     <string name="tenant_deleted">Inquilino eliminado.</string>
     <string name="tenant_renewed">Contrato renovado.</string>
@@ -768,16 +770,16 @@
     <string name="error_member_limit">Se alcanzó el límite de colaboradores de la organización.</string>
     <string name="error_property_in_use">La propiedad tiene inquilinos asociados y no se puede eliminar.</string>
     <string name="error_property_occupied">La propiedad ya está ocupada por otro inquilino.</string>
-    <string name="error_lease_in_use">La plantilla está en uso por un inquilino y no se puede eliminar.</string>
+    <string name="error_lease_in_use">El plan está en uso por un inquilino y no se puede eliminar.</string>
     <string name="error_tenant_terminated">El contrato del inquilino ya está terminado.</string>
     <string name="error_tenant_has_deposits">El inquilino tiene depósitos registrados y no se puede eliminar.</string>
     <string name="error_tenant_has_payments">El inquilino tiene pagos registrados y no se puede eliminar.</string>
     <string name="error_rent_has_payments">El período tiene pagos registrados y no se puede modificar.</string>
     <string name="error_invalid_date_range">La fecha de fin no puede ser anterior a la fecha de inicio.</string>
     <string name="error_refund_exceeds_balance">La devolución supera el saldo del depósito.</string>
-    <string name="error_invalid_renewal_term">No se puede renovar el contrato con la plantilla actual.</string>
-    <string name="error_smtp_not_configured">La organización no tiene el correo SMTP configurado.</string>
-    <string name="error_smtp_send_failed">No se pudo enviar el correo. Revisá la configuración SMTP.</string>
+    <string name="error_invalid_renewal_term">No se puede renovar el contrato con el plan actual.</string>
+    <string name="error_smtp_not_configured">La organización no tiene el correo configurado.</string>
+    <string name="error_smtp_send_failed">No se pudo enviar el correo. Revisá la configuración del servidor de correo.</string>
     <string name="error_document_too_large">El archivo supera el tamaño máximo permitido.</string>
     <string name="error_document_not_a_file">El documento seleccionado no es un archivo válido.</string>
     <string name="error_document_file_required">Seleccioná un archivo para el documento.</string>
@@ -833,6 +835,11 @@
     <string name="delete_count_property_assignments">Propiedades asignadas</string>
     <string name="duplicate_warning_title">Posible duplicado</string>
     <string name="duplicate_warning_save_anyway">Guardar igual</string>
+    <string name="duplicate_warning_property_name">Ya existe una propiedad con el mismo nombre: %1$s.</string>
+    <string name="duplicate_warning_tenant_name">Ya existe un inquilino activo con el mismo nombre: %1$s.</string>
+    <string name="duplicate_warning_tenant_tax_id">Ya existe un inquilino activo con el mismo documento: %1$s.</string>
+    <string name="duplicate_warning_tenant_name_and_tax_id">Ya existe un inquilino activo con el mismo nombre o documento: %1$s.</string>
+    <string name="duplicate_warning_generic">Ya existe un registro activo con datos similares.</string>
     <string name="reminders_title">Recordatorios</string>
     <string name="reminders_open">Centro de recordatorios WhatsApp</string>
     <string name="reminders_unpaid_days">Impagos (días)</string>
@@ -880,6 +887,7 @@
     <string name="payment_methods_activate">Activar</string>
     <string name="payment_methods_deactivate">Desactivar</string>
     <string name="payment_methods_delete">Eliminar</string>
+    <string name="payment_methods_delete_confirm">¿Eliminar el método de pago \"%1$s\"?</string>
     <string name="payment_methods_name_required">Ingresá un nombre.</string>
     <string name="payment_methods_created">Método creado.</string>
     <string name="payment_methods_updated">Método actualizado.</string>
@@ -901,6 +909,7 @@
     <string name="invoice_series_activate">Activar</string>
     <string name="invoice_series_deactivate">Desactivar</string>
     <string name="invoice_series_delete">Eliminar</string>
+    <string name="invoice_series_delete_confirm">¿Eliminar la serie \"%1$s\"?</string>
     <string name="invoice_series_prefix_required">Ingresá un prefijo.</string>
     <string name="invoice_series_initial_error">Número inicial inválido.</string>
     <string name="invoice_series_dates_error">Fechas inválidas (AAAA-MM-DD).</string>

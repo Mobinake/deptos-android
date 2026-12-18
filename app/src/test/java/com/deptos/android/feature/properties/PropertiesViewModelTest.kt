@@ -535,7 +535,7 @@ class PropertiesViewModelTest {
         assertFalse(viewModel.uiState.value.saving)
         assertTrue(viewModel.uiState.value.formVisible)
         assertEquals(
-            "Ya existe una propiedad con el mismo nombre: Casa 1.",
+            repository.duplicateWarningResult,
             viewModel.uiState.value.duplicateWarning,
         )
 
@@ -561,7 +561,7 @@ class PropertiesViewModelTest {
         viewModel.openEditForm(property)
         viewModel.submit()
         assertEquals(
-            "Ya existe una propiedad con el mismo nombre: Casa 1.",
+            repository.duplicateWarningResult,
             viewModel.uiState.value.duplicateWarning,
         )
         assertTrue(repository.updated.isEmpty())

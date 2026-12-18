@@ -82,14 +82,17 @@ import com.deptos.android.ui.ContactAction
 import com.deptos.android.ui.ContactActionsRow
 import com.deptos.android.ui.DatePickerField
 import com.deptos.android.ui.DeleteCheckDialog
+import com.deptos.android.ui.DuplicateResourceKind
 import com.deptos.android.ui.DuplicateWarningBanner
 import com.deptos.android.ui.FormErrorScroller
+import com.deptos.android.ui.LabeledCheckboxRow
 import com.deptos.android.feature.emails.SendEmailDialog
 import com.deptos.android.ui.LocalAppSnackbar
 import com.deptos.android.ui.OfflineNoticeBanner
 import com.deptos.android.ui.SyncStatusBadge
 import com.deptos.android.ui.copyActions
 import com.deptos.android.ui.emailActions
+import com.deptos.android.ui.formatDisplayDate
 import com.deptos.android.ui.label
 import com.deptos.android.ui.phoneActions
 import com.deptos.android.ui.messageText
@@ -372,7 +375,7 @@ private fun TenantCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                text = "${tenant.beginDate} → ${tenant.endDate}",
+                text = "${formatDisplayDate(tenant.beginDate)} → ${formatDisplayDate(tenant.endDate)}",
                 style = MaterialTheme.typography.bodySmall,
             )
             if (tenant.syncStatus != SyncStatus.SYNCED) {
@@ -539,8 +542,8 @@ private fun TenantDetailScreen(
                     .filter { it.isNotBlank() }
                     .joinToString(", "),
             )
-            DetailRow(stringResource(R.string.tenant_begin_date), tenant.beginDate)
-            DetailRow(stringResource(R.string.tenant_end_date), tenant.endDate)
+            DetailRow(stringResource(R.string.tenant_begin_date), formatDisplayDate(tenant.beginDate))
+            DetailRow(stringResource(R.string.tenant_end_date), formatDisplayDate(tenant.endDate))
             DetailRow(stringResource(R.string.tenant_termination_date), tenant.terminationDate.orEmpty())
             DetailRow(
                 stringResource(R.string.tenant_is_vat),
@@ -650,18 +653,20 @@ private fun TenantDetailScreen(
                             )
                             property.entryDate?.let {
                                 Text(
-                                    text = "${stringResource(R.string.tenant_property_entry_date)}: $it",
+                                    text = "${stringResource(R.string.tenant_property_entry_date)}: ${formatDisplayDate(it)}",
                                     style = MaterialTheme.typography.bodySmall,
                                 )
                             }
                             property.exitDate?.let {
                                 Text(
-                                    text = "${stringResource(R.string.tenant_property_exit_date)}: $it",
+                                    text = "${stringResource(R.string.tenant_property_exit_date)}: ${formatDisplayDate(it)}",
                                     style = MaterialTheme.typography.bodySmall,
                                 )
                             }
                             property.expenses.forEach { expense ->
-                                val dates = listOfNotNull(expense.beginDate, expense.endDate).joinToString(" → ")
+                                val dates = listOfNotNull(expense.beginDate, expense.endDate)
+                                    .map(::formatDisplayDate)
+                                    .joinToString(" → ")
                                 Text(
                                     text = "${expense.title}: " +
                                         MoneyFormat.format(
@@ -695,7 +700,7 @@ private fun TenantDetailScreen(
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                text = "${deposit.date} · ${
+                                text = "${formatDisplayDate(deposit.date)} · ${
                                     deposit.paymentMethodLabel?.takeIf { it.isNotBlank() }
                                         ?: deposit.paymentType.label()
                                 }",
@@ -843,11 +848,11 @@ private fun TenantDetailScreen(
                                 )
                                 SettlementRow(
                                     label = stringResource(R.string.tenant_renew_current_end_label),
-                                    value = preview.currentEndDate,
+                                    value = formatDisplayDate(preview.currentEndDate),
                                 )
                                 SettlementRow(
                                     label = stringResource(R.string.tenant_renew_new_end_label),
-                                    value = preview.newEndDate,
+                                    value = formatDisplayDate(preview.newEndDate),
                                     bold = true,
                                 )
                             }
@@ -1250,10 +1255,13 @@ private fun TerminationSettlementDialog(
                                 val rangeText = released.entryDate?.let { entry ->
                                     stringResource(
                                         R.string.tenant_settlement_period_range,
-                                        entry,
-                                        released.exitDate,
+                                        formatDisplayDate(entry),
+                                        formatDisplayDate(released.exitDate),
                                     )
-                                } ?: stringResource(R.string.tenant_settlement_exit_date, released.exitDate)
+                                } ?: stringResource(
+                                    R.string.tenant_settlement_exit_date,
+                                    formatDisplayDate(released.exitDate),
+                                )
                                 Text(
                                     text = rangeText,
                                     style = MaterialTheme.typography.bodySmall,
@@ -1568,7 +1576,10 @@ private fun TenantFormScreen(
             )
         }
         state.duplicateWarning?.let { warning ->
-            DuplicateWarningBanner(message = warning)
+            DuplicateWarningBanner(
+                warning = warning,
+                resourceKind = DuplicateResourceKind.TENANT,
+            )
         }
         CollapsibleSection(
             title = stringResource(R.string.tenant_section_personal),
@@ -1590,22 +1601,12 @@ private fun TenantFormScreen(
                 enabled = enabled,
                 imeAction = if (form.isCompany) ImeAction.Next else ImeAction.Done,
             ) { onFormChange(form.copy(reference = it)) }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.toggleable(
-                    value = form.isCompany,
-                    enabled = enabled,
-                    role = Role.Checkbox,
-                    onValueChange = { onFormChange(form.withCompany(it)) },
-                ),
-            ) {
-                Checkbox(
-                    checked = form.isCompany,
-                    onCheckedChange = null,
-                    enabled = enabled,
-                )
-                Text(stringResource(R.string.tenant_is_company))
-            }
+            LabeledCheckboxRow(
+                label = stringResource(R.string.tenant_is_company),
+                checked = form.isCompany,
+                enabled = enabled,
+                onCheckedChange = { onFormChange(form.withCompany(it)) },
+            )
             if (form.isCompany) {
                 TenantField(
                     value = form.company,
@@ -1757,22 +1758,12 @@ private fun TenantFormScreen(
             onToggle = { toggleSection(TenantFormSection.BILLING) },
             hasError = state.vatRatioError || state.discountError || state.expectedDepositError,
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.toggleable(
-                    value = form.isVat,
-                    enabled = enabled,
-                    role = Role.Checkbox,
-                    onValueChange = { onFormChange(form.withVat(it)) },
-                ),
-            ) {
-                Checkbox(
-                    checked = form.isVat,
-                    onCheckedChange = null,
-                    enabled = enabled,
-                )
-                Text(stringResource(R.string.tenant_is_vat))
-            }
+            LabeledCheckboxRow(
+                label = stringResource(R.string.tenant_is_vat),
+                checked = form.isVat,
+                enabled = enabled,
+                onCheckedChange = { onFormChange(form.withVat(it)) },
+            )
             if (form.isVat) {
                 TenantField(
                     value = form.vatRatio,
@@ -1780,6 +1771,7 @@ private fun TenantFormScreen(
                     enabled = enabled,
                     keyboardType = KeyboardType.Decimal,
                     imeAction = ImeAction.Next,
+                    helperText = stringResource(R.string.tenant_vat_ratio_helper),
                     error = if (state.vatRatioError) stringResource(R.string.tenant_error_vat) else null,
                     modifier = Modifier.bringIntoViewRequester(errorScroller.requester(KEY_TENANT_VAT_RATIO)),
                 ) { onFormChange(form.copy(vatRatio = it)) }
@@ -1790,6 +1782,7 @@ private fun TenantFormScreen(
                 enabled = enabled,
                 keyboardType = KeyboardType.Decimal,
                 imeAction = ImeAction.Next,
+                helperText = stringResource(R.string.tenant_discount_helper),
                 error = if (state.discountError) stringResource(R.string.tenant_error_discount) else null,
                 modifier = Modifier.bringIntoViewRequester(errorScroller.requester(KEY_TENANT_DISCOUNT)),
             ) { onFormChange(form.copy(discount = it)) }
@@ -1799,6 +1792,7 @@ private fun TenantFormScreen(
                 enabled = enabled,
                 keyboardType = KeyboardType.Decimal,
                 imeAction = ImeAction.Done,
+                helperText = stringResource(R.string.tenant_expected_deposit_helper),
                 error = if (state.expectedDepositError) {
                     stringResource(R.string.tenant_error_deposit)
                 } else {
@@ -2061,6 +2055,7 @@ private fun TenantFormScreen(
                                     enabled = enabled,
                                     keyboardType = KeyboardType.Decimal,
                                     imeAction = ImeAction.Next,
+                                    helperText = stringResource(R.string.tenant_expense_amount_helper),
                                     error = if (amountError) {
                                         stringResource(R.string.tenant_error_property_rent)
                                     } else {
@@ -2374,12 +2369,13 @@ private fun DetailRow(
 }
 
 @Composable
-private fun TenantField(
+internal fun TenantField(
     value: String,
     label: String,
     enabled: Boolean,
     keyboardType: KeyboardType = KeyboardType.Text,
     imeAction: ImeAction = ImeAction.Next,
+    helperText: String? = null,
     error: String? = null,
     modifier: Modifier = Modifier,
     onChange: (String) -> Unit,
@@ -2392,7 +2388,7 @@ private fun TenantField(
         enabled = enabled,
         singleLine = true,
         isError = error != null,
-        supportingText = error?.let { { Text(it) } },
+        supportingText = (error ?: helperText)?.let { { Text(it) } },
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),
         keyboardActions = KeyboardActions(
             onNext = { focusManager.moveFocus(FocusDirection.Next) },

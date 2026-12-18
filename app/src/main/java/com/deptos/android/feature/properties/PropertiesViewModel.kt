@@ -7,6 +7,7 @@ import com.deptos.android.core.network.ApiFailure
 import com.deptos.android.core.session.AuthGateway
 import com.deptos.android.core.session.SessionState
 import com.deptos.android.domain.model.DeleteCheck
+import com.deptos.android.domain.model.DuplicateWarning
 import com.deptos.android.domain.model.Organization
 import com.deptos.android.domain.model.Permissions
 import com.deptos.android.domain.model.Property
@@ -77,7 +78,7 @@ data class PropertiesUiState(
     val deleteCheckError: ApiFailure? = null,
     val deleteCheckLocalId: String? = null,
     val deleteCheckVisible: Boolean = false,
-    val duplicateWarning: String? = null,
+    val duplicateWarning: DuplicateWarning? = null,
 ) {
     val hasActiveFilters: Boolean
         get() = query.isNotBlank() || kindFilter != null || statusFilter != PropertyStatusFilter.ALL
@@ -273,7 +274,7 @@ class PropertiesViewModel @Inject constructor(
             if (current.duplicateWarning == null) {
                 val warning = repository.duplicateWarning(current.editingLocalId, draft)
                 if (warning != null) {
-                    _uiState.update { it.copy(saving = false, duplicateWarning = warning.message) }
+                    _uiState.update { it.copy(saving = false, duplicateWarning = warning) }
                     return@launch
                 }
             }

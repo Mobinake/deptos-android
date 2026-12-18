@@ -2075,7 +2075,7 @@ class TenantRepositoryTest {
         assertNotNull(nameWarning)
         assertEquals(listOf("name"), nameWarning?.fields)
         assertEquals(first.name, nameWarning?.matches?.single()?.name)
-        assertTrue(nameWarning?.message.orEmpty().contains("mismo nombre"))
+        assertEquals("", nameWarning?.message)
 
         val byTaxId = repository.create(
             TenantDraft(
@@ -2091,7 +2091,7 @@ class TenantRepositoryTest {
         assertNotNull(taxWarning)
         assertEquals(listOf("tax_id"), taxWarning?.fields)
         assertEquals("800123", taxWarning?.matches?.single()?.taxId)
-        assertTrue(taxWarning?.message.orEmpty().contains("documento"))
+        assertEquals("", taxWarning?.message)
         assertEquals(0, server.requestCount)
     }
 

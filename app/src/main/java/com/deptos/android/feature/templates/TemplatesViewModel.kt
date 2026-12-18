@@ -41,6 +41,8 @@ data class TemplatesUiState(
     val formVisible: Boolean = false,
     val editingId: Int? = null,
     val form: TemplateForm = TemplateForm(),
+    val nameError: Boolean = false,
+    val textError: Boolean = false,
 )
 
 private data class TemplateQuery(
@@ -119,6 +121,8 @@ class TemplatesViewModel @Inject constructor(
                 formVisible = true,
                 editingId = null,
                 form = TemplateForm(),
+                nameError = false,
+                textError = false,
                 error = null,
                 message = null,
             )
@@ -137,7 +141,14 @@ class TemplatesViewModel @Inject constructor(
         savedStateHandle[EDITING_KEY] = template.id
         persistForm(form)
         _uiState.update {
-            it.copy(formVisible = true, editingId = template.id, form = form, error = null)
+            it.copy(
+                formVisible = true,
+                editingId = template.id,
+                form = form,
+                nameError = false,
+                textError = false,
+                error = null,
+            )
         }
     }
 
@@ -146,25 +157,44 @@ class TemplatesViewModel @Inject constructor(
         savedStateHandle[FORM_VISIBLE_KEY] = false
         savedStateHandle[EDITING_KEY] = null
         clearFormKeys()
-        _uiState.update { it.copy(formVisible = false, editingId = null, form = TemplateForm(), error = null) }
+        _uiState.update {
+            it.copy(
+                formVisible = false,
+                editingId = null,
+                form = TemplateForm(),
+                nameError = false,
+                textError = false,
+                error = null,
+            )
+        }
     }
 
     fun onFormChange(form: TemplateForm) {
         if (_uiState.value.saving) return
         persistForm(form)
-        _uiState.update { it.copy(form = form, error = null) }
+        _uiState.update { it.copy(form = form, nameError = false, textError = false, error = null) }
     }
 
     fun submit() {
         val current = _uiState.value
         if (!current.canWrite || current.saving) return
         val form = current.form
-        if (form.name.trim().isEmpty()) {
-            _uiState.update { it.copy(error = ApiFailure.Validation("Ingresá un nombre para la plantilla.")) }
-            return
-        }
-        if (form.kind == TemplateKind.TEXT && form.text.trim().isEmpty()) {
-            _uiState.update { it.copy(error = ApiFailure.Validation("El texto es obligatorio para plantillas de texto.")) }
+        val nameMissing = form.name.trim().isEmpty()
+        val textMissing = form.kind == TemplateKind.TEXT && form.text.trim().isEmpty()
+        if (nameMissing || textMissing) {
+            _uiState.update {
+                it.copy(
+                    nameError = nameMissing,
+                    textError = textMissing,
+                    error = ApiFailure.Validation(
+                        if (nameMissing) {
+                            "Ingresá un nombre para la plantilla."
+                        } else {
+                            "El texto es obligatorio para plantillas de texto."
+                        },
+                    ),
+                )
+            }
             return
         }
         val draft = TemplateDraft(
