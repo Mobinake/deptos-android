@@ -19,9 +19,14 @@ from app.schemas.property import (
     PropertyOut,
     PropertyPatchIn,
 )
-from app.schemas.safety import DeleteCheckOut, DuplicateMatchOut, DuplicateWarningOut
+from app.schemas.safety import DeleteCheckOut, DuplicateWarningOut
 from app.services import idempotency
-from app.services.querying import like_pattern, lock_realm, overlap_cutoff
+from app.services.querying import (
+    like_pattern,
+    lock_realm,
+    name_duplicate_warning,
+    overlap_cutoff,
+)
 from app.services.tombstones import record_tombstone
 
 _LIKE_ESCAPE = "\\"
@@ -130,23 +135,13 @@ def _duplicate_warning(
     *,
     exclude_id: int | None = None,
 ) -> DuplicateWarningOut | None:
-    conditions: list[Any] = [
-        Property.realm_id == realm.id,
-        func.lower(Property.name) == name.strip().lower(),
-    ]
-    if exclude_id is not None:
-        conditions.append(Property.id != exclude_id)
-    matches = db.scalars(
-        select(Property).where(*conditions).order_by(Property.id).limit(10)
-    ).all()
-    if not matches:
-        return None
-    return DuplicateWarningOut(
-        fields=["name"],
-        matches=[
-            DuplicateMatchOut(id=match.id, name=match.name, tax_id=None) for match in matches
-        ],
-        message=f"Ya existe una propiedad con el mismo nombre: {matches[0].name}.",
+    return name_duplicate_warning(
+        db,
+        Property,
+        realm.id,
+        name,
+        exclude_id=exclude_id,
+        label="una propiedad",
     )
 
 
