@@ -50,6 +50,7 @@ def create_lease(
         idempotency_key,
         method="POST",
         path=_LEASES_PATH,
+        request_hash=idempotency.hash_payload(payload.model_dump(mode="json")),
     )
     outcome = lease_service.create_lease(
         db,

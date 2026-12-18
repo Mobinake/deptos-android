@@ -60,6 +60,7 @@ def create_property(
         idempotency_key,
         method="POST",
         path=_PROPERTIES_PATH,
+        request_hash=idempotency.hash_payload(payload.model_dump(mode="json")),
     )
     outcome = property_service.create_property(
         db,
