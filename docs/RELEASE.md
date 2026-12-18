@@ -177,21 +177,19 @@ base64 -w 0 ~/.deptos-app/deptos-release.jks
 
 ### 5.3 Etapas del pipeline
 
-1. **Job `verify`**:
-   - Verifica que el tag coincida con `versionName` en `app/build.gradle.kts`.
-   - Ejecuta los gates de `server/`: `ruff check .`, `alembic upgrade head` contra PostgreSQL 18 y `python -m pytest -q`.
-   - Ejecuta los gates de Android: `./gradlew :app:lintDebug :app:testDebugUnitTest --no-daemon`.
-2. **Job `release`** (`needs: verify`):
-   - Valida que los 4 secrets `ANDROID_KEYSTORE_*` existan y no estén vacíos.
-   - Decodifica el keystore en `$RUNNER_TEMP/deptos-release.jks` (`chmod 600`) y lo elimina al finalizar con `if: always()`.
-   - Compila `./gradlew :app:assembleRelease :app:bundleRelease --no-daemon` con variables `DEPTOS_KEYSTORE_*`.
-   - Verifica la firma con `apksigner verify --print-certs`.
-   - Empaqueta `release-assets/`:
-     - `deptos-<version>.apk`
-     - `deptos-<version>.aab`
-     - `deptos-<version>-mapping.txt`
-     - `SHA256SUMS.txt`
-   - Publica el GitHub Release con `gh release create` + `--generate-notes` + tabla de checksums SHA-256 (o sube el artifact en `dry_run`).
+El workflow ejecuta un único job **`release`** (`Verificar tag, compilar, firmar y publicar release`); las verificaciones completas de `server/` y `app/` se ejecutan previamente en `CI` (`.github/workflows/ci.yml`) sobre el PR `dev -> main`:
+
+1. Valida fail-fast (antes de configurar JDK/Gradle) que el tag coincida con `versionName` en `app/build.gradle.kts`.
+2. Valida que los 4 secrets `ANDROID_KEYSTORE_*` existan y no estén vacíos.
+3. Decodifica el keystore en `$RUNNER_TEMP/deptos-release.jks` (`chmod 600`) y lo elimina al finalizar con `if: always()`.
+4. Compila `./gradlew :app:assembleRelease :app:bundleRelease --no-daemon` con variables `DEPTOS_KEYSTORE_*`.
+5. Verifica la firma con `apksigner verify --print-certs`.
+6. Empaqueta `release-assets/`:
+   - `deptos-<version>.apk`
+   - `deptos-<version>.aab`
+   - `deptos-<version>-mapping.txt`
+   - `SHA256SUMS.txt`
+7. Publica el GitHub Release con `gh release create` + `--generate-notes` + tabla de checksums SHA-256 (o sube el artifact en `dry_run`).
 
 ---
 
