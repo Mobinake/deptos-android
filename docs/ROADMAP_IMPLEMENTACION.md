@@ -36,5 +36,10 @@ Plan incremental por fases para construir el cliente Android nativo (`app/`) y e
 - [x] **#20 — Bloque 16 (Android)**: Hardening R8/ProGuard, firma release fuera de Git (`keystore.properties` / variables de entorno), pipeline automático de GitHub Releases (`v1.0.0`) y guía `docs/RELEASE.md`.
 - [x] **#72 — Ordenamiento del repositorio (`v1.0.0`)**: Templates de PR e Issues, `dependabot.yml`, `release.yml`, `CHANGELOG.md` y documentación actualizada.
 
-## Mejoras post-`v1.0.0` *(Planificadas)*
-- [ ] **#42**–**#46**: Issues de evolución y mejoras posteriores al lanzamiento `v1.0.0` (registrados en GitHub para el ciclo siguiente).
+## Mejoras `v1.1.0` *(Completada)*
+- [x] **#42** Centro de Recordatorios WhatsApp (server + Android).
+- [x] **#43** Verificación previa de borrado (`delete-check`) y aviso de duplicados (server + Android).
+- [x] **#44** Ciclo de vida de colaboradores: edición, suspensión, reactivación y cambio de contraseña (server + Android).
+- [x] **#45** Logo y pie institucional en PDFs/organización, series de recibos correlativas, métodos de pago configurables y pagos parciales/múltiples (server + Android).
+- [x] **#46** Soporte multi-idioma Español/Portugués con selector en Ajustes.
+- [x] **#75** Reducción de consumo de minutos en GitHub Actions.
