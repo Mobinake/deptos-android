@@ -13,7 +13,7 @@ import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 
 @Singleton
@@ -21,25 +21,27 @@ class DefaultReceiptSeriesRepository @Inject constructor(
     private val api: DeptosApi,
     private val tokens: SessionTokens,
 ) : ReceiptSeriesRepository {
-    private val series = MutableStateFlow<List<ReceiptSeries>>(emptyList())
-    @Volatile
-    private var cachedSessionId: Long = tokens.sessionId
+    private data class Cached(val sessionId: Long, val items: List<ReceiptSeries>)
 
-    override fun observe(): Flow<List<ReceiptSeries>> {
-        clearIfSessionChanged()
-        return series.asStateFlow()
-    }
+    private val cache = MutableStateFlow(Cached(tokens.sessionId, emptyList()))
+
+    override fun observe(): Flow<List<ReceiptSeries>> =
+        combine(cache, tokens.session) { cached, sessionId ->
+            if (cached.sessionId == sessionId) cached.items else emptyList()
+        }
 
     override suspend fun refresh(): Result<Unit> = apiCall {
-        clearIfSessionChanged()
+        val sessionId = tokens.sessionId
         val fetched = api.receiptSeries().map { it.toDomain() }
         val fetchedIds = fetched.mapTo(HashSet()) { it.id }
-        val retained = series.value.filter { !it.active && it.id !in fetchedIds }
-        series.value = (fetched + retained).sorted()
+        writeForSession(sessionId) { existing ->
+            val retained = existing.filter { !it.active && it.id !in fetchedIds }
+            (fetched + retained).sorted()
+        }
     }
 
     override suspend fun create(draft: ReceiptSeriesDraft): Result<ReceiptSeries> = apiCall {
-        clearIfSessionChanged()
+        val sessionId = tokens.sessionId
         val dto = api.createReceiptSeries(
             ReceiptSeriesCreateDto(
                 name = draft.name?.trim()?.takeIf { it.isNotEmpty() },
@@ -52,14 +54,14 @@ class DefaultReceiptSeriesRepository @Inject constructor(
             ),
         )
         val created = dto.toDomain()
-        series.update { existing ->
+        writeForSession(sessionId) { existing ->
             (existing.filterNot { it.id == created.id } + created).sorted()
         }
         created
     }
 
     override suspend fun update(id: Int, draft: ReceiptSeriesDraft): Result<ReceiptSeries> = apiCall {
-        clearIfSessionChanged()
+        val sessionId = tokens.sessionId
         val dto = api.updateReceiptSeries(
             id = id,
             body = ReceiptSeriesUpdateDto(
@@ -73,33 +75,39 @@ class DefaultReceiptSeriesRepository @Inject constructor(
             ),
         )
         val updated = dto.toDomain()
-        series.update { existing ->
+        writeForSession(sessionId) { existing ->
             (existing.filterNot { it.id == updated.id } + updated).sorted()
         }
         updated
     }
 
     override suspend fun setActive(id: Int, active: Boolean): Result<ReceiptSeries> = apiCall {
-        clearIfSessionChanged()
+        val sessionId = tokens.sessionId
         val dto = api.updateReceiptSeries(id = id, body = ReceiptSeriesUpdateDto(active = active))
         val updated = dto.toDomain()
-        series.update { existing ->
+        writeForSession(sessionId) { existing ->
             (existing.filterNot { it.id == updated.id } + updated).sorted()
         }
         updated
     }
 
     override suspend fun delete(id: Int): Result<Unit> = apiCall {
-        clearIfSessionChanged()
+        val sessionId = tokens.sessionId
         api.deleteReceiptSeries(id)
-        series.update { existing -> existing.filterNot { it.id == id } }
+        writeForSession(sessionId) { existing -> existing.filterNot { it.id == id } }
     }
 
-    private fun clearIfSessionChanged() {
-        val current = tokens.sessionId
-        if (cachedSessionId != current) {
-            cachedSessionId = current
-            series.value = emptyList()
+    private fun writeForSession(
+        sessionId: Long,
+        transform: (List<ReceiptSeries>) -> List<ReceiptSeries>,
+    ) {
+        cache.update { cached ->
+            if (tokens.sessionId != sessionId) {
+                cached
+            } else {
+                val current = if (cached.sessionId == sessionId) cached.items else emptyList()
+                Cached(sessionId, transform(current))
+            }
         }
     }
 

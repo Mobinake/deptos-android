@@ -12,7 +12,7 @@ import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 
 @Singleton
@@ -20,23 +20,23 @@ class DefaultPaymentMethodRepository @Inject constructor(
     private val api: DeptosApi,
     private val tokens: SessionTokens,
 ) : PaymentMethodRepository {
-    private val methods = MutableStateFlow<List<PaymentMethod>>(emptyList())
-    @Volatile
-    private var cachedSessionId: Long = tokens.sessionId
+    private data class Cached(val sessionId: Long, val items: List<PaymentMethod>)
 
-    override fun observe(): Flow<List<PaymentMethod>> {
-        clearIfSessionChanged()
-        return methods.asStateFlow()
-    }
+    private val cache = MutableStateFlow(Cached(tokens.sessionId, emptyList()))
+
+    override fun observe(): Flow<List<PaymentMethod>> =
+        combine(cache, tokens.session) { cached, sessionId ->
+            if (cached.sessionId == sessionId) cached.items else emptyList()
+        }
 
     override suspend fun refresh(includeInactive: Boolean): Result<Unit> = apiCall {
-        clearIfSessionChanged()
-        val fetched = api.paymentMethods(includeInactive = includeInactive)
-        methods.value = fetched.map { it.toDomain() }.sorted()
+        val sessionId = tokens.sessionId
+        val fetched = api.paymentMethods(includeInactive = includeInactive).map { it.toDomain() }.sorted()
+        writeForSession(sessionId) { fetched }
     }
 
     override suspend fun create(name: String, code: String?): Result<PaymentMethod> = apiCall {
-        clearIfSessionChanged()
+        val sessionId = tokens.sessionId
         val dto = api.createPaymentMethod(
             PaymentMethodCreateDto(
                 name = name.trim(),
@@ -45,36 +45,42 @@ class DefaultPaymentMethodRepository @Inject constructor(
             ),
         )
         val created = dto.toDomain()
-        methods.update { existing ->
+        writeForSession(sessionId) { existing ->
             (existing.filterNot { it.id == created.id } + created).sorted()
         }
         created
     }
 
     override suspend fun update(id: Int, name: String?, active: Boolean?): Result<PaymentMethod> = apiCall {
-        clearIfSessionChanged()
+        val sessionId = tokens.sessionId
         val dto = api.updatePaymentMethod(
             id = id,
             body = PaymentMethodUpdateDto(name = name?.trim(), active = active),
         )
         val updated = dto.toDomain()
-        methods.update { existing ->
+        writeForSession(sessionId) { existing ->
             (existing.filterNot { it.id == updated.id } + updated).sorted()
         }
         updated
     }
 
     override suspend fun delete(id: Int): Result<Unit> = apiCall {
-        clearIfSessionChanged()
+        val sessionId = tokens.sessionId
         api.deletePaymentMethod(id)
-        methods.update { existing -> existing.filterNot { it.id == id } }
+        writeForSession(sessionId) { existing -> existing.filterNot { it.id == id } }
     }
 
-    private fun clearIfSessionChanged() {
-        val current = tokens.sessionId
-        if (cachedSessionId != current) {
-            cachedSessionId = current
-            methods.value = emptyList()
+    private fun writeForSession(
+        sessionId: Long,
+        transform: (List<PaymentMethod>) -> List<PaymentMethod>,
+    ) {
+        cache.update { cached ->
+            if (tokens.sessionId != sessionId) {
+                cached
+            } else {
+                val current = if (cached.sessionId == sessionId) cached.items else emptyList()
+                Cached(sessionId, transform(current))
+            }
         }
     }
 

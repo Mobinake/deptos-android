@@ -60,3 +60,4 @@ class PaymentMethod(Base, TimestampMixin):
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     is_standard: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    deleted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)

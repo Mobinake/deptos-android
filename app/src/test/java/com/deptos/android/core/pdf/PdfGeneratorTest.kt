@@ -262,6 +262,21 @@ class PdfGeneratorTest {
         assertNull(LogoBitmapLimits.sampleSize(0, 100, 523f, 96f))
         assertNull(LogoBitmapLimits.sampleSize(-10, -10, 523f, 96f))
     }
+
+    @Test
+    fun `tamano de dibujo sale de los bounds originales sin agrandar`() {
+        val sampled = LogoBitmapLimits.drawSize(1000, 200, 523f, 96f)
+        assertEquals(480f, sampled.width, 0.01f)
+        assertEquals(96f, sampled.height, 0.01f)
+
+        val small = LogoBitmapLimits.drawSize(120, 60, 523f, 96f)
+        assertEquals(120f, small.width, 0.01f)
+        assertEquals(60f, small.height, 0.01f)
+
+        val large = LogoBitmapLimits.drawSize(4000, 3000, 523f, 96f)
+        assertEquals(128f, large.width, 0.01f)
+        assertEquals(96f, large.height, 0.01f)
+    }
 }
 
 private class FakeLogoLoader(

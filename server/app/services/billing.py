@@ -162,7 +162,10 @@ def list_payment_methods(
     lock_realm(db, realm.id)
     ensure_standard_payment_methods(db, realm.id)
     db.commit()
-    conditions: list[Any] = [PaymentMethod.realm_id == realm.id]
+    conditions: list[Any] = [
+        PaymentMethod.realm_id == realm.id,
+        PaymentMethod.deleted.is_(False),
+    ]
     if not include_inactive:
         conditions.append(PaymentMethod.active.is_(True))
     rows = db.scalars(
@@ -175,7 +178,7 @@ def list_payment_methods(
 
 def _get_payment_method(db: Session, realm: Realm, method_id: int) -> PaymentMethod:
     method = db.get(PaymentMethod, method_id)
-    if method is None or method.realm_id != realm.id:
+    if method is None or method.realm_id != realm.id or method.deleted:
         raise NotFoundError("Método de pago no encontrado.")
     return method
 
@@ -264,7 +267,8 @@ def delete_payment_method(db: Session, realm: Realm, method_id: int) -> None:
             "Los métodos de pago estándar no se pueden eliminar.",
             code="STANDARD_PAYMENT_METHOD",
         )
-    db.delete(method)
+    method.active = False
+    method.deleted = True
     db.commit()
 
 
@@ -275,7 +279,6 @@ def resolve_payment_method(
     payment_type: PaymentType | None,
     payment_method: str | None,
 ) -> ResolvedPaymentMethod:
-    lock_realm(db, realm.id)
     ensure_standard_payment_methods(db, realm.id)
     if payment_method is None:
         if payment_type is None:
@@ -311,14 +314,17 @@ def resolve_payment_method(
             label=STANDARD_PAYMENT_LABELS[candidate],
         )
 
+    normalized_code = _slugify(raw)
+    terms = {term for term in (candidate, normalized_code) if term}
     matches = db.scalars(
         select(PaymentMethod)
         .where(
             PaymentMethod.realm_id == realm.id,
             PaymentMethod.active.is_(True),
+            PaymentMethod.deleted.is_(False),
             or_(
-                PaymentMethod.code == candidate,
-                func.lower(PaymentMethod.name) == candidate,
+                PaymentMethod.code.in_(terms),
+                func.lower(PaymentMethod.name).in_(terms),
             ),
         )
         .order_by(
@@ -328,12 +334,24 @@ def resolve_payment_method(
     ).all()
     method = matches[0] if matches else None
     if method is None:
-        if payment_type == PaymentType.OTHER:
-            return ResolvedPaymentMethod(
-                payment_type=PaymentType.OTHER,
-                code=raw[:64],
-                label=raw[:120],
+        if payment_type == PaymentType.OTHER and normalized_code:
+            prior = db.scalar(
+                select(PaymentMethod.id)
+                .where(
+                    PaymentMethod.realm_id == realm.id,
+                    or_(
+                        PaymentMethod.code.in_(terms),
+                        func.lower(PaymentMethod.name).in_(terms),
+                    ),
+                )
+                .limit(1)
             )
+            if prior is None:
+                return ResolvedPaymentMethod(
+                    payment_type=PaymentType.OTHER,
+                    code=normalized_code,
+                    label=raw[:120],
+                )
         raise UnprocessableEntityError(
             "El método de pago no existe o está inactivo en la organización.",
             code="UNKNOWN_PAYMENT_METHOD",
@@ -521,7 +539,6 @@ def _active_series_for_date(
 
 
 def validate_receipt_date(db: Session, realm: Realm, payment_date: date) -> None:
-    lock_realm(db, realm.id)
     _active_series_for_date(db, realm, payment_date)
 
 
@@ -530,7 +547,6 @@ def assign_receipt_number(
     realm: Realm,
     payment_date: date,
 ) -> ReceiptAssignment | None:
-    lock_realm(db, realm.id)
     series = _active_series_for_date(db, realm, payment_date)
     if series is None:
         return None

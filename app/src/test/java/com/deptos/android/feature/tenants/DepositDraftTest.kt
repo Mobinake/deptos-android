@@ -11,7 +11,7 @@ class DepositDraftTest {
     private val methods = listOf(
         PaymentMethod(id = 1, code = "transfer", name = "Transferencia", isStandard = true, active = true),
         PaymentMethod(id = 2, code = "alias_sipap", name = "Alias SIPAP", isStandard = false, active = true),
-        PaymentMethod(id = 3, code = "cash", name = "Efectivo especial", isStandard = false, active = true),
+        PaymentMethod(id = 3, code = "efectivo_especial", name = "Efectivo especial", isStandard = false, active = true),
     )
 
     @Test
@@ -34,19 +34,19 @@ class DepositDraftTest {
     }
 
     @Test
-    fun `metodo custom con codigo parecido a uno estandar sigue siendo custom`() {
+    fun `metodo custom envia su codigo y tipo OTHER`() {
         val draft = depositDraftForSelection(
             kind = SecurityDepositKind.REFUND.wire,
             amount = "100.00",
             date = "2026-12-03",
-            selectedCode = "cash",
+            selectedCode = "efectivo_especial",
             reference = "",
             paymentMethods = methods,
         )
 
         assertEquals(SecurityDepositKind.REFUND, draft.kind)
         assertEquals(PaymentType.OTHER, draft.paymentType)
-        assertEquals("cash", draft.paymentMethod)
+        assertEquals("efectivo_especial", draft.paymentMethod)
     }
 
     @Test

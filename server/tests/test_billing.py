@@ -709,6 +709,7 @@ def test_receipt_series_and_assignment_share_realm_lock(client, db_session, monk
         json={"name": "Con lock"},
     )
     assert updated.status_code == 200, updated.text
+    billing_service.lock_realm(db_session, realm_id)
     realm = db_session.get(Realm, realm_id)
     assert realm is not None
     assignment = billing_service.assign_receipt_number(db_session, realm, date(2026, 1, 5))
@@ -785,6 +786,7 @@ def test_payment_method_code_precedence_and_collision_validation(client, db_sess
         ]
     )
     db_session.commit()
+    billing_service.lock_realm(db_session, realm_id)
     chosen = billing_service.resolve_payment_method(
         db_session,
         realm,
@@ -830,6 +832,7 @@ def test_standard_payment_methods_first_use_is_concurrency_safe(tmp_path: Path) 
             realm = session.get(Realm, realm_id)
             assert realm is not None
             barrier.wait(timeout=10)
+            billing_service.lock_realm(session, realm_id)
             resolved = billing_service.resolve_payment_method(
                 session,
                 realm,
@@ -922,14 +925,14 @@ def test_deposit_legacy_free_text_method_only_with_other_payment_type(client) ->
             "amount": "300000",
             "date": "2026-01-05",
             "payment_type": "other",
-            "payment_method": "bank slip",
+            "payment_method": "  Bank Slip  ",
         },
     )
     assert legacy.status_code == 201, legacy.text
     body = legacy.json()
     assert body["payment_type"] == "other"
-    assert body["payment_method"] == "bank slip"
-    assert body["payment_method_label"] == "bank slip"
+    assert body["payment_method"] == "bank_slip"
+    assert body["payment_method_label"] == "Bank Slip"
 
     without_type = _pay(
         client,
@@ -938,11 +941,123 @@ def test_deposit_legacy_free_text_method_only_with_other_payment_type(client) ->
         {
             "date": "2026-01-06",
             "amount": "1000",
-            "payment_method": "bank slip",
+            "payment_method": "bank_slip",
         },
     )
     assert without_type.status_code == 422
     assert without_type.json()["error"]["code"] == "UNKNOWN_PAYMENT_METHOD"
+
+    inactive = client.post(
+        "/api/v1/realm/payment-methods",
+        headers=headers,
+        json={"name": "Cheque diferido"},
+    )
+    assert inactive.status_code == 201, inactive.text
+    deactivated = client.patch(
+        f"/api/v1/realm/payment-methods/{inactive.json()['id']}",
+        headers=headers,
+        json={"active": False},
+    )
+    assert deactivated.status_code == 200, deactivated.text
+    inactive_legacy = client.post(
+        f"/api/v1/tenants/{tenant['id']}/deposits",
+        headers={**headers, "Idempotency-Key": secrets.token_hex(16)},
+        json={
+            "kind": "entry",
+            "amount": "1000",
+            "date": "2026-01-06",
+            "payment_type": "other",
+            "payment_method": "Cheque diferido",
+        },
+    )
+    assert inactive_legacy.status_code == 422
+    assert inactive_legacy.json()["error"]["code"] == "UNKNOWN_PAYMENT_METHOD"
+
+    deleted_method = client.post(
+        "/api/v1/realm/payment-methods",
+        headers=headers,
+        json={"name": "Cuenta hermana"},
+    )
+    assert deleted_method.status_code == 201, deleted_method.text
+    deleted = client.delete(
+        f"/api/v1/realm/payment-methods/{deleted_method.json()['id']}",
+        headers=headers,
+    )
+    assert deleted.status_code == 204
+    deleted_legacy = client.post(
+        f"/api/v1/tenants/{tenant['id']}/deposits",
+        headers={**headers, "Idempotency-Key": secrets.token_hex(16)},
+        json={
+            "kind": "entry",
+            "amount": "1000",
+            "date": "2026-01-07",
+            "payment_type": "other",
+            "payment_method": "cuenta_hermana",
+        },
+    )
+    assert deleted_legacy.status_code == 422
+    assert deleted_legacy.json()["error"]["code"] == "UNKNOWN_PAYMENT_METHOD"
+
+
+def test_deposit_and_payment_lock_realm_before_tenant(
+    client, db_session, monkeypatch
+) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+    tenant = _setup_rent(client, headers)
+    locks: list[str] = []
+    helper_locks: list[int] = []
+    original_execute = db_session.execute
+    original_scalar = db_session.scalar
+
+    def record(statement) -> None:
+        if getattr(statement, "_for_update_arg", None) is None:
+            return
+        text = str(statement)
+        if "FROM realms" in text:
+            locks.append("realm")
+        elif "FROM tenants" in text:
+            locks.append("tenant")
+
+    def spy_execute(statement, *args, **kwargs):
+        record(statement)
+        return original_execute(statement, *args, **kwargs)
+
+    def spy_scalar(statement, *args, **kwargs):
+        record(statement)
+        return original_scalar(statement, *args, **kwargs)
+
+    monkeypatch.setattr(db_session, "execute", spy_execute)
+    monkeypatch.setattr(db_session, "scalar", spy_scalar)
+    monkeypatch.setattr(
+        billing_service,
+        "lock_realm",
+        lambda db, target: helper_locks.append(target),
+    )
+
+    deposit = client.post(
+        f"/api/v1/tenants/{tenant['id']}/deposits",
+        headers={**headers, "Idempotency-Key": secrets.token_hex(16)},
+        json={
+            "kind": "entry",
+            "amount": "100",
+            "date": "2026-01-05",
+            "payment_type": "cash",
+        },
+    )
+    assert deposit.status_code == 201, deposit.text
+    assert locks == ["realm", "tenant"]
+
+    locks.clear()
+    paid = _pay(
+        client,
+        headers,
+        tenant["id"],
+        {"date": "2026-01-05", "amount": "100", "payment_type": "cash"},
+    )
+    assert paid.status_code == 201, paid.text
+    assert locks == ["realm", "tenant"]
+    assert helper_locks == []
 
 
 def test_payment_methods_rbac(client) -> None:

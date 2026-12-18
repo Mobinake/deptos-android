@@ -2,6 +2,9 @@ package com.deptos.android.core.network
 
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import okhttp3.HttpUrl
 import okhttp3.Interceptor
@@ -42,6 +45,9 @@ class SessionTokens @Inject constructor() {
     @Volatile
     var refreshToken: String? = null
 
+    private val _session = MutableStateFlow(0L)
+    val session: StateFlow<Long> = _session.asStateFlow()
+
     @Volatile
     var sessionId: Long = 0L
         private set
@@ -51,15 +57,21 @@ class SessionTokens @Inject constructor() {
         refreshToken = refresh
     }
 
-    fun advanceSession(): Long {
-        sessionId += 1
-        return sessionId
+    @Synchronized
+    fun advanceSession(): Long = nextSession()
+
+    @Synchronized
+    fun beginSession(access: String, refresh: String): Long {
+        val next = nextSession()
+        set(access, refresh)
+        return next
     }
 
-    fun beginSession(access: String, refresh: String): Long {
-        sessionId += 1
-        set(access, refresh)
-        return sessionId
+    private fun nextSession(): Long {
+        val next = sessionId + 1
+        sessionId = next
+        _session.value = next
+        return next
     }
 
     fun clear() = set(null, null)

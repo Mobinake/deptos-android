@@ -6,10 +6,17 @@ import com.deptos.android.testing.bodyText
 import com.deptos.android.testing.deptosApi
 import com.deptos.android.testing.jsonHeaders
 import com.deptos.android.testing.receiptSeriesJson
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -240,6 +247,59 @@ class ReceiptSeriesRepositoryTest {
             ),
         )
         assertTrue(repository.refresh().isFailure)
+        assertTrue(repository.observe().first().isEmpty())
+    }
+
+    @Test
+    fun `colector activo deja de ver series de la sesion anterior al cambiar de sesion`() = runBlocking {
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = "[" + receiptSeriesJson(id = 3, prefix = "R", active = true) + "]",
+            ),
+        )
+        assertTrue(repository.refresh().isSuccess)
+        server.takeRequest()
+
+        val seen = mutableListOf<List<Int>>()
+        val job = launch(Dispatchers.Unconfined) {
+            repository.observe().collect { series -> seen += series.map { it.id } }
+        }
+        assertEquals(listOf(3), seen.last())
+
+        tokens.beginSession(access = "token-b", refresh = "refresh-b")
+
+        assertEquals(emptyList<Int>(), seen.last())
+        job.cancel()
+    }
+
+    @Test
+    fun `respuesta tardia de la sesion anterior no puebla el cache de la nueva sesion`() = runBlocking {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                entered.countDown()
+                if (!release.await(5, TimeUnit.SECONDS)) throw AssertionError("No se liberó la respuesta")
+                return MockResponse(
+                    code = 200,
+                    headers = jsonHeaders(),
+                    body = "[" + receiptSeriesJson(id = 3, prefix = "R", active = true) + "]",
+                )
+            }
+        }
+        tokens.beginSession(access = "token-a", refresh = "refresh-a")
+        val pending = async(Dispatchers.IO) { repository.refresh() }
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        try {
+            tokens.beginSession(access = "token-b", refresh = "refresh-b")
+            release.countDown()
+            assertTrue(pending.await().isSuccess)
+        } finally {
+            release.countDown()
+        }
+
         assertTrue(repository.observe().first().isEmpty())
     }
 }
