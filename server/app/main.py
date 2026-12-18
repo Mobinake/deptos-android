@@ -14,7 +14,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.api.v1.router import api_v1_router
 from app.core.config import get_settings
 from app.core.database import SessionLocal, check_db_health, get_db
-from app.core.errors import DomainError
+from app.core.errors import DomainError, translate_validation_error
 from app.core.security import hash_password
 from app.models.realm import Realm
 from app.models.user import User
@@ -116,7 +116,11 @@ def create_app() -> FastAPI:
     async def _validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
         details = {
             "errors": [
-                {"loc": list(error["loc"]), "msg": error["msg"], "type": error["type"]}
+                {
+                    "loc": list(error["loc"]),
+                    "msg": translate_validation_error(error),
+                    "type": error["type"],
+                }
                 for error in exc.errors()
             ]
         }

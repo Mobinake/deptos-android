@@ -61,6 +61,7 @@ def create_tenant(
         idempotency_key,
         method="POST",
         path=_TENANTS_PATH,
+        request_hash=idempotency.hash_payload(payload.model_dump(mode="json")),
     )
     outcome = tenant_service.create_tenant(
         db,
@@ -115,6 +116,7 @@ def create_deposit(
         idempotency_key,
         method="POST",
         path=f"{_TENANTS_PATH}/{tenant_id}/deposits",
+        request_hash=idempotency.hash_payload(payload.model_dump(mode="json")),
     )
     return tenant_service.create_deposit(
         db,
@@ -136,6 +138,7 @@ def renew_tenant(
         idempotency_key,
         method="POST",
         path=f"{_TENANTS_PATH}/{tenant_id}/renew",
+        request_hash=idempotency.hash_payload({}),
     )
     outcome = tenant_service.renew_tenant(
         db,

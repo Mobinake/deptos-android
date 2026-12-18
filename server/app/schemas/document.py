@@ -9,7 +9,7 @@ DocumentKind = Literal["text", "file"]
 
 
 class DocumentCreateIn(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     name: str = Field(min_length=1, max_length=255)
     tenant_id: int | None = Field(default=None, ge=1)
@@ -19,7 +19,7 @@ class DocumentCreateIn(BaseModel):
 
 
 class DocumentPatchIn(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     name: str | None = Field(default=None, min_length=1, max_length=255)
     expiry_date: date | None = None

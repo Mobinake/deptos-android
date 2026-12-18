@@ -194,4 +194,20 @@ class OrganizationViewModelTest {
         assertEquals("https://cdn.deptos.test/nuevo.png", patch.logoUrl)
         assertEquals("Pie nuevo", patch.documentFooter)
     }
+
+    @Test
+    fun `hasChanges sigue el estado sucio y discardChanges restaura el ultimo formulario guardado`() = runTest(dispatcher) {
+        val repository = FakeRealmRepository(organization = sampleOrganization(city = "Asunción"))
+        val viewModel = viewModel(repository)
+        advanceUntilIdle()
+
+        assertFalse(viewModel.uiState.value.hasChanges)
+
+        viewModel.onFormChange(viewModel.uiState.value.form.copy(city = "Encarnación"))
+        assertTrue(viewModel.uiState.value.hasChanges)
+
+        viewModel.discardChanges()
+        assertFalse(viewModel.uiState.value.hasChanges)
+        assertEquals("Asunción", viewModel.uiState.value.form.city)
+    }
 }

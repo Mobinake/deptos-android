@@ -27,6 +27,57 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.deptos.android.R
 import com.deptos.android.domain.model.DeleteCheck
+import com.deptos.android.domain.model.DuplicateWarning
+
+enum class DuplicateResourceKind {
+    PROPERTY,
+    TENANT,
+}
+
+@Composable
+fun DuplicateWarningBanner(
+    warning: DuplicateWarning,
+    resourceKind: DuplicateResourceKind,
+    modifier: Modifier = Modifier,
+) {
+    DuplicateWarningBanner(
+        message = duplicateWarningMessage(warning, resourceKind),
+        modifier = modifier,
+    )
+}
+
+@Composable
+internal fun duplicateWarningMessage(
+    warning: DuplicateWarning,
+    resourceKind: DuplicateResourceKind,
+): String {
+    val match = warning.matches.firstOrNull()
+    val matchName = match?.name?.trim().orEmpty()
+    return when (resourceKind) {
+        DuplicateResourceKind.PROPERTY -> {
+            if (matchName.isNotEmpty()) {
+                stringResource(R.string.duplicate_warning_property_name, matchName)
+            } else {
+                warning.message.takeIf { it.isNotBlank() } ?: stringResource(R.string.duplicate_warning_generic)
+            }
+        }
+        DuplicateResourceKind.TENANT -> {
+            val hasName = "name" in warning.fields
+            val hasTaxId = "tax_id" in warning.fields
+            val display = matchName.ifEmpty { match?.taxId?.trim().orEmpty() }
+            when {
+                display.isEmpty() ->
+                    warning.message.takeIf { it.isNotBlank() } ?: stringResource(R.string.duplicate_warning_generic)
+                hasName && hasTaxId ->
+                    stringResource(R.string.duplicate_warning_tenant_name_and_tax_id, display)
+                hasTaxId ->
+                    stringResource(R.string.duplicate_warning_tenant_tax_id, display)
+                else ->
+                    stringResource(R.string.duplicate_warning_tenant_name, display)
+            }
+        }
+    }
+}
 
 @Composable
 fun DuplicateWarningBanner(message: String, modifier: Modifier = Modifier) {

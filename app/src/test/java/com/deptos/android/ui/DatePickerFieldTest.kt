@@ -1,11 +1,24 @@
 package com.deptos.android.ui
 
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class DatePickerFieldTest {
+    @get:Rule
+    val composeRule = createAndroidComposeRule<ComponentActivity>()
+
     @Test
     fun `parseIsoDateValue acepta fechas ISO validas y rechaza invalidas`() {
         assertEquals(LocalDate.of(2026, 2, 28), parseIsoDateValue("2026-02-28"))
@@ -25,5 +38,26 @@ class DatePickerFieldTest {
         assertEquals(0L, isoDateToPickerMillis(LocalDate.of(1970, 1, 1)))
         assertEquals(date, pickerMillisToDate(isoDateToPickerMillis(date)))
         assertEquals("2026-12-31", pickerMillisToDate(isoDateToPickerMillis(date)).toString())
+    }
+
+    @Test
+    fun `formatDisplayDate convierte ISO YYYY-MM-DD a DD-MM-YYYY y respeta otros valores`() {
+        assertEquals("18/12/2026", formatDisplayDate("2026-12-18"))
+        assertEquals("05/01/2026", formatDisplayDate(" 2026-01-05 "))
+        assertEquals("", formatDisplayDate(""))
+        assertEquals("fecha-invalida", formatDisplayDate("fecha-invalida"))
+    }
+
+    @Test
+    fun `DatePickerField muestra fecha en DD-MM-YYYY manteniendo valor ISO interno`() {
+        composeRule.setContent {
+            DatePickerField(
+                value = "2026-12-18",
+                label = "Vencimiento",
+                onChange = {},
+            )
+        }
+
+        composeRule.onNodeWithText("18/12/2026").assertIsDisplayed()
     }
 }

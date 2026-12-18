@@ -3,12 +3,15 @@ package com.deptos.android.feature.dashboard
 import com.deptos.android.core.network.ApiFailure
 import com.deptos.android.core.session.SessionState
 import com.deptos.android.domain.model.ContractNearRenewal
+import com.deptos.android.domain.model.Organization
 import com.deptos.android.testing.FakeAuthGateway
 import com.deptos.android.testing.FakeDashboardRepository
+import com.deptos.android.testing.FakeRealmRepository
 import com.deptos.android.testing.FakeSearchRepository
 import com.deptos.android.testing.FakeTenantRepository
 import com.deptos.android.testing.collaboratorUser
 import com.deptos.android.testing.ownerUser
+import com.deptos.android.testing.sampleOrganization
 import com.deptos.android.testing.sampleSummary
 import com.deptos.android.testing.sampleTenant
 import com.deptos.android.testing.sampleTodos
@@ -64,10 +67,12 @@ class DashboardViewModelTest {
         state: SessionState = SessionState.LoggedIn(ownerUser()),
         gateway: FakeAuthGateway? = null,
         dashboardRepository: FakeDashboardRepository = FakeDashboardRepository(),
+        realmRepository: FakeRealmRepository = FakeRealmRepository(),
     ) = DashboardViewModel(
         searchRepository = searchRepository,
         tenantRepository = tenantRepository,
         dashboardRepository = dashboardRepository,
+        realmRepository = realmRepository,
         auth = gateway ?: FakeAuthGateway(initialState = state),
     )
 
@@ -453,5 +458,21 @@ class DashboardViewModelTest {
         assertEquals("Sin permiso", (error as ApiFailure.Forbidden).detail)
         assertEquals(4, vm.uiState.value.todos.size)
         assertFalse(vm.uiState.value.refreshing)
+    }
+
+    @Test
+    fun `observa currencySymbol de la organizacion y cae al simbolo por defecto si esta vacio`() = runTest {
+        val realm = FakeRealmRepository(organization = sampleOrganization().copy(currencySymbol = "USD"))
+        val vm = viewModel(
+            searchRepository = FakeSearchRepository(),
+            tenantRepository = FakeTenantRepository(),
+            realmRepository = realm,
+        )
+        assertEquals("USD", vm.uiState.value.currencySymbol)
+        assertEquals("USD 1.500", formatDashboardMoney("1500", vm.uiState.value.currencySymbol))
+
+        realm.organization = sampleOrganization().copy(currencySymbol = "   ")
+        realm.refresh()
+        assertEquals(Organization.DEFAULT_CURRENCY_SYMBOL, vm.uiState.value.currencySymbol)
     }
 }

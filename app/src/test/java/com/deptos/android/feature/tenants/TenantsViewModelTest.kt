@@ -873,7 +873,7 @@ class TenantsViewModelTest {
         assertFalse(viewModel.uiState.value.saving)
         assertTrue(viewModel.uiState.value.formVisible)
         assertEquals(
-            "Ya existe un inquilino activo con el mismo nombre: Inquilino Centro.",
+            repository.duplicateWarningResult,
             viewModel.uiState.value.duplicateWarning,
         )
 

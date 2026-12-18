@@ -20,10 +20,14 @@ from app.schemas.safety import DuplicateWarningOut
 from app.schemas.validators import clean_email
 
 MAX_VAT_RATIO = Decimal("9999.99")
+_VAT_RATIO_DESCRIPTION = (
+    "Alícuota de IVA expresada en porcentaje (escala 0–100; ej. '10.00' para 10%, "
+    "'21.00' para 21%). El servidor divide este valor por 100 al calcular el impuesto."
+)
 
 
 class ExpenseIn(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     title: str = Field(min_length=1, max_length=180)
     amount: Decimal = Field(ge=0, le=MAX_PRICE)
@@ -53,7 +57,7 @@ class ExpenseOut(BaseModel):
 
 
 class TenantContactIn(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     name: str = Field(min_length=1, max_length=180)
     email: str | None = Field(default=None, max_length=254)
@@ -75,7 +79,7 @@ class TenantContactOut(BaseModel):
 
 
 class TenantPropertyIn(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     property_id: int = Field(ge=1)
     rent: Decimal = Field(default=Decimal("0"), ge=0, le=MAX_PRICE)
@@ -113,7 +117,7 @@ class TenantPropertyOut(BaseModel):
 
 
 class TenantCreateIn(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     reference: str | None = Field(default=None, max_length=60)
     lease_id: int = Field(ge=1)
@@ -133,7 +137,12 @@ class TenantCreateIn(BaseModel):
     begin_date: Date
     end_date: Date
     is_vat: bool = False
-    vat_ratio: Decimal = Field(default=Decimal("0"), ge=0, le=MAX_VAT_RATIO)
+    vat_ratio: Decimal = Field(
+        default=Decimal("0"),
+        ge=0,
+        le=MAX_VAT_RATIO,
+        description=_VAT_RATIO_DESCRIPTION,
+    )
     discount: Decimal = Field(default=Decimal("0"), ge=0, le=MAX_PRICE)
     expected_security_deposit: Decimal | None = Field(default=None, ge=0, le=MAX_PRICE)
     contacts: list[TenantContactIn] = Field(default_factory=list)
@@ -158,7 +167,7 @@ class TenantCreateIn(BaseModel):
 
 
 class TenantPatchIn(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     reference: str | None = Field(default=None, max_length=60)
     lease_id: int | None = Field(default=None, ge=1)
@@ -179,7 +188,12 @@ class TenantPatchIn(BaseModel):
     end_date: Date | None = None
     termination_date: Date | None = None
     is_vat: bool | None = None
-    vat_ratio: Decimal | None = Field(default=None, ge=0, le=MAX_VAT_RATIO)
+    vat_ratio: Decimal | None = Field(
+        default=None,
+        ge=0,
+        le=MAX_VAT_RATIO,
+        description=_VAT_RATIO_DESCRIPTION,
+    )
     discount: Decimal | None = Field(default=None, ge=0, le=MAX_PRICE)
     expected_security_deposit: Decimal | None = Field(default=None, ge=0, le=MAX_PRICE)
     contacts: list[TenantContactIn] | None = None
@@ -216,7 +230,7 @@ class TenantPatchIn(BaseModel):
 
 
 class SecurityDepositCreateIn(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     kind: SecurityDepositKind
     amount: Decimal = Field(gt=0, le=MAX_PRICE)
@@ -273,7 +287,7 @@ class TenantOut(TimestampedOut):
     end_date: Date
     termination_date: Date | None
     is_vat: bool
-    vat_ratio: Decimal
+    vat_ratio: Decimal = Field(description=_VAT_RATIO_DESCRIPTION)
     discount: Decimal
     expected_security_deposit: Decimal | None
     renewal_count: int
@@ -300,7 +314,7 @@ class TenantOut(TimestampedOut):
 
 
 class TenantTerminateIn(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     termination_date: Date
     refund_deposit_amount: Decimal | None = Field(default=None, ge=0, le=MAX_PRICE)

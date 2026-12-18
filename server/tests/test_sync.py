@@ -1253,3 +1253,53 @@ def test_sync_pull_includes_properties_whose_occupancy_changed_via_tenant_mutati
         prop1["id"]: "vacant",
     }
     assert tenant2["id"] in after_delete["removed_tenant_ids"]
+
+
+def test_sync_pull_and_push_preserve_property_hierarchy(client) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+
+    building = create_property(client, headers, name="Edificio Sync", type="building")
+    child = create_property(
+        client,
+        headers,
+        name="Depto 101",
+        type="apartment",
+        parent_id=building["id"],
+        floor="1",
+    )
+
+    push = client.post(
+        "/api/v1/sync/push",
+        headers=headers,
+        json={
+            "operations": [
+                {
+                    "idempotency_key": secrets.token_hex(16),
+                    "entity_type": "property",
+                    "operation": "create",
+                    "payload": {
+                        "name": "Depto 202",
+                        "type": "apartment",
+                        "parent_id": building["id"],
+                        "floor": "2",
+                    },
+                }
+            ]
+        },
+    )
+    assert push.status_code == 200, push.text
+    assert push.json()["results"][0]["status"] == "synced"
+    pushed_id = push.json()["results"][0]["entity_id"]
+
+    pull = client.post("/api/v1/sync/pull", headers=headers, json={"since": None}).json()
+    by_id = {item["id"]: item for item in pull["properties"]}
+    assert by_id[building["id"]]["parent_id"] is None
+    assert by_id[child["id"]]["parent_id"] == building["id"]
+    assert by_id[child["id"]]["floor"] == "1"
+    assert by_id[pushed_id]["parent_id"] == building["id"]
+    assert by_id[pushed_id]["floor"] == "2"
+    # El edificio padre aparece antes que sus unidades hijas en el listado del pull
+    ids_in_order = [item["id"] for item in pull["properties"]]
+    assert ids_in_order.index(building["id"]) < ids_in_order.index(child["id"])
+    assert ids_in_order.index(building["id"]) < ids_in_order.index(pushed_id)

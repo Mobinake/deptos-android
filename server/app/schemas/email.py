@@ -11,7 +11,7 @@ EmailStatus = Literal["sent", "failed"]
 
 
 class EmailSendIn(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     tenant_id: int | None = Field(default=None, ge=1)
     to_email: str = Field(max_length=320)
@@ -28,7 +28,7 @@ class EmailSendIn(BaseModel):
 
 
 class SmtpTestIn(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     to_email: str | None = Field(default=None, max_length=320)
 

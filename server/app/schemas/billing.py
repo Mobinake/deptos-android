@@ -16,7 +16,7 @@ _CODE_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
 
 class ReceiptSeriesCreateIn(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     name: str | None = Field(default=None, max_length=120)
     prefix: str = Field(min_length=1, max_length=20)
@@ -38,7 +38,7 @@ class ReceiptSeriesCreateIn(BaseModel):
 
 
 class ReceiptSeriesPatchIn(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     name: str | None = Field(default=None, max_length=120)
     prefix: str | None = Field(default=None, min_length=1, max_length=20)
@@ -82,7 +82,7 @@ class ReceiptSeriesOut(BaseModel):
 
 
 class PaymentMethodCreateIn(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     name: str = Field(min_length=1, max_length=120)
     code: str | None = Field(default=None, max_length=64)
@@ -102,7 +102,7 @@ class PaymentMethodCreateIn(BaseModel):
 
 
 class PaymentMethodPatchIn(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     name: str | None = Field(default=None, min_length=1, max_length=120)
     active: bool | None = None

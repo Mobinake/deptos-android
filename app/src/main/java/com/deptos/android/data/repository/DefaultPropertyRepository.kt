@@ -254,7 +254,6 @@ class DefaultPropertyRepository @Inject constructor(
         return DuplicateWarning(
             fields = listOf("name"),
             matches = matches.map { DuplicateMatch(id = it.serverId ?: 0, name = it.name) },
-            message = "Ya existe una propiedad con el mismo nombre: ${matches.first().name}.",
         )
     }
 

@@ -42,6 +42,7 @@ import com.deptos.android.domain.model.ReminderRentStatus
 import com.deptos.android.domain.model.TenantReminder
 import com.deptos.android.domain.model.UnpaidRentReminder
 import com.deptos.android.ui.LocalAppSnackbar
+import com.deptos.android.ui.formatDisplayDate
 import com.deptos.android.ui.messageText
 import kotlin.math.abs
 import kotlinx.coroutines.launch
@@ -235,7 +236,7 @@ private fun ReminderCard(
                 Text(
                     text = stringResource(
                         R.string.reminders_contract_line,
-                        contract.endDate,
+                        formatDisplayDate(contract.endDate),
                         contract.daysRemaining,
                     ),
                     style = MaterialTheme.typography.bodySmall,

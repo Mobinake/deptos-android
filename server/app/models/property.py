@@ -50,3 +50,9 @@ class Property(Base, TimestampMixin):
     state: Mapped[str | None] = mapped_column(String(120), nullable=True)
     country: Mapped[str | None] = mapped_column(String(120), nullable=True)
     price: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
+    parent_id: Mapped[int | None] = mapped_column(
+        ForeignKey("properties.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    floor: Mapped[str | None] = mapped_column(String(40), nullable=True)

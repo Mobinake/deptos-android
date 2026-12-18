@@ -2,10 +2,11 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.models.lease import LeaseTimeRange
 from app.schemas.common import TimestampedOut
+from app.schemas.safety import DuplicateWarningOut
 
 
 class LeaseCreateIn(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     name: str = Field(min_length=1, max_length=180)
     description: str | None = Field(default=None, max_length=2000)
@@ -16,7 +17,7 @@ class LeaseCreateIn(BaseModel):
 
 
 class LeasePatchIn(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     name: str | None = Field(default=None, min_length=1, max_length=180)
     description: str | None = Field(default=None, max_length=2000)
@@ -41,3 +42,4 @@ class LeaseOut(TimestampedOut):
     time_range: LeaseTimeRange
     active: bool
     auto_renew: bool
+    duplicate_warning: DuplicateWarningOut | None = None

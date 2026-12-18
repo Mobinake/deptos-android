@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -34,13 +36,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -52,6 +57,7 @@ import com.deptos.android.domain.model.Document
 import com.deptos.android.domain.model.DocumentKind
 import com.deptos.android.domain.model.EmailKind
 import com.deptos.android.ui.LocalAppSnackbar
+import com.deptos.android.ui.formatDisplayDate
 import com.deptos.android.ui.messageText
 
 @Composable
@@ -265,7 +271,7 @@ private fun DocumentCard(
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     val expiryText = document.expiryDate
         ?.takeIf { it.isNotBlank() }
-        ?.let { stringResource(R.string.documents_expiry_short, it) }
+        ?.let { stringResource(R.string.documents_expiry_short, formatDisplayDate(it)) }
     val metaText = listOfNotNull(
         kindLabel(document.kind),
         expiryText,
@@ -363,6 +369,7 @@ private fun CreateDocumentDialog(
                     onValueChange = { onFormChange(form.copy(name = it)) },
                     label = { Text(stringResource(R.string.documents_name)) },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -407,8 +414,9 @@ private fun CreateDocumentDialog(
                     onValueChange = { onFormChange(form.copy(expiryDate = it)) },
                     label = { Text(stringResource(R.string.documents_expiry)) },
                     singleLine = true,
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Done,
                     ),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -443,6 +451,7 @@ private fun DocumentEmailDialog(
     onDismiss: () -> Unit,
 ) {
     val form = state.emailForm
+    val focusManager = LocalFocusManager.current
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.documents_email_title)) },
@@ -456,6 +465,13 @@ private fun DocumentEmailDialog(
                     onValueChange = { onFormChange(form.copy(toEmail = it)) },
                     label = { Text(stringResource(R.string.emails_to)) },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Email,
+                        imeAction = ImeAction.Next,
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onNext = { focusManager.moveFocus(FocusDirection.Next) },
+                    ),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
@@ -463,6 +479,10 @@ private fun DocumentEmailDialog(
                     onValueChange = { onFormChange(form.copy(subject = it)) },
                     label = { Text(stringResource(R.string.emails_subject)) },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                    keyboardActions = KeyboardActions(
+                        onNext = { focusManager.moveFocus(FocusDirection.Next) },
+                    ),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
@@ -470,6 +490,7 @@ private fun DocumentEmailDialog(
                     onValueChange = { onFormChange(form.copy(body = it)) },
                     label = { Text(stringResource(R.string.emails_body)) },
                     minLines = 3,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

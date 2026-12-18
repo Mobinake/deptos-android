@@ -22,6 +22,7 @@ data class OrganizationUiState(
     val loading: Boolean = true,
     val form: OrganizationForm = OrganizationForm(),
     val canEdit: Boolean = false,
+    val hasChanges: Boolean = false,
     val saving: Boolean = false,
     val error: ApiFailure? = null,
     val saved: Boolean = false,
@@ -34,7 +35,13 @@ class OrganizationViewModel @Inject constructor(
     private val json: Json,
     private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
-    private val _uiState = MutableStateFlow(OrganizationUiState(form = restoreForm(), canEdit = canEdit()))
+    private val _uiState = MutableStateFlow(
+        OrganizationUiState(
+            form = restoreForm(),
+            canEdit = canEdit(),
+            hasChanges = isDirty(),
+        ),
+    )
     val uiState: StateFlow<OrganizationUiState> = _uiState.asStateFlow()
 
     init {
@@ -61,7 +68,7 @@ class OrganizationViewModel @Inject constructor(
     fun onFormChange(form: OrganizationForm) {
         savedStateHandle[FORM_KEY] = json.encodeToString(form)
         savedStateHandle[DIRTY_KEY] = true
-        _uiState.update { it.copy(form = form, saved = false, error = null) }
+        _uiState.update { it.copy(form = form, hasChanges = true, saved = false, error = null) }
     }
 
     fun submit() {
@@ -85,11 +92,24 @@ class OrganizationViewModel @Inject constructor(
         _uiState.update { it.copy(saved = false) }
     }
 
-    private fun applyForm(form: OrganizationForm) {
-        savedStateHandle[FORM_KEY] = json.encodeToString(form)
+    fun discardChanges() {
+        val baseline = restoreBaselineForm()
+        savedStateHandle[FORM_KEY] = json.encodeToString(baseline)
         savedStateHandle[DIRTY_KEY] = false
-        _uiState.update { it.copy(form = form, loading = false, canEdit = canEdit()) }
+        _uiState.update { it.copy(form = baseline, hasChanges = false, error = null, saved = false) }
     }
+
+    private fun applyForm(form: OrganizationForm) {
+        val encoded = json.encodeToString(form)
+        savedStateHandle[SAVED_FORM_KEY] = encoded
+        savedStateHandle[FORM_KEY] = encoded
+        savedStateHandle[DIRTY_KEY] = false
+        _uiState.update { it.copy(form = form, hasChanges = false, loading = false, canEdit = canEdit()) }
+    }
+
+    private fun restoreBaselineForm(): OrganizationForm = savedStateHandle.get<String>(SAVED_FORM_KEY)
+        ?.let { encoded -> runCatching { json.decodeFromString<OrganizationForm>(encoded) }.getOrNull() }
+        ?: OrganizationForm()
 
     private fun restoreForm(): OrganizationForm = savedStateHandle.get<String>(FORM_KEY)
         ?.let { encoded -> runCatching { json.decodeFromString<OrganizationForm>(encoded) }.getOrNull() }
@@ -104,6 +124,7 @@ class OrganizationViewModel @Inject constructor(
 
     private companion object {
         const val FORM_KEY = "organization_form"
+        const val SAVED_FORM_KEY = "organization_saved_form"
         const val DIRTY_KEY = "organization_form_dirty"
     }
 }

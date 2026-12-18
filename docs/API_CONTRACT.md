@@ -11,6 +11,7 @@ Especificación del contrato HTTP JSON entre el cliente Android (`app/`) y el ba
 - **Prefijo base:** `/api/v1` (salvo `/health` en raíz).
 - **Formato:** JSON UTF-8 (`Content-Type: application/json`), fechas/horas en **ISO-8601 UTC** (`2026-12-15T18:00:00Z`) o fecha civil `YYYY-MM-DD` según corresponda.
 - **Montos monetarios:** serializados como string decimal exacto (ej. `"1500000.00"` o `"1500000"` según moneda) validados y operados en el servidor con `decimal.Decimal` (nunca `float` binario).
+- **Porcentajes (`vat_ratio`):** expresados en escala porcentual `0` a `100` como string decimal (ej. `"10.00"` para 10% de IVA, `"21.00"` para 21%). El servidor divide `vat_ratio / 100` al calcular el impuesto; nunca enviar fracciones decimales como `"0.10"` para representar 10%.
 - **Períodos (`term`):** entero `YYYYMMDDHH` compatible con `deptos` (ej. `2026120100` para diciembre 2026 mensual).
 - **Autenticación:** `Authorization: Bearer <access_token>` (JWT HS256). Refresh mediante token rotativo en `POST /api/v1/auth/refresh`.
 - **Paginación:** `?limit=50&offset=0` → `{ "items": [...], "total": N, "limit": 50, "offset": 0 }`.
@@ -77,8 +78,8 @@ Códigos HTTP esperados:
 
 | Método | Ruta | Permiso | Descripción |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/v1/properties` | `property.view` | Listado paginado con `?q=`, `?kind=`, `?status=occupied\|vacant`, `?updated_since=`. |
-| `POST` | `/api/v1/properties` | `property.write` | Crea propiedad (valida `PROPERTY_KINDS` y soporta `Idempotency-Key`). |
+| `GET` | `/api/v1/properties` | `property.view` | Listado paginado con `?q=`, `?kind=`, `?status=occupied\|vacant`, `?parent_id=`, `?floor=`, `?updated_since=`. |
+| `POST` | `/api/v1/properties` | `property.write` | Crea propiedad (valida `PROPERTY_KINDS`, jerarquía opcional `parent_id`/`floor` y soporta `Idempotency-Key`). |
 | `GET` | `/api/v1/properties/{id}` | `property.view` | Detalle de propiedad + contrato ocupante actual si existe. |
 | `PATCH` | `/api/v1/properties/{id}` | `property.write` | Actualización parcial. |
 | `DELETE` | `/api/v1/properties/{id}` | `property.write` | Rechaza con `409` si tiene inquilino activo o histórico vinculado según política. |
@@ -89,12 +90,38 @@ Códigos HTTP esperados:
 | `DELETE` | `/api/v1/leases/{id}` | `lease.write` | Rechaza con `409` si está en uso por inquilinos. |
 | `GET` | `/api/v1/todos` | `realm.view` | Checklist de configuración inicial (`setup_contract`, `setup_property`, `setup_tenant`, `setup_email`). |
 
+#### Jerarquía opcional de propiedades (`parent_id` y `floor`, #92)
+
+- **Campos en `PropertyCreateIn` / `PropertyPatchIn` / `PropertyOut` / `PropertyDetailOut`:**
+  - `parent_id`: `int | null` (opcional, `>= 1`, FK a `properties.id` con `ON DELETE SET NULL`). Referencia al edificio padre (`type == "building"`) dentro del mismo `Realm`.
+  - `floor`: `string | null` (opcional, máx. 40 caracteres; acepta `string` o `int` en entrada y se normaliza a `string` trimmed o `null`, ej. `"PB"`, `"1"`, `"2"`, `"SS1"`).
+- **Reglas de validación:**
+  - Una propiedad de tipo `"building"` no puede tener `parent_id` (`400 INVALID_PROPERTY_PARENT`).
+  - `parent_id` debe existir en el mismo `Realm` (`404 NOT_FOUND`) y corresponder a una propiedad con `type == "building"` (`400 INVALID_PROPERTY_PARENT`).
+  - Una propiedad no puede referenciarse a sí misma (`parent_id == id` → `400 INVALID_PROPERTY_PARENT`).
+  - No se puede cambiar `type` de un `"building"` que tiene unidades hijas (`409 CONFLICT_PROPERTY_HAS_CHILDREN`).
+  - Al eliminar un `"building"`, sus unidades hijas quedan desvinculadas (`parent_id: null`) y actualizan su `updated_at` para propagarse por Delta Sync.
+  - En `POST /api/v1/sync/pull`, los edificios (`parent_id == null`) se entregan ordenados antes que sus unidades hijas.
+- **Ejemplo JSON (`POST /api/v1/properties` + `GET /api/v1/properties?parent_id=10&floor=2`):**
+
+```json
+{
+  "id": 25,
+  "name": "Depto 2B",
+  "type": "apartment",
+  "parent_id": 10,
+  "floor": "2",
+  "price": "1800000.00",
+  "status": "vacant"
+}
+```
+
 ### 2.5 Inquilinos, Depósitos y Renovación *(Fase 2 — #7, #9)*
 
 | Método | Ruta | Permiso | Descripción |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/v1/tenants` | `tenant.view` | Listado paginado con `?q=`, `?status=active\|terminated`, `?updated_since=`. |
-| `POST` | `/api/v1/tenants` | `tenant.write` | Crea inquilino + contactos + propiedades asignadas + genera grilla inicial de `rents` en transacción. |
+| `POST` | `/api/v1/tenants` | `tenant.write` | Crea inquilino + contactos + propiedades asignadas + genera grilla inicial de `rents` en transacción (`vat_ratio` en escala porcentual `0–100`, ej. `"10.00"`). |
 | `GET` | `/api/v1/tenants/{id}` | `tenant.view` | Ficha completa (contactos, propiedades, depósito, resumen de alquileres). |
 | `PATCH` | `/api/v1/tenants/{id}` | `tenant.write` | Actualiza datos, contactos o propiedades y recalcula períodos afectados. |
 | `DELETE` | `/api/v1/tenants/{id}` | `tenant.write` | Elimina inquilino sin pagos cerrados o según regla de integridad (`409` si tiene historial bloqueante). |

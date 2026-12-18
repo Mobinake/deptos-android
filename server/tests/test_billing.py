@@ -1356,3 +1356,53 @@ def test_payment_methods_rbac(client) -> None:
         ).status_code
         == 403
     )
+
+
+def test_critical_input_schemas_forbid_unknown_fields(client) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+
+    bad_series = client.post(
+        "/api/v1/realm/receipt-series",
+        headers=headers,
+        json={"name": "Serie Negativa", "prefix": "NEG-", "next_number": -5},
+    )
+    assert bad_series.status_code == 422
+    assert bad_series.json()["error"]["code"] == "VALIDATION_ERROR"
+    assert bad_series.json()["error"]["details"]["errors"][0]["msg"] == "Campo no permitido."
+
+    bad_method = client.post(
+        "/api/v1/realm/payment-methods",
+        headers=headers,
+        json={"name": "Transferencia", "unknown_flag": True},
+    )
+    assert bad_method.status_code == 422
+
+    bad_prop = client.post(
+        "/api/v1/properties",
+        headers=headers,
+        json={"name": "Depto", "type": "apartment", "rent": "1000"},
+    )
+    assert bad_prop.status_code == 422
+
+    bad_lease = client.post(
+        "/api/v1/leases",
+        headers=headers,
+        json={"name": "Mensual", "number_of_terms": 12, "time_range": "months", "extra_x": 1},
+    )
+    assert bad_lease.status_code == 422
+
+    tenant = _setup_rent(client, headers)
+    bad_payment = client.post(
+        f"/api/v1/rents/tenant/{tenant['id']}/2026010100/payments",
+        headers={**headers, "Idempotency-Key": secrets.token_hex(16)},
+        json={"payments": [{"date": "2026-01-05", "amount": "100", "typo": "x"}]},
+    )
+    assert bad_payment.status_code == 422
+
+    bad_terminate = client.post(
+        f"/api/v1/tenants/{tenant['id']}/terminate",
+        headers={**headers, "Idempotency-Key": secrets.token_hex(16)},
+        json={"termination_date": "2026-02-01", "refund_amount": "50"},
+    )
+    assert bad_terminate.status_code == 422

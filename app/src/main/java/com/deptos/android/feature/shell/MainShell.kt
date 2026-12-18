@@ -401,7 +401,7 @@ fun MainShell(user: UserAccount) {
                 }
                 composable<OrganizationRoute> {
                     if (user.hasPermission(Permissions.REALM_MANAGE)) {
-                        OrganizationScreen()
+                        OrganizationScreen(onBack = { navController.popBackStack() })
                     } else {
                         ForbiddenScreen()
                     }

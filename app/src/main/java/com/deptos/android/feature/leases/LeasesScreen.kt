@@ -60,6 +60,7 @@ import com.deptos.android.domain.model.SyncStatus
 import com.deptos.android.ui.CollapsibleSection
 import com.deptos.android.ui.DeleteCheckDialog
 import com.deptos.android.ui.FormErrorScroller
+import com.deptos.android.ui.LabeledCheckboxRow
 import com.deptos.android.ui.LocalAppSnackbar
 import com.deptos.android.ui.SyncStatusBadge
 import com.deptos.android.ui.label
@@ -572,38 +573,18 @@ private fun LeaseFormScreen(
                     )
                 }
             }
-            Row(
-                modifier = Modifier.toggleable(
-                    value = form.active,
-                    enabled = enabled,
-                    role = Role.Checkbox,
-                    onValueChange = { onFormChange(form.copy(active = it)) },
-                ),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Checkbox(
-                    checked = form.active,
-                    onCheckedChange = null,
-                    enabled = enabled,
-                )
-                Text(stringResource(R.string.lease_active))
-            }
-            Row(
-                modifier = Modifier.toggleable(
-                    value = form.autoRenew,
-                    enabled = enabled,
-                    role = Role.Checkbox,
-                    onValueChange = { onFormChange(form.copy(autoRenew = it)) },
-                ),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Checkbox(
-                    checked = form.autoRenew,
-                    onCheckedChange = null,
-                    enabled = enabled,
-                )
-                Text(stringResource(R.string.lease_auto_renew))
-            }
+            LabeledCheckboxRow(
+                label = stringResource(R.string.lease_active),
+                checked = form.active,
+                enabled = enabled,
+                onCheckedChange = { onFormChange(form.copy(active = it)) },
+            )
+            LabeledCheckboxRow(
+                label = stringResource(R.string.lease_auto_renew),
+                checked = form.autoRenew,
+                enabled = enabled,
+                onCheckedChange = { onFormChange(form.copy(autoRenew = it)) },
+            )
         }
         state.error?.let { error ->
             Text(
