@@ -610,4 +610,41 @@ class PropertiesViewModelTest {
         assertTrue(viewModel.uiState.value.floorError)
         assertTrue(repository.created.isEmpty())
     }
+
+    @Test
+    fun `openDuplicateForm abre formulario nuevo prellenado sin editingLocalId ni nombre`() = runTest {
+        val original = sampleProperty(localId = "p1", serverId = 5, name = "Depto 1A").copy(
+            parentId = 10,
+            floor = "1",
+            surface = "55.00",
+            price = "1800000.00",
+            street1 = "Av. España 123",
+            city = "Asunción",
+            country = "Paraguay",
+        )
+        val repository = FakePropertyRepository(listOf(original))
+        val viewModel = viewModel(repository)
+
+        viewModel.openDetail("p1")
+        viewModel.openDuplicateForm(original)
+
+        val state = viewModel.uiState.value
+        assertTrue(state.formVisible)
+        assertNull(state.editingLocalId)
+        assertNull(state.detailLocalId)
+        assertEquals("", state.form.name)
+        assertEquals(10, state.form.parentId)
+        assertEquals("1", state.form.floor)
+        assertEquals("55.00", state.form.surface)
+        assertEquals("1800000.00", state.form.price)
+        assertEquals("Av. España 123", state.form.street1)
+        assertEquals("Asunción", state.form.city)
+
+        viewModel.onFormChange(state.form.copy(name = "Depto 1B"))
+        viewModel.submit()
+        assertEquals(1, repository.created.size)
+        assertTrue(repository.updated.isEmpty())
+        assertEquals("Depto 1B", repository.created.single().name)
+        assertEquals(10, repository.created.single().parentId)
+    }
 }

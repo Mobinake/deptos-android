@@ -29,6 +29,7 @@ import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -107,6 +108,7 @@ fun PropertiesScreen(viewModel: PropertiesViewModel = hiltViewModel()) {
                 state = state,
                 onBack = viewModel::closeDetail,
                 onEdit = viewModel::openEditForm,
+                onDuplicate = viewModel::openDuplicateForm,
                 onRequestDelete = viewModel::requestDelete,
                 onConfirmDelete = viewModel::confirmDelete,
                 onCancelDelete = viewModel::cancelDelete,
@@ -714,6 +716,7 @@ private fun PropertyDetailScreen(
     state: PropertiesUiState,
     onBack: () -> Unit,
     onEdit: (Property) -> Unit,
+    onDuplicate: (Property) -> Unit,
     onRequestDelete: (String) -> Unit,
     onConfirmDelete: () -> Unit,
     onCancelDelete: () -> Unit,
@@ -810,9 +813,20 @@ private fun PropertyDetailScreen(
                 },
             )
             if (state.canWrite) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Button(onClick = { onEdit(property) }) {
                         Text(stringResource(R.string.property_edit))
+                    }
+                    OutlinedButton(
+                        onClick = { onDuplicate(property) },
+                        enabled = !state.deleting,
+                    ) {
+                        Text(stringResource(R.string.property_duplicate))
                     }
                     TextButton(
                         onClick = { onRequestDelete(property.localId) },

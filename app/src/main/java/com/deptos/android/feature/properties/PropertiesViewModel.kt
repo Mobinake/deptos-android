@@ -257,6 +257,32 @@ class PropertiesViewModel @Inject constructor(
         }
     }
 
+    fun openDuplicateForm(property: Property) {
+        val current = _uiState.value
+        if (!current.canWrite || current.saving || current.deleting) return
+        val form = property.toDuplicateForm()
+        savedStateHandle[FORM_KEY] = json.encodeToString(form)
+        savedStateHandle[FORM_VISIBLE_KEY] = true
+        savedStateHandle[EDITING_KEY] = null
+        savedStateHandle[DETAIL_KEY] = null
+        detailJob?.cancel()
+        _uiState.update {
+            it.copy(
+                form = form,
+                formVisible = true,
+                editingLocalId = null,
+                detailLocalId = null,
+                detail = null,
+                nameError = false,
+                floorError = false,
+                surfaceError = false,
+                priceError = false,
+                error = null,
+                duplicateWarning = null,
+            )
+        }
+    }
+
     fun closeForm() {
         val current = _uiState.value
         if (current.saving || current.deleting) return

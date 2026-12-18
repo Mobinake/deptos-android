@@ -119,6 +119,7 @@
     <string name="properties_empty">Não há imóveis para mostrar.</string>
     <string name="property_new">Novo imóvel</string>
     <string name="property_edit">Editar imóvel</string>
+    <string name="property_duplicate">Duplicar</string>
     <string name="property_detail">Detalhes do imóvel</string>
     <string name="property_back">Voltar</string>
     <string name="property_save">Salvar</string>

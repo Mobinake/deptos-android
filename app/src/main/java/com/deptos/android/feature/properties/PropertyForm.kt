@@ -42,6 +42,8 @@ fun Property.toForm(): PropertyForm = PropertyForm(
     floor = floor.orEmpty(),
 )
 
+fun Property.toDuplicateForm(): PropertyForm = toForm().copy(name = "")
+
 fun PropertyForm.withParentBuilding(building: Property?): PropertyForm {
     if (building == null) return copy(parentId = null)
     return copy(

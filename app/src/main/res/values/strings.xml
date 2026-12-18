@@ -129,6 +129,7 @@
     <string name="properties_empty">No hay propiedades para mostrar.</string>
     <string name="property_new">Nueva propiedad</string>
     <string name="property_edit">Editar propiedad</string>
+    <string name="property_duplicate">Duplicar</string>
     <string name="property_detail">Detalle de propiedad</string>
     <string name="property_back">Volver</string>
     <string name="property_save">Guardar</string>
