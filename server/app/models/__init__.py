@@ -1,4 +1,5 @@
 from app.core.database import Base
+from app.models.billing import PaymentMethod, ReceiptSeries
 from app.models.document import Document
 from app.models.email_log import EmailLog
 from app.models.idempotency_key import IdempotencyKey
@@ -35,11 +36,13 @@ __all__ = [
     "Lease",
     "LeaseTimeRange",
     "LoginAttempt",
+    "PaymentMethod",
     "PaymentType",
     "Property",
     "PropertyKind",
     "Realm",
     "RealmRole",
+    "ReceiptSeries",
     "RefreshToken",
     "Rent",
     "RentLineItem",

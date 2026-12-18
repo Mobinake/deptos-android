@@ -221,13 +221,20 @@ class SecurityDepositCreateIn(BaseModel):
     kind: SecurityDepositKind
     amount: Decimal = Field(gt=0, le=MAX_PRICE)
     date: Date
-    payment_type: PaymentType
+    payment_type: PaymentType | None = None
+    payment_method: str | None = Field(default=None, max_length=64)
     reference: str | None = Field(default=None, max_length=120)
 
     @field_validator("amount", mode="before")
     @classmethod
     def _normalize_decimal(cls, value: Any) -> Decimal | None:
         return as_decimal(value)
+
+    @model_validator(mode="after")
+    def _require_payment_method(self) -> "SecurityDepositCreateIn":
+        if self.payment_type is None and not (self.payment_method and self.payment_method.strip()):
+            raise ValueError("payment_type o payment_method es obligatorio.")
+        return self
 
 
 class SecurityDepositOut(TimestampedOut):
@@ -236,6 +243,8 @@ class SecurityDepositOut(TimestampedOut):
     amount: Decimal
     date: Date
     payment_type: PaymentType
+    payment_method: str | None = None
+    payment_method_label: str | None = None
     reference: str | None
 
     @field_serializer("amount")

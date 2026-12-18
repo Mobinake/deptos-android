@@ -45,13 +45,20 @@ class RentPaymentIn(BaseModel):
 
     date: Date
     amount: Decimal = Field(gt=0, le=MAX_PRICE)
-    payment_type: PaymentType
+    payment_type: PaymentType | None = None
+    payment_method: str | None = Field(default=None, max_length=64)
     reference: str | None = Field(default=None, max_length=120)
 
     @field_validator("amount", mode="before")
     @classmethod
     def _normalize_decimal(cls, value: Any) -> Decimal | None:
         return as_decimal(value)
+
+    @model_validator(mode="after")
+    def _require_payment_method(self) -> "RentPaymentIn":
+        if self.payment_type is None and not (self.payment_method and self.payment_method.strip()):
+            raise ValueError("payment_type o payment_method es obligatorio.")
+        return self
 
 
 class RentPaymentsCreateIn(BaseModel):
@@ -63,11 +70,12 @@ class RentPaymentsCreateIn(BaseModel):
         if not isinstance(value, Mapping):
             return value
         if "payments" in value:
-            single_keys = {"date", "amount", "payment_type", "reference"}
+            single_keys = {"date", "amount", "payment_type", "payment_method", "reference"}
             if any(key in value for key in single_keys):
                 raise ValueError("No mezclar payments con campos de pago individual.")
             return value
-        if any(key in value for key in ("date", "amount", "payment_type", "reference")):
+        single_fields = ("date", "amount", "payment_type", "payment_method", "reference")
+        if any(key in value for key in single_fields):
             return {"payments": [dict(value)]}
         return value
 
@@ -77,6 +85,12 @@ class RentPaymentOut(TimestampedOut):
     date: Date
     amount: Decimal
     payment_type: PaymentType
+    payment_method: str | None = None
+    payment_method_label: str | None = None
+    receipt_series_id: int | None = None
+    receipt_number: int | None = None
+    receipt_prefix: str | None = None
+    receipt_label: str | None = None
     reference: str | None
 
     @field_serializer("amount")

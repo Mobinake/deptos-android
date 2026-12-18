@@ -43,7 +43,7 @@ from app.schemas.tenant import (
     TenantTerminationOut,
     TerminationSettlementOut,
 )
-from app.services import idempotency
+from app.services import billing, idempotency
 from app.services import rents as rent_service
 from app.services.properties import occupied_property_ids
 from app.services.querying import like_pattern, lock_realm, overlap_cutoff
@@ -743,7 +743,22 @@ def create_deposit(
                 code="DEPOSIT_REFUND_EXCEEDS_BALANCE",
                 details={"balance": decimal_to_string(balance)},
             )
-    entry = SecurityDepositEntry(tenant_id=tenant.id, **payload.model_dump())
+    resolved = billing.resolve_payment_method(
+        db,
+        realm,
+        payment_type=payload.payment_type,
+        payment_method=payload.payment_method,
+    )
+    entry = SecurityDepositEntry(
+        tenant_id=tenant.id,
+        kind=payload.kind,
+        amount=payload.amount,
+        date=payload.date,
+        payment_type=resolved.payment_type,
+        payment_method=resolved.code,
+        payment_method_label=resolved.label,
+        reference=payload.reference,
+    )
     db.add(entry)
     db.flush()
     tenant.updated_at = datetime.now(UTC)
@@ -912,12 +927,18 @@ def terminate_tenant(
         tenant.updated_at = now
 
         if refund_amount > ZERO:
+            refund_type = payload.refund_payment_type or PaymentType.OTHER
             refund_entry = SecurityDepositEntry(
                 tenant_id=tenant.id,
                 kind=SecurityDepositKind.REFUND,
                 amount=refund_amount,
                 date=payload.termination_date,
-                payment_type=payload.refund_payment_type or PaymentType.OTHER,
+                payment_type=refund_type,
+                payment_method=refund_type.value,
+                payment_method_label=billing.STANDARD_PAYMENT_LABELS.get(
+                    refund_type.value,
+                    refund_type.value,
+                ),
                 reference=payload.refund_reference,
             )
             db.add(refund_entry)

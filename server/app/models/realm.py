@@ -1,4 +1,4 @@
-from sqlalchemy import JSON, Boolean, ForeignKey, Integer, String
+from sqlalchemy import JSON, Boolean, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -30,3 +30,5 @@ class Realm(Base, TimestampMixin):
     contacts: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     bank_info: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     smtp_config: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    logo_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    document_footer: Mapped[str | None] = mapped_column(Text, nullable=True)

@@ -100,6 +100,8 @@ class RealmOut(BaseModel):
     contacts: ContactsIn | None = None
     bank_info: BankInfoIn | None = None
     smtp_config: SmtpConfigOut | None = None
+    logo_url: str | None = None
+    document_footer: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -118,6 +120,16 @@ class RealmPatchIn(BaseModel):
     contacts: ContactsIn | None = None
     bank_info: BankInfoIn | None = None
     smtp_config: SmtpConfigIn | None = None
+    logo_url: str | None = Field(default=None, max_length=500)
+    document_footer: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("logo_url", "document_footer")
+    @classmethod
+    def _blank_to_none(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        clean = value.strip()
+        return clean or None
 
     @field_validator("currency")
     @classmethod

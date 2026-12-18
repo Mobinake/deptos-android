@@ -34,7 +34,7 @@ from app.schemas.rent import (
     RentTotalOut,
     TenantRentsOut,
 )
-from app.services import idempotency
+from app.services import billing, idempotency
 from app.services.querying import lock_realm
 from app.services.rent_engine import (
     ZERO,
@@ -679,12 +679,24 @@ def record_payments(
 
     try:
         for item in payload.payments:
+            resolved = billing.resolve_payment_method(
+                db,
+                realm,
+                payment_type=item.payment_type,
+                payment_method=item.payment_method,
+            )
+            receipt = billing.assign_receipt_number(db, realm, item.date)
             db.add(
                 RentPayment(
                     rent_id=rent.id,
                     date=item.date,
                     amount=quantize(item.amount),
-                    payment_type=item.payment_type,
+                    payment_type=resolved.payment_type,
+                    payment_method=resolved.code,
+                    payment_method_label=resolved.label,
+                    receipt_series_id=receipt.series_id if receipt is not None else None,
+                    receipt_number=receipt.number if receipt is not None else None,
+                    receipt_prefix=receipt.prefix if receipt is not None else None,
                     reference=item.reference,
                 )
             )

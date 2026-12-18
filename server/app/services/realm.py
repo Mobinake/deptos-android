@@ -53,6 +53,8 @@ def to_realm_out(realm: Realm) -> RealmOut:
         contacts=realm.contacts,
         bank_info=realm.bank_info,
         smtp_config=_smtp_out(realm.smtp_config),
+        logo_url=realm.logo_url,
+        document_footer=realm.document_footer,
         created_at=realm.created_at,
         updated_at=realm.updated_at,
     )
