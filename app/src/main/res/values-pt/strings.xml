@@ -529,7 +529,7 @@
     <string name="help_faq_sync_title">O que acontece se eu trabalhar sem conexão?</string>
     <string name="help_faq_sync_body">O app mostra os últimos dados salvos no dispositivo. As alterações em imóveis, modelos e inquilinos ficam pendentes e são sincronizadas automaticamente quando há conexão. Em caso de conflito, o app avisa para você revisar.</string>
     <string name="help_faq_roles_title">O que um colaborador pode fazer?</string>
-    <string name="help_faq_roles_body">Pode operar imóveis, contratos, inquilinos, aluguéis e ver a organização, mas não pode editar a organização, convidar ou remover colaboradores nem alterar o email (SMTP).</string>
+    <string name="help_faq_roles_body">Pode operar imóveis, contratos, inquilinos, aluguéis e ver a organização, mas não pode editar a organização, convidar ou remover colaboradores nem alterar o envio de emails.</string>
     <string name="help_faq_data_title">Como começar se minha organização já tem dados?</string>
     <string name="help_faq_data_body">Se já houver dados no servidor, toque em Atualizar em Imóveis, Contratos, Inquilinos e Aluguéis para baixá-los para o dispositivo. O cartão Primeiros passos mostrará o que falta preencher.</string>
     <string name="rent_view_tenant">Ver inquilino</string>
@@ -685,11 +685,11 @@
     <string name="emails_attach_template">Modelo (opcional)</string>
     <string name="emails_attach_document">Documento (opcional)</string>
     <string name="emails_attach_none">Nenhum</string>
-    <string name="settings_smtp_title">Email (SMTP)</string>
-    <string name="settings_smtp_body">Envie um email de teste para verificar a configuração SMTP da organização.</string>
+    <string name="settings_smtp_title">Envio de emails</string>
+    <string name="settings_smtp_body">Envie um email de teste para verificar o servidor de email da organização.</string>
     <string name="settings_smtp_to">Email de teste (opcional)</string>
     <string name="settings_smtp_sent">Email de teste enviado.</string>
-    <string name="settings_smtp_test">Testar envio SMTP</string>
+    <string name="settings_smtp_test">Testar envio de email</string>
     <string name="settings_documents_title">Documentos e emails</string>
     <string name="settings_documents_body">Gerencie modelos de mensagem e revise o histórico de emails enviados.</string>
     <string name="settings_open_templates">Modelos</string>
@@ -741,8 +741,8 @@
     <string name="error_invalid_date_range">A data de término não pode ser anterior à data de início.</string>
     <string name="error_refund_exceeds_balance">A devolução excede o saldo do depósito.</string>
     <string name="error_invalid_renewal_term">Não é possível renovar o contrato com o plano atual.</string>
-    <string name="error_smtp_not_configured">A organização não tem o email SMTP configurado.</string>
-    <string name="error_smtp_send_failed">Não foi possível enviar o email. Revise a configuração SMTP.</string>
+    <string name="error_smtp_not_configured">A organização não tem o email configurado.</string>
+    <string name="error_smtp_send_failed">Não foi possível enviar o email. Revise a configuração do servidor de email.</string>
     <string name="error_document_too_large">O arquivo excede o tamanho máximo permitido.</string>
     <string name="error_document_not_a_file">O documento selecionado não é um arquivo válido.</string>
     <string name="error_document_file_required">Selecione um arquivo para o documento.</string>
