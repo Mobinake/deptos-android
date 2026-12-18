@@ -1,4 +1,5 @@
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -6,6 +7,15 @@ from sqlalchemy.orm import Session
 from app.models.realm import Realm
 
 OVERLAP_WINDOW = timedelta(seconds=60)
+
+
+def realm_today(realm: Realm) -> date:
+    """Return today's date in the realm timezone, falling back to UTC."""
+    try:
+        tz = ZoneInfo(realm.timezone)
+    except (ZoneInfoNotFoundError, ValueError):
+        tz = UTC
+    return datetime.now(tz).date()
 
 
 def as_utc(value: datetime) -> datetime:

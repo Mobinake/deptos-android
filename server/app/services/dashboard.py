@@ -20,6 +20,7 @@ from app.schemas.dashboard import (
     TopDebtorOut,
 )
 from app.services.properties import occupied_property_ids_query
+from app.services.querying import realm_today
 from app.services.rent_engine import HUNDRED, ZERO, quantize
 
 _TOP_DEBTORS_LIMIT = 5
@@ -118,6 +119,7 @@ def contracts_near_renewal(
 
 
 def _top_debtors(db: Session, realm: Realm) -> list[TopDebtorOut]:
+    today = realm_today(realm)
     rows = db.execute(
         select(Tenant.id, Tenant.name, Rent.grand_total, Rent.payment)
         .join(Rent, Rent.tenant_id == Tenant.id)
@@ -125,6 +127,8 @@ def _top_debtors(db: Session, realm: Realm) -> list[TopDebtorOut]:
             Tenant.realm_id == realm.id,
             Tenant.termination_date.is_(None),
             Rent.realm_id == realm.id,
+            # why: excluir períodos futuros no vencidos (not_due) del saldo exigible — #89
+            Rent.due_date <= today,
         )
         .order_by(Tenant.id, Rent.term)
     ).all()
