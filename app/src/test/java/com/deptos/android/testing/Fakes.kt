@@ -116,6 +116,9 @@ import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import com.deptos.android.domain.model.ReminderThresholds
+import com.deptos.android.domain.model.WhatsappReminders
+import com.deptos.android.domain.repository.ReminderRepository
 import retrofit2.HttpException
 
 /** Datos de prueba generados: nunca credenciales literales. */
@@ -1974,5 +1977,28 @@ class FakePdfRepository : PdfRepository {
     ): Result<File> {
         summaries += organization to tenant
         return result ?: Result.success(File("/tmp/deptos-pdfs/resumen-contrato.pdf"))
+    }
+}
+
+class FakeReminderRepository : ReminderRepository {
+    val requests = mutableListOf<ReminderThresholds>()
+    private val queued = ArrayDeque<Result<WhatsappReminders>>()
+    var defaultResult: Result<WhatsappReminders> = Result.success(
+        WhatsappReminders(
+            thresholds = ReminderThresholds(),
+            generatedAt = "2026-12-18T14:00:00Z",
+            items = emptyList(),
+        ),
+    )
+    var gate: CompletableDeferred<Unit>? = null
+
+    fun enqueue(result: Result<WhatsappReminders>) {
+        queued.addLast(result)
+    }
+
+    override suspend fun fetch(thresholds: ReminderThresholds): Result<WhatsappReminders> {
+        requests += thresholds
+        gate?.await()
+        return queued.removeFirstOrNull() ?: defaultResult
     }
 }
