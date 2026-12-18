@@ -54,6 +54,8 @@ data class RealmDto(
     @SerialName("currency_symbol") val currencySymbol: String = "₲",
     val locale: String = "es",
     val timezone: String = "America/Asuncion",
+    @SerialName("logo_url") val logoUrl: String? = null,
+    @SerialName("document_footer") val documentFooter: String? = null,
 )
 
 @Serializable
@@ -68,6 +70,8 @@ data class RealmUpdateDto(
     @SerialName("currency_symbol") val currencySymbol: String? = null,
     val locale: String? = null,
     val timezone: String? = null,
+    @SerialName("logo_url") val logoUrl: String? = null,
+    @SerialName("document_footer") val documentFooter: String? = null,
 )
 
 @Serializable
