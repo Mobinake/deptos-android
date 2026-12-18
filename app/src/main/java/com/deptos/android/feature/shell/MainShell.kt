@@ -65,6 +65,8 @@ import com.deptos.android.domain.navigation.startSection
 import com.deptos.android.domain.navigation.visibleSections
 import com.deptos.android.feature.access.AccessScreen
 import com.deptos.android.feature.activity.ActivityScreen
+import com.deptos.android.feature.billing.InvoiceSeriesScreen
+import com.deptos.android.feature.billing.PaymentMethodsScreen
 import com.deptos.android.feature.dashboard.DashboardScreen
 import com.deptos.android.feature.documents.DocumentsScreen
 import com.deptos.android.feature.emails.EmailsScreen
@@ -418,7 +420,25 @@ fun MainShell(user: UserAccount) {
                         onOpenHelp = { navController.navigate(HelpRoute) { launchSingleTop = true } },
                         onOpenTemplates = { navController.navigate(TemplatesRoute) { launchSingleTop = true } },
                         onOpenEmails = { navController.navigate(EmailsRoute()) { launchSingleTop = true } },
+                        onOpenPaymentMethods = {
+                            navController.navigate(PaymentMethodsRoute) { launchSingleTop = true }
+                        },
+                        onOpenInvoiceSeries = { navController.navigate(InvoiceSeriesRoute) { launchSingleTop = true } },
                     )
+                }
+                composable<PaymentMethodsRoute> {
+                    if (user.hasPermission(Permissions.REALM_MANAGE)) {
+                        PaymentMethodsScreen()
+                    } else {
+                        ForbiddenScreen()
+                    }
+                }
+                composable<InvoiceSeriesRoute> {
+                    if (user.hasPermission(Permissions.REALM_MANAGE)) {
+                        InvoiceSeriesScreen()
+                    } else {
+                        ForbiddenScreen()
+                    }
                 }
                 composable<DocumentsRoute> { backStackEntry ->
                     if (user.hasPermission(Permissions.DOCUMENT_VIEW)) {
@@ -514,6 +534,8 @@ private fun NavBackStackEntry?.currentSection(): NavSection {
         entry.destination.hasRoute<TemplatesRoute>() -> NavSection.SETTINGS
         entry.destination.hasRoute<EmailsRoute>() -> NavSection.SETTINGS
         entry.destination.hasRoute<RemindersRoute>() -> NavSection.DASHBOARD
+        entry.destination.hasRoute<PaymentMethodsRoute>() -> NavSection.SETTINGS
+        entry.destination.hasRoute<InvoiceSeriesRoute>() -> NavSection.SETTINGS
         else -> NavSection.SETTINGS
     }
 }

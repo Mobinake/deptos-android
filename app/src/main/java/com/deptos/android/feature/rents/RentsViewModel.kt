@@ -12,6 +12,7 @@ import com.deptos.android.core.share.WhatsAppLink
 import com.deptos.android.data.repository.DefaultRentRepository
 import com.deptos.android.domain.model.MoneyFormat
 import com.deptos.android.domain.model.Organization
+import com.deptos.android.domain.model.PaymentMethod
 import com.deptos.android.domain.model.PaymentType
 import com.deptos.android.domain.model.Permissions
 import com.deptos.android.domain.model.RentAdjustmentDraft
@@ -24,6 +25,7 @@ import com.deptos.android.domain.model.RentStatus
 import com.deptos.android.domain.model.RentSummary
 import com.deptos.android.domain.model.Tenant
 import com.deptos.android.domain.repository.PdfRepository
+import com.deptos.android.domain.repository.PaymentMethodRepository
 import com.deptos.android.domain.repository.RealmRepository
 import com.deptos.android.domain.repository.RentRepository
 import com.deptos.android.domain.repository.TenantRepository
@@ -104,7 +106,13 @@ data class RentsUiState(
     val paymentAmount: String = "",
     val paymentDate: String = LocalDate.now().toString(),
     val paymentType: PaymentType = PaymentType.TRANSFER,
+    val paymentMethod: String? = null,
     val paymentReference: String = "",
+    val paymentMethods: List<PaymentMethod> = emptyList(),
+    val newPaymentMethodVisible: Boolean = false,
+    val newPaymentMethodName: String = "",
+    val newPaymentMethodError: Boolean = false,
+    val creatingPaymentMethod: Boolean = false,
     val paymentSaving: Boolean = false,
     val paymentSaved: Boolean = false,
     val paymentAmountError: Boolean = false,
@@ -151,6 +159,7 @@ class RentsViewModel @Inject constructor(
     private val realmRepository: RealmRepository,
     private val pdfRepository: PdfRepository,
     private val tenantRepository: TenantRepository,
+    private val paymentMethodRepository: PaymentMethodRepository,
     private val rentFilterStorage: RentFilterStorage,
     private val networkMonitor: NetworkMonitor,
     private val auth: AuthGateway,
@@ -196,6 +205,7 @@ class RentsViewModel @Inject constructor(
             paymentType = savedStateHandle.get<String>(PAYMENT_TYPE_KEY)
                 ?.let(PaymentType::fromWire)
                 ?: PaymentType.TRANSFER,
+            paymentMethod = savedStateHandle.get<String>(PAYMENT_METHOD_KEY),
             paymentReference = savedStateHandle.get<String>(PAYMENT_REFERENCE_KEY) ?: "",
             adjustmentsDialogVisible = savedStateHandle.get<Boolean>(ADJUSTMENTS_DIALOG_KEY) == true,
             adjustmentDebts = restoreAdjustmentRows(savedStateHandle.get<String>(ADJUSTMENTS_DEBTS_KEY)),
@@ -234,6 +244,14 @@ class RentsViewModel @Inject constructor(
                     ?: Organization.DEFAULT_CURRENCY
                 _uiState.update { it.copy(currencySymbol = symbol, currencyCode = code, organization = org) }
             }
+        }
+        viewModelScope.launch {
+            paymentMethodRepository.observe().collect { methods ->
+                _uiState.update { it.copy(paymentMethods = methods.filter { method -> method.active }) }
+            }
+        }
+        viewModelScope.launch {
+            paymentMethodRepository.refresh(includeInactive = false)
         }
         viewModelScope.launch {
             if (restoredYear == null || restoredMonth == null) {
@@ -488,6 +506,7 @@ class RentsViewModel @Inject constructor(
         savedStateHandle[PAYMENT_AMOUNT_KEY] = defaultAmount
         savedStateHandle[PAYMENT_DATE_KEY] = defaultDate
         savedStateHandle[PAYMENT_TYPE_KEY] = PaymentType.TRANSFER.wire
+        savedStateHandle[PAYMENT_METHOD_KEY] = null
         savedStateHandle[PAYMENT_REFERENCE_KEY] = ""
         _uiState.update {
             it.copy(
@@ -495,7 +514,11 @@ class RentsViewModel @Inject constructor(
                 paymentAmount = defaultAmount,
                 paymentDate = defaultDate,
                 paymentType = PaymentType.TRANSFER,
+                paymentMethod = null,
                 paymentReference = "",
+                newPaymentMethodVisible = false,
+                newPaymentMethodName = "",
+                newPaymentMethodError = false,
                 paymentAmountError = false,
                 paymentDateError = false,
                 paymentSaved = false,
@@ -528,7 +551,68 @@ class RentsViewModel @Inject constructor(
 
     fun onPaymentTypeChange(type: PaymentType) {
         savedStateHandle[PAYMENT_TYPE_KEY] = type.wire
-        _uiState.update { it.copy(paymentType = type, error = null) }
+        savedStateHandle[PAYMENT_METHOD_KEY] = null
+        _uiState.update { it.copy(paymentType = type, paymentMethod = null, error = null) }
+    }
+
+    fun onPaymentMethodSelect(code: String) {
+        val method = _uiState.value.paymentMethods.firstOrNull { it.code == code } ?: return
+        if (method.isStandard) {
+            val type = PaymentType.fromWire(method.code)
+            savedStateHandle[PAYMENT_TYPE_KEY] = type.wire
+            savedStateHandle[PAYMENT_METHOD_KEY] = null
+            _uiState.update { it.copy(paymentType = type, paymentMethod = null, error = null) }
+        } else {
+            savedStateHandle[PAYMENT_METHOD_KEY] = method.code
+            _uiState.update { it.copy(paymentMethod = method.code, error = null) }
+        }
+    }
+
+    fun openNewPaymentMethod() {
+        if (_uiState.value.paymentSaving || _uiState.value.creatingPaymentMethod) return
+        _uiState.update {
+            it.copy(newPaymentMethodVisible = true, newPaymentMethodError = false, error = null)
+        }
+    }
+
+    fun closeNewPaymentMethod() {
+        if (_uiState.value.creatingPaymentMethod) return
+        _uiState.update { it.copy(newPaymentMethodVisible = false, newPaymentMethodError = false) }
+    }
+
+    fun onNewPaymentMethodNameChange(value: String) {
+        _uiState.update { it.copy(newPaymentMethodName = value, newPaymentMethodError = false, error = null) }
+    }
+
+    fun createPaymentMethod() {
+        val state = _uiState.value
+        if (state.creatingPaymentMethod || state.paymentSaving) return
+        val name = state.newPaymentMethodName.trim()
+        if (name.isEmpty()) {
+            _uiState.update { it.copy(newPaymentMethodError = true) }
+            return
+        }
+        _uiState.update { it.copy(creatingPaymentMethod = true, newPaymentMethodError = false, error = null) }
+        viewModelScope.launch {
+            paymentMethodRepository.create(name = name, code = null)
+                .onSuccess { method ->
+                    savedStateHandle[PAYMENT_METHOD_KEY] = method.code
+                    _uiState.update {
+                        it.copy(
+                            creatingPaymentMethod = false,
+                            paymentMethod = method.code,
+                            newPaymentMethodVisible = false,
+                            newPaymentMethodName = "",
+                            error = null,
+                        )
+                    }
+                }
+                .onFailure { failure ->
+                    _uiState.update {
+                        it.copy(creatingPaymentMethod = false, error = failure as? ApiFailure)
+                    }
+                }
+        }
     }
 
     fun onPaymentReferenceChange(value: String) {
@@ -585,6 +669,7 @@ class RentsViewModel @Inject constructor(
             scaledAmount,
             dateTrimmed,
             state.paymentType.wire,
+            state.paymentMethod.orEmpty(),
             reference.orEmpty(),
         ).joinToString("|")
         val storedSignature = savedStateHandle.get<String>(PAYMENT_SIGNATURE_KEY)
@@ -607,6 +692,7 @@ class RentsViewModel @Inject constructor(
                     date = dateTrimmed,
                     paymentType = state.paymentType,
                     reference = reference,
+                    paymentMethod = state.paymentMethod,
                 ),
                 idempotencyKey = key,
             )
@@ -977,6 +1063,7 @@ class RentsViewModel @Inject constructor(
         const val PAYMENT_AMOUNT_KEY = "rents_payment_amount"
         const val PAYMENT_DATE_KEY = "rents_payment_date"
         const val PAYMENT_TYPE_KEY = "rents_payment_type"
+        const val PAYMENT_METHOD_KEY = "rents_payment_method"
         const val PAYMENT_REFERENCE_KEY = "rents_payment_reference"
         const val PAYMENT_IDEMPOTENCY_KEY = "rents_payment_idempotency_key"
         const val PAYMENT_SIGNATURE_KEY = "rents_payment_signature"

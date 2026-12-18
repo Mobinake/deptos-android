@@ -46,6 +46,8 @@ fun SettingsScreen(
     onOpenHelp: () -> Unit = {},
     onOpenTemplates: () -> Unit = {},
     onOpenEmails: () -> Unit = {},
+    onOpenPaymentMethods: () -> Unit = {},
+    onOpenInvoiceSeries: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -65,6 +67,8 @@ fun SettingsScreen(
         onOpenHelp = onOpenHelp,
         onOpenTemplates = onOpenTemplates,
         onOpenEmails = onOpenEmails,
+        onOpenPaymentMethods = onOpenPaymentMethods,
+        onOpenInvoiceSeries = onOpenInvoiceSeries,
         onSmtpToEmailChange = viewModel::onSmtpToEmailChange,
         onTestSmtp = viewModel::testSmtp,
         onSelectLanguage = viewModel::selectLanguage,
@@ -88,6 +92,8 @@ fun SettingsContent(
     onOpenHelp: () -> Unit = {},
     onOpenTemplates: () -> Unit = {},
     onOpenEmails: () -> Unit = {},
+    onOpenPaymentMethods: () -> Unit = {},
+    onOpenInvoiceSeries: () -> Unit = {},
     onSmtpToEmailChange: (String) -> Unit = {},
     onTestSmtp: () -> Unit = {},
     onSelectLanguage: (AppLanguage) -> Unit = {},
@@ -195,6 +201,12 @@ fun SettingsContent(
                 if (state.canManageRealm) {
                     OutlinedButton(onClick = onOpenOrganization, modifier = Modifier.fillMaxWidth()) {
                         Text(stringResource(R.string.settings_edit_organization))
+                    }
+                    OutlinedButton(onClick = onOpenPaymentMethods, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.settings_open_payment_methods))
+                    }
+                    OutlinedButton(onClick = onOpenInvoiceSeries, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.settings_open_invoice_series))
                     }
                 }
                 if (state.canManageMembers) {

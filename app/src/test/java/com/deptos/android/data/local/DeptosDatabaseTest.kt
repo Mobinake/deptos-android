@@ -281,6 +281,7 @@ class DeptosDatabaseTest {
                 DatabaseMigrations.MIGRATION_5_6,
                 DatabaseMigrations.MIGRATION_6_7,
                 DatabaseMigrations.MIGRATION_7_8,
+                DatabaseMigrations.MIGRATION_8_9,
             )
             .allowMainThreadQueries()
             .build()
@@ -492,6 +493,7 @@ class DeptosDatabaseTest {
                 DatabaseMigrations.MIGRATION_5_6,
                 DatabaseMigrations.MIGRATION_6_7,
                 DatabaseMigrations.MIGRATION_7_8,
+                DatabaseMigrations.MIGRATION_8_9,
             )
             .allowMainThreadQueries()
             .build()
@@ -615,6 +617,7 @@ class DeptosDatabaseTest {
                 DatabaseMigrations.MIGRATION_5_6,
                 DatabaseMigrations.MIGRATION_6_7,
                 DatabaseMigrations.MIGRATION_7_8,
+                DatabaseMigrations.MIGRATION_8_9,
             )
             .allowMainThreadQueries()
             .build()
@@ -727,6 +730,7 @@ class DeptosDatabaseTest {
                 DatabaseMigrations.MIGRATION_5_6,
                 DatabaseMigrations.MIGRATION_6_7,
                 DatabaseMigrations.MIGRATION_7_8,
+                DatabaseMigrations.MIGRATION_8_9,
             )
             .allowMainThreadQueries()
             .build()
@@ -925,7 +929,11 @@ class DeptosDatabaseTest {
         legacy.close()
 
         val migrated = Room.databaseBuilder(context, DeptosDatabase::class.java, name)
-            .addMigrations(DatabaseMigrations.MIGRATION_6_7, DatabaseMigrations.MIGRATION_7_8)
+            .addMigrations(
+                DatabaseMigrations.MIGRATION_6_7,
+                DatabaseMigrations.MIGRATION_7_8,
+                DatabaseMigrations.MIGRATION_8_9,
+            )
             .allowMainThreadQueries()
             .build()
         try {
@@ -1112,7 +1120,7 @@ class DeptosDatabaseTest {
         legacy.close()
 
         val migrated = Room.databaseBuilder(context, DeptosDatabase::class.java, name)
-            .addMigrations(DatabaseMigrations.MIGRATION_7_8)
+            .addMigrations(DatabaseMigrations.MIGRATION_7_8, DatabaseMigrations.MIGRATION_8_9)
             .allowMainThreadQueries()
             .build()
         try {

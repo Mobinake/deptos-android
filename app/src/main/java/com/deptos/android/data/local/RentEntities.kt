@@ -90,6 +90,12 @@ data class RentPaymentEntity(
     val amount: String,
     @ColumnInfo(name = "payment_type") val paymentType: String,
     val reference: String? = null,
+    @ColumnInfo(name = "payment_method") val paymentMethod: String? = null,
+    @ColumnInfo(name = "payment_method_label") val paymentMethodLabel: String? = null,
+    @ColumnInfo(name = "receipt_series_id") val receiptSeriesId: Int? = null,
+    @ColumnInfo(name = "receipt_number") val receiptNumber: Int? = null,
+    @ColumnInfo(name = "receipt_prefix") val receiptPrefix: String? = null,
+    @ColumnInfo(name = "receipt_label") val receiptLabel: String? = null,
     @ColumnInfo(name = "created_at") val createdAt: String = "",
     @ColumnInfo(name = "updated_at") val updatedAt: String = "",
 )
