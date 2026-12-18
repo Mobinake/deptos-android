@@ -84,6 +84,12 @@ interface DeptosApi {
     @POST("api/v1/auth/logout")
     suspend fun logout(@Body body: RefreshRequestDto)
 
+    @POST("api/v1/auth/logout")
+    suspend fun logoutWithToken(
+        @Header("Authorization") authorization: String,
+        @Body body: RefreshRequestDto,
+    )
+
     @POST("api/v1/auth/change-password")
     suspend fun changePassword(@Body body: ChangePasswordRequestDto)
 

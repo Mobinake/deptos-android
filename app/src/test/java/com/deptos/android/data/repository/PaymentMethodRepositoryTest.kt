@@ -1,5 +1,6 @@
 package com.deptos.android.data.repository
 
+import com.deptos.android.core.network.AuthInterceptor
 import com.deptos.android.core.network.SessionTokens
 import com.deptos.android.testing.bodyText
 import com.deptos.android.testing.deptosApi
@@ -7,6 +8,7 @@ import com.deptos.android.testing.jsonHeaders
 import com.deptos.android.testing.paymentMethodJson
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
@@ -16,6 +18,7 @@ import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
+import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -240,6 +243,46 @@ class PaymentMethodRepositoryTest {
         }
 
         assertTrue(repository.observe().first().isEmpty())
+    }
+
+    @Test
+    fun `transicion de sesion durante un refresh en vuelo descarta la respuesta vieja`() = runBlocking {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val observedToken = CompletableDeferred<String?>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                observedToken.complete(request.headers["Authorization"])
+                entered.countDown()
+                if (!release.await(5, TimeUnit.SECONDS)) throw AssertionError("No se liberó la respuesta")
+                return MockResponse(
+                    code = 200,
+                    headers = jsonHeaders(),
+                    body = "[" + paymentMethodJson(id = 1, code = "transfer", name = "Transferencia", isStandard = true) + "]",
+                )
+            }
+        }
+        val authedRepository = DefaultPaymentMethodRepository(
+            deptosApi(
+                server.url("/"),
+                OkHttpClient.Builder().addInterceptor(AuthInterceptor(tokens)).build(),
+            ),
+            tokens,
+        )
+        tokens.beginSession(access = "token-a", refresh = "refresh-a")
+        val pending = async(Dispatchers.IO) { authedRepository.refresh() }
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        try {
+            tokens.beginSession(access = "token-b", refresh = "refresh-b")
+            release.countDown()
+            assertTrue(pending.await().isSuccess)
+        } finally {
+            release.countDown()
+        }
+
+        assertEquals("Bearer token-a", observedToken.await())
+        assertEquals("token-b", tokens.accessToken)
+        assertTrue(authedRepository.observe().first().isEmpty())
     }
 
     @Test

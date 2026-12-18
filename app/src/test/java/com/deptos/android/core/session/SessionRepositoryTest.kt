@@ -213,6 +213,37 @@ class SessionRepositoryTest {
     }
 
     @Test
+    fun `logout renueva el access vencido para revocar el refresh token`() = runBlocking {
+        store.stored = StoredSession(TestData.accessToken, TestData.refreshToken, meJson())
+        tokens.set(TestData.accessToken, TestData.refreshToken)
+        server.enqueue(MockResponse(code = 401, headers = jsonHeaders(), body = errorJson("TOKEN_EXPIRED", "Token vencido")))
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = tokenJson(accessToken = "nuevo-access", refreshToken = "nuevo-refresh"),
+            ),
+        )
+        server.enqueue(MockResponse(code = 204))
+        val repository = repository()
+
+        repository.logout()
+
+        assertTrue(repository.state.value is SessionState.LoggedOut)
+        assertNull(store.stored)
+        val first = server.takeRequest()
+        assertEquals("/api/v1/auth/logout", first.target)
+        assertEquals("Bearer ${TestData.accessToken}", first.headers["Authorization"])
+        assertTrue(first.bodyText().contains(TestData.refreshToken))
+        val refresh = server.takeRequest()
+        assertEquals("/api/v1/auth/refresh", refresh.target)
+        val retried = server.takeRequest()
+        assertEquals("/api/v1/auth/logout", retried.target)
+        assertEquals("Bearer nuevo-access", retried.headers["Authorization"])
+        assertTrue(retried.bodyText().contains("nuevo-refresh"))
+    }
+
+    @Test
     fun `logout limpia la sesion aunque falle la limpieza de datos locales`() = runBlocking {
         store.stored = StoredSession(TestData.accessToken, TestData.refreshToken, meJson())
         tokens.set(TestData.accessToken, TestData.refreshToken)

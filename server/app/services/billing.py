@@ -272,6 +272,24 @@ def delete_payment_method(db: Session, realm: Realm, method_id: int) -> None:
     db.commit()
 
 
+def _payment_method_rank(
+    method: PaymentMethod,
+    candidate: str,
+    normalized_code: str,
+) -> int | None:
+    code = method.code.lower()
+    name = method.name.strip().lower()
+    if code == candidate:
+        return 0
+    if name == candidate:
+        return 1
+    if normalized_code and code == normalized_code:
+        return 2
+    if normalized_code and _slugify(method.name) == normalized_code:
+        return 3
+    return None
+
+
 def resolve_payment_method(
     db: Session,
     realm: Realm,
@@ -316,23 +334,19 @@ def resolve_payment_method(
 
     normalized_code = _slugify(raw)
     terms = {term for term in (candidate, normalized_code) if term}
-    matches = db.scalars(
-        select(PaymentMethod)
-        .where(
+    active_methods = db.scalars(
+        select(PaymentMethod).where(
             PaymentMethod.realm_id == realm.id,
             PaymentMethod.active.is_(True),
             PaymentMethod.deleted.is_(False),
-            or_(
-                PaymentMethod.code.in_(terms),
-                func.lower(PaymentMethod.name).in_(terms),
-            ),
-        )
-        .order_by(
-            case((PaymentMethod.code == candidate, 0), else_=1),
-            PaymentMethod.id,
         )
     ).all()
-    method = matches[0] if matches else None
+    ranked = [
+        (rank, method.id, method)
+        for method in active_methods
+        if (rank := _payment_method_rank(method, candidate, normalized_code)) is not None
+    ]
+    method = min(ranked)[2] if ranked else None
     if method is None:
         if payment_type == PaymentType.OTHER and normalized_code:
             prior = db.scalar(

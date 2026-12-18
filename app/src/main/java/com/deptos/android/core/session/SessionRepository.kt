@@ -194,18 +194,33 @@ class SessionRepository @Inject constructor(
     }
 
     override suspend fun logout() {
-        val (refresh, logoutSessionId, signedOutSessionId) = tokens.mutex.withLock {
+        val (credentials, logoutSessionId, signedOutSessionId) = tokens.mutex.withLock {
             val signedOut = tokens.sessionId
+            val current = tokens.snapshot
             val logoutScope = tokens.advanceSession()
-            Triple(tokens.refreshToken, logoutScope, signedOut)
+            Triple(current, logoutScope, signedOut)
         }
-        if (!refresh.isNullOrBlank()) {
-            runCatching { api.logout(RefreshRequestDto(refresh)) }
+        val refresh = credentials.refreshToken
+        val access = credentials.accessToken
+        if (!refresh.isNullOrBlank() && !access.isNullOrBlank()) {
+            revokeRefreshToken(access, refresh)
         }
         tokens.mutex.withLock {
             if (tokens.sessionId == logoutSessionId) {
                 finishSignOutLocked(signedOutSessionId, clearLocalData = true)
             }
+        }
+    }
+
+    private suspend fun revokeRefreshToken(access: String, refresh: String) {
+        val firstAttempt = runCatching {
+            plainApi.logoutWithToken("Bearer $access", RefreshRequestDto(refresh))
+        }
+        if (firstAttempt.isSuccess) return
+        if ((firstAttempt.exceptionOrNull() as? HttpException)?.code() != 401) return
+        val renewed = runCatching { plainApi.refresh(RefreshRequestDto(refresh)) }.getOrNull() ?: return
+        runCatching {
+            plainApi.logoutWithToken("Bearer ${renewed.accessToken}", RefreshRequestDto(renewed.refreshToken))
         }
     }
 
