@@ -19,6 +19,7 @@ from app.schemas.property import (
     PropertyOut,
     PropertyPatchIn,
 )
+from app.schemas.safety import DeleteCheckOut, DuplicateMatchOut, DuplicateWarningOut
 from app.services import idempotency
 from app.services.querying import like_pattern, lock_realm, overlap_cutoff
 from app.services.tombstones import record_tombstone
@@ -122,6 +123,70 @@ def get_property(db: Session, realm: Realm, property_id: int) -> Property:
     return property_
 
 
+def _duplicate_warning(
+    db: Session,
+    realm: Realm,
+    name: str,
+    *,
+    exclude_id: int | None = None,
+) -> DuplicateWarningOut | None:
+    conditions: list[Any] = [
+        Property.realm_id == realm.id,
+        func.lower(Property.name) == name.strip().lower(),
+    ]
+    if exclude_id is not None:
+        conditions.append(Property.id != exclude_id)
+    matches = db.scalars(
+        select(Property).where(*conditions).order_by(Property.id).limit(10)
+    ).all()
+    if not matches:
+        return None
+    return DuplicateWarningOut(
+        fields=["name"],
+        matches=[
+            DuplicateMatchOut(id=match.id, name=match.name, tax_id=None) for match in matches
+        ],
+        message=f"Ya existe una propiedad con el mismo nombre: {matches[0].name}.",
+    )
+
+
+def delete_check(db: Session, realm: Realm, property_id: int) -> DeleteCheckOut:
+    property_ = get_property(db, realm, property_id)
+    tenant_assignments = (
+        db.scalar(
+            select(func.count())
+            .select_from(TenantProperty)
+            .where(TenantProperty.property_id == property_.id)
+        )
+        or 0
+    )
+    current_day = _realm_today(realm)
+    active_tenants = (
+        db.scalar(
+            select(func.count(func.distinct(Tenant.id)))
+            .select_from(TenantProperty)
+            .join(Tenant, Tenant.id == TenantProperty.tenant_id)
+            .where(
+                TenantProperty.property_id == property_.id,
+                *_active_occupancy_filters(realm, current_day),
+            )
+        )
+        or 0
+    )
+    blocked = tenant_assignments > 0
+    return DeleteCheckOut(
+        resource="property",
+        id=property_.id,
+        name=property_.name,
+        blocked=blocked,
+        reason="La propiedad está asignada a un inquilino." if blocked else None,
+        counts={
+            "tenant_assignments": tenant_assignments,
+            "active_tenants": active_tenants,
+        },
+    )
+
+
 def _conditions(
     realm: Realm,
     *,
@@ -209,7 +274,12 @@ def create_property(
     db.add(property_)
     try:
         db.flush()
-        body = to_property_out(property_).model_dump(mode="json")
+        warning = _duplicate_warning(db, realm, property_.name, exclude_id=property_.id)
+        body = (
+            to_property_out(property_)
+            .model_copy(update={"duplicate_warning": warning})
+            .model_dump(mode="json")
+        )
         if idempotency_request is not None:
             idempotency.record(
                 db,
@@ -251,10 +321,11 @@ def update_property(
     else:
         db.flush()
     occupied = occupied_property_ids(db, realm, [property_.id])
+    warning = _duplicate_warning(db, realm, property_.name, exclude_id=property_.id)
     return to_property_out(
         property_,
         status="occupied" if property_.id in occupied else "vacant",
-    )
+    ).model_copy(update={"duplicate_warning": warning})
 
 
 def delete_property(

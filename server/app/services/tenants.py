@@ -13,9 +13,11 @@ from app.core.errors import (
     NotFoundError,
     UnprocessableEntityError,
 )
+from app.models.document import Document
 from app.models.lease import Lease, LeaseTimeRange
 from app.models.property import Property
 from app.models.realm import Realm
+from app.models.rent import Rent, RentPayment
 from app.models.tenant import (
     PaymentType,
     SecurityDepositEntry,
@@ -26,6 +28,7 @@ from app.models.tenant import (
 )
 from app.schemas.common import Page
 from app.schemas.decimals import decimal_to_string
+from app.schemas.safety import DeleteCheckOut, DuplicateMatchOut, DuplicateWarningOut
 from app.schemas.tenant import (
     ExpenseOut,
     ReleasedPropertyOut,
@@ -215,6 +218,113 @@ def get_tenant(db: Session, realm: Realm, tenant_id: int) -> Tenant:
     if tenant is None or tenant.realm_id != realm.id:
         raise NotFoundError("Inquilino no encontrado.")
     return tenant
+
+
+def _duplicate_warning(
+    db: Session,
+    realm: Realm,
+    *,
+    name: str,
+    tax_id: str | None,
+    exclude_id: int | None = None,
+) -> DuplicateWarningOut | None:
+    conditions: list[Any] = [Tenant.realm_id == realm.id, Tenant.termination_date.is_(None)]
+    if exclude_id is not None:
+        conditions.append(Tenant.id != exclude_id)
+    matching_fields: list[Any] = [func.lower(Tenant.name) == name.strip().lower()]
+    clean_tax_id = (tax_id or "").strip()
+    if clean_tax_id:
+        matching_fields.append(func.lower(Tenant.tax_id) == clean_tax_id.lower())
+    matches = db.scalars(
+        select(Tenant).where(*conditions, or_(*matching_fields)).order_by(Tenant.id).limit(10)
+    ).all()
+    if not matches:
+        return None
+    fields: list[str] = []
+    if any(match.name.strip().lower() == name.strip().lower() for match in matches):
+        fields.append("name")
+    if clean_tax_id and any(
+        (match.tax_id or "").strip().lower() == clean_tax_id.lower() for match in matches
+    ):
+        fields.append("tax_id")
+    detail = "nombre" if fields == ["name"] else "nombre o documento"
+    return DuplicateWarningOut(
+        fields=fields,
+        matches=[
+            DuplicateMatchOut(id=match.id, name=match.name, tax_id=match.tax_id)
+            for match in matches
+        ],
+        message=f"Ya existe un inquilino activo con el mismo {detail}: {matches[0].name}.",
+    )
+
+
+def delete_check(db: Session, realm: Realm, tenant_id: int) -> DeleteCheckOut:
+    tenant = get_tenant(db, realm, tenant_id)
+    rents = (
+        db.scalar(select(func.count()).select_from(Rent).where(Rent.tenant_id == tenant.id)) or 0
+    )
+    rent_payments = (
+        db.scalar(
+            select(func.count())
+            .select_from(RentPayment)
+            .join(Rent, Rent.id == RentPayment.rent_id)
+            .where(Rent.tenant_id == tenant.id)
+        )
+        or 0
+    )
+    deposit_entries = (
+        db.scalar(
+            select(func.count())
+            .select_from(SecurityDepositEntry)
+            .where(SecurityDepositEntry.tenant_id == tenant.id)
+        )
+        or 0
+    )
+    documents = (
+        db.scalar(
+            select(func.count())
+            .select_from(Document)
+            .where(Document.tenant_id == tenant.id, Document.deleted_at.is_(None))
+        )
+        or 0
+    )
+    contacts = (
+        db.scalar(
+            select(func.count())
+            .select_from(TenantContact)
+            .where(TenantContact.tenant_id == tenant.id)
+        )
+        or 0
+    )
+    property_assignments = (
+        db.scalar(
+            select(func.count())
+            .select_from(TenantProperty)
+            .where(TenantProperty.tenant_id == tenant.id)
+        )
+        or 0
+    )
+    blocked = deposit_entries > 0 or rent_payments > 0
+    reason = None
+    if deposit_entries > 0:
+        reason = "El inquilino tiene movimientos de depósito registrados."
+    elif rent_payments > 0:
+        reason = "El inquilino tiene pagos de alquiler registrados."
+    return DeleteCheckOut(
+        resource="tenant",
+        id=tenant.id,
+        name=tenant.name,
+        blocked=blocked,
+        reason=reason,
+        counts={
+            "rents": rents,
+            "rent_payments": rent_payments,
+            "deposit_entries": deposit_entries,
+            "documents": documents,
+            "contacts": contacts,
+            "property_assignments": property_assignments,
+        },
+    )
 
 
 def _get_tenant_for_update(db: Session, realm: Realm, tenant_id: int) -> Tenant:
@@ -423,7 +533,18 @@ def create_tenant(
             lease=lease,
             tenant_properties=created_properties,
         )
-        body = to_tenant_out(db, tenant).model_dump(mode="json")
+        warning = _duplicate_warning(
+            db,
+            realm,
+            name=tenant.name,
+            tax_id=tenant.tax_id,
+            exclude_id=tenant.id,
+        )
+        body = (
+            to_tenant_out(db, tenant)
+            .model_copy(update={"duplicate_warning": warning})
+            .model_dump(mode="json")
+        )
         if idempotency_request is not None:
             idempotency.record(
                 db,
@@ -539,7 +660,14 @@ def update_tenant(
         db.commit()
         db.refresh(tenant)
         result = to_tenant_out(db, tenant)
-    return result
+    warning = _duplicate_warning(
+        db,
+        realm,
+        name=result.name,
+        tax_id=result.tax_id,
+        exclude_id=tenant.id,
+    )
+    return result.model_copy(update={"duplicate_warning": warning})
 
 
 def delete_tenant(

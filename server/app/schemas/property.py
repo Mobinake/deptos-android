@@ -14,6 +14,7 @@ from pydantic import (
 from app.models.property import PropertyKind
 from app.schemas.common import TimestampedOut
 from app.schemas.decimals import as_decimal, decimal_to_string
+from app.schemas.safety import DuplicateWarningOut
 
 MAX_SURFACE = Decimal("99999999.99")
 MAX_PRICE = Decimal("999999999999.99")
@@ -88,6 +89,7 @@ class PropertyOut(TimestampedOut):
     country: str | None
     price: Decimal | None
     status: Literal["occupied", "vacant"] = "vacant"
+    duplicate_warning: DuplicateWarningOut | None = None
 
     @field_serializer("surface", "price")
     def _serialize_decimal(self, value: Decimal | None) -> str | None:

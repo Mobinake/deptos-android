@@ -8,6 +8,7 @@ from app.api.deps import AuthContext, DbSession, IdempotencyKeyHeader, require_p
 from app.core.errors import BadRequestError
 from app.core.rbac import Permission
 from app.schemas.common import Page
+from app.schemas.safety import DeleteCheckOut
 from app.schemas.tenant import (
     SecurityDepositCreateIn,
     SecurityDepositOut,
@@ -76,6 +77,11 @@ def get_tenant(tenant_id: int, context: TenantViewer, db: DbSession) -> TenantOu
         db,
         tenant_service.get_tenant(db, context.realm, tenant_id),
     )
+
+
+@router.get("/{tenant_id}/delete-check", response_model=DeleteCheckOut)
+def tenant_delete_check(tenant_id: int, context: TenantViewer, db: DbSession) -> DeleteCheckOut:
+    return tenant_service.delete_check(db, context.realm, tenant_id)
 
 
 @router.patch("/{tenant_id}", response_model=TenantOut)

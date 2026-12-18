@@ -16,6 +16,7 @@ from app.models.tenant import PaymentType, SecurityDepositKind
 from app.schemas.common import TimestampedOut, utc_isoformat
 from app.schemas.decimals import as_decimal, decimal_to_string
 from app.schemas.property import MAX_PRICE
+from app.schemas.safety import DuplicateWarningOut
 from app.schemas.validators import clean_email
 
 MAX_VAT_RATIO = Decimal("9999.99")
@@ -273,6 +274,7 @@ class TenantOut(TimestampedOut):
     properties: list[TenantPropertyOut]
     deposits: list[SecurityDepositOut]
     deposit_balance: str
+    duplicate_warning: DuplicateWarningOut | None = None
 
     @field_serializer(
         "capital",

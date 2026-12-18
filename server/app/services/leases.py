@@ -11,6 +11,7 @@ from app.models.realm import Realm
 from app.models.tenant import Tenant
 from app.schemas.common import Page
 from app.schemas.lease import LeaseCreateIn, LeaseOut, LeasePatchIn
+from app.schemas.safety import DeleteCheckOut
 from app.services import idempotency
 from app.services.querying import lock_realm, overlap_cutoff
 from app.services.tombstones import record_tombstone
@@ -25,6 +26,37 @@ def get_lease(db: Session, realm: Realm, lease_id: int) -> Lease:
     if lease is None or lease.realm_id != realm.id:
         raise NotFoundError("Plantilla de contrato no encontrada.")
     return lease
+
+
+def delete_check(db: Session, realm: Realm, lease_id: int) -> DeleteCheckOut:
+    lease = get_lease(db, realm, lease_id)
+    tenants_total = (
+        db.scalar(
+            select(func.count()).select_from(Tenant).where(Tenant.lease_id == lease.id)
+        )
+        or 0
+    )
+    active_tenants = (
+        db.scalar(
+            select(func.count())
+            .select_from(Tenant)
+            .where(Tenant.lease_id == lease.id, Tenant.termination_date.is_(None))
+        )
+        or 0
+    )
+    blocked = tenants_total > 0
+    return DeleteCheckOut(
+        resource="lease",
+        id=lease.id,
+        name=lease.name,
+        blocked=blocked,
+        reason="La plantilla de contrato está asignada a un inquilino." if blocked else None,
+        counts={
+            "tenants_total": tenants_total,
+            "active_tenants": active_tenants,
+            "terminated_tenants": tenants_total - active_tenants,
+        },
+    )
 
 
 def _conditions(

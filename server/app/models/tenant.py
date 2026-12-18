@@ -53,6 +53,7 @@ class Tenant(Base, TimestampMixin):
     reference: Mapped[str | None] = mapped_column(String(60), nullable=True)
     lease_id: Mapped[int] = mapped_column(
         ForeignKey("leases.id", ondelete="RESTRICT"),
+        index=True,
         nullable=False,
     )
     name: Mapped[str] = mapped_column(String(180), nullable=False)

@@ -8,6 +8,7 @@ from app.api.deps import AuthContext, DbSession, IdempotencyKeyHeader, require_p
 from app.core.rbac import Permission
 from app.schemas.common import Page
 from app.schemas.lease import LeaseCreateIn, LeaseOut, LeasePatchIn
+from app.schemas.safety import DeleteCheckOut
 from app.services import idempotency
 from app.services import leases as lease_service
 
@@ -62,6 +63,11 @@ def create_lease(
 @router.get("/{lease_id}", response_model=LeaseOut)
 def get_lease(lease_id: int, context: LeaseViewer, db: DbSession) -> LeaseOut:
     return lease_service.to_lease_out(lease_service.get_lease(db, context.realm, lease_id))
+
+
+@router.get("/{lease_id}/delete-check", response_model=DeleteCheckOut)
+def lease_delete_check(lease_id: int, context: LeaseViewer, db: DbSession) -> DeleteCheckOut:
+    return lease_service.delete_check(db, context.realm, lease_id)
 
 
 @router.patch("/{lease_id}", response_model=LeaseOut)
