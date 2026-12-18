@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -22,6 +23,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -253,19 +257,21 @@ private fun InvoiceSeriesForm(
 }
 
 @Composable
-private fun InvoiceSeriesCard(
+internal fun InvoiceSeriesCard(
     series: ReceiptSeries,
     enabled: Boolean,
     onToggle: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    var confirmDelete by rememberSaveable(series.id) { mutableStateOf(false) }
+    val displayName = series.name?.takeIf { it.isNotBlank() } ?: series.prefix
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
-                text = series.name?.takeIf { it.isNotBlank() } ?: series.prefix,
+                text = displayName,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -308,7 +314,7 @@ private fun InvoiceSeriesCard(
                     )
                 }
                 TextButton(
-                    onClick = onDelete,
+                    onClick = { confirmDelete = true },
                     enabled = enabled,
                 ) {
                     Text(
@@ -318,5 +324,25 @@ private fun InvoiceSeriesCard(
                 }
             }
         }
+    }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text(stringResource(R.string.invoice_series_delete)) },
+            text = { Text(stringResource(R.string.invoice_series_delete_confirm, displayName)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    onDelete()
+                }) {
+                    Text(stringResource(R.string.documents_delete_confirm_button))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) {
+                    Text(stringResource(R.string.documents_dismiss))
+                }
+            },
+        )
     }
 }

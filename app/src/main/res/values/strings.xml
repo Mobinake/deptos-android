@@ -880,6 +880,7 @@
     <string name="payment_methods_activate">Activar</string>
     <string name="payment_methods_deactivate">Desactivar</string>
     <string name="payment_methods_delete">Eliminar</string>
+    <string name="payment_methods_delete_confirm">¿Eliminar el método de pago \"%1$s\"?</string>
     <string name="payment_methods_name_required">Ingresá un nombre.</string>
     <string name="payment_methods_created">Método creado.</string>
     <string name="payment_methods_updated">Método actualizado.</string>
@@ -901,6 +902,7 @@
     <string name="invoice_series_activate">Activar</string>
     <string name="invoice_series_deactivate">Desactivar</string>
     <string name="invoice_series_delete">Eliminar</string>
+    <string name="invoice_series_delete_confirm">¿Eliminar la serie \"%1$s\"?</string>
     <string name="invoice_series_prefix_required">Ingresá un prefijo.</string>
     <string name="invoice_series_initial_error">Número inicial inválido.</string>
     <string name="invoice_series_dates_error">Fechas inválidas (AAAA-MM-DD).</string>
