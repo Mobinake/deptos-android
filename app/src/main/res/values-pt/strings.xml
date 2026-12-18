@@ -271,6 +271,7 @@
     <string name="tenant_property_add">Adicionar imóvel</string>
     <string name="tenant_property_remove">Remover</string>
     <string name="tenant_property_select">Imóvel</string>
+    <string name="tenant_property_filter_search">Filtrar imóveis</string>
     <string name="tenant_property_unavailable">Ainda não há imóveis cadastrados.</string>
     <string name="tenant_property_rent">Aluguel</string>
     <string name="tenant_property_entry_date">Data de entrada</string>

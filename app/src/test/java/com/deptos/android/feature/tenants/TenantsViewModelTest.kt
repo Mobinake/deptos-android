@@ -9,10 +9,12 @@ import com.deptos.android.domain.model.DeleteCheck
 import com.deptos.android.domain.model.DuplicateMatch
 import com.deptos.android.domain.model.DuplicateWarning
 import com.deptos.android.domain.model.PaymentType
+import com.deptos.android.domain.model.PropertyKind
 import com.deptos.android.domain.model.SecurityDeposit
 import com.deptos.android.domain.model.SecurityDepositDraft
 import com.deptos.android.domain.model.SecurityDepositKind
 import com.deptos.android.domain.model.SyncStatus
+import com.deptos.android.domain.model.TenantProperty
 import com.deptos.android.domain.model.TenantStatus
 import com.deptos.android.testing.FakeAuthGateway
 import com.deptos.android.testing.FakeDocumentRepository
@@ -68,10 +70,13 @@ class TenantsViewModelTest {
         gateway: FakeAuthGateway? = null,
         networkMonitor: FakeNetworkMonitor = FakeNetworkMonitor(true),
         realmRepository: FakeRealmRepository = FakeRealmRepository(),
+        propertyRepository: FakePropertyRepository = FakePropertyRepository(
+            listOf(sampleProperty(serverId = 5, name = "Depto Centro")),
+        ),
     ) = TenantsViewModel(
         repository = repository,
         leaseRepository = FakeLeaseRepository(listOf(sampleLease(serverId = 3, name = "Mensual"))),
-        propertyRepository = FakePropertyRepository(listOf(sampleProperty(serverId = 5, name = "Depto Centro"))),
+        propertyRepository = propertyRepository,
         realmRepository = realmRepository,
         pdfRepository = FakePdfRepository(),
         emailRepository = FakeEmailRepository(),
@@ -883,5 +888,75 @@ class TenantsViewModelTest {
         assertNull(viewModel.uiState.value.duplicateWarning)
         assertFalse(viewModel.uiState.value.formVisible)
         assertTrue(viewModel.uiState.value.saved)
+    }
+
+    @Test
+    fun openCreateForm_initializesPrimaryContactRow() {
+        val viewModel = viewModel(FakeTenantRepository())
+
+        viewModel.openCreateForm()
+
+        val state = viewModel.uiState.value
+        assertTrue(state.formVisible)
+        assertNull(state.editingLocalId)
+        assertEquals(listOf(TenantContactForm()), state.form.contacts)
+    }
+
+    @Test
+    fun onBuildingFilterChange_filtersTenantsByAssignedPropertyBuildingAndClearResets() {
+        val buildingA = sampleProperty(
+            localId = "b-1",
+            serverId = 1,
+            name = "Torre A",
+            type = PropertyKind.BUILDING,
+        )
+        val buildingB = sampleProperty(
+            localId = "b-2",
+            serverId = 2,
+            name = "Torre B",
+            type = PropertyKind.BUILDING,
+        )
+        val unitA = sampleProperty(
+            localId = "u-10",
+            serverId = 10,
+            name = "1A",
+            type = PropertyKind.APARTMENT,
+        ).copy(parentId = 1, floor = "1")
+        val unitB = sampleProperty(
+            localId = "u-20",
+            serverId = 20,
+            name = "2B",
+            type = PropertyKind.APARTMENT,
+        ).copy(parentId = 2, floor = "2")
+        val tenantA = sampleTenant(localId = "t-1", serverId = 101, name = "Ana")
+            .copy(properties = listOf(TenantProperty(propertyId = 10, rent = "1000")))
+        val tenantB = sampleTenant(localId = "t-2", serverId = 102, name = "Beto")
+            .copy(properties = listOf(TenantProperty(propertyId = 20, rent = "1200")))
+        val tenantNone = sampleTenant(localId = "t-3", serverId = 103, name = "Cora")
+            .copy(properties = emptyList())
+
+        val viewModel = viewModel(
+            repository = FakeTenantRepository(listOf(tenantA, tenantB, tenantNone)),
+            propertyRepository = FakePropertyRepository(listOf(buildingA, buildingB, unitA, unitB)),
+        )
+
+        assertEquals(listOf(buildingA, buildingB), viewModel.uiState.value.buildings)
+        assertEquals(3, viewModel.uiState.value.tenants.size)
+        assertFalse(viewModel.uiState.value.hasActiveFilters)
+
+        viewModel.onBuildingFilterChange(1)
+
+        assertEquals(1, viewModel.uiState.value.buildingFilterId)
+        assertTrue(viewModel.uiState.value.hasActiveFilters)
+        assertEquals(listOf("t-1"), viewModel.uiState.value.tenants.map { it.localId })
+
+        viewModel.onBuildingFilterChange(2)
+        assertEquals(listOf("t-2"), viewModel.uiState.value.tenants.map { it.localId })
+
+        viewModel.clearFilters()
+
+        assertNull(viewModel.uiState.value.buildingFilterId)
+        assertFalse(viewModel.uiState.value.hasActiveFilters)
+        assertEquals(3, viewModel.uiState.value.tenants.size)
     }
 }

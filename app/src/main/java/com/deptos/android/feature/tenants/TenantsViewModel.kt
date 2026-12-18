@@ -21,6 +21,7 @@ import com.deptos.android.domain.model.PaymentMethod
 import com.deptos.android.domain.model.PaymentType
 import com.deptos.android.domain.model.Permissions
 import com.deptos.android.domain.model.Property
+import com.deptos.android.domain.model.PropertyKind
 import com.deptos.android.domain.model.SecurityDepositDraft
 import com.deptos.android.domain.model.Template
 import com.deptos.android.domain.model.Tenant
@@ -81,11 +82,13 @@ data class TenantsUiState(
     val tenants: List<Tenant> = emptyList(),
     val query: String = "",
     val statusFilter: TenantStatus? = null,
+    val buildingFilterId: Int? = null,
     val sortOrder: TenantSortOrder = TenantSortOrder.NAME_ASC,
     val hasAnyData: Boolean = false,
     val canWrite: Boolean = false,
     val leases: List<Lease> = emptyList(),
     val properties: List<Property> = emptyList(),
+    val buildings: List<Property> = emptyList(),
     val formVisible: Boolean = false,
     val editingLocalId: String? = null,
     val form: TenantForm = TenantForm(),
@@ -146,7 +149,8 @@ data class TenantsUiState(
     val deleteCheckVisible: Boolean = false,
     val duplicateWarning: DuplicateWarning? = null,
 ) {
-    val hasActiveFilters: Boolean get() = query.isNotBlank() || statusFilter != null
+    val hasActiveFilters: Boolean
+        get() = query.isNotBlank() || statusFilter != null || buildingFilterId != null
 
     val renewPreview: TenantRenewPreview?
         get() {
@@ -226,6 +230,7 @@ class TenantsViewModel @Inject constructor(
         TenantsUiState(
             query = savedStateHandle[QUERY_KEY] ?: "",
             statusFilter = savedStateHandle.get<String>(STATUS_KEY)?.let(TenantStatus::fromWire),
+            buildingFilterId = savedStateHandle[BUILDING_FILTER_KEY],
             sortOrder = TenantSortOrder.fromName(savedStateHandle[SORT_KEY]),
             canWrite = canWrite(auth.state.value),
             canWriteDocuments = canWriteDocuments(auth.state.value),
@@ -272,7 +277,19 @@ class TenantsViewModel @Inject constructor(
         }
         viewModelScope.launch {
             propertyRepository.observeProperties().collect { properties ->
-                _uiState.update { it.copy(properties = properties) }
+                val buildings = properties.filter { it.type == PropertyKind.BUILDING && it.serverId != null }
+                _uiState.update { state ->
+                    state.copy(
+                        properties = properties,
+                        buildings = buildings,
+                        tenants = applyFiltersAndSort(
+                            tenants = latestTenants,
+                            properties = properties,
+                            buildingFilterId = state.buildingFilterId,
+                            order = state.sortOrder,
+                        ),
+                    )
+                }
             }
         }
         viewModelScope.launch {
@@ -319,12 +336,32 @@ class TenantsViewModel @Inject constructor(
         observeList()
     }
 
+    fun onBuildingFilterChange(buildingServerId: Int?) {
+        savedStateHandle[BUILDING_FILTER_KEY] = buildingServerId
+        _uiState.update { state ->
+            state.copy(
+                buildingFilterId = buildingServerId,
+                tenants = applyFiltersAndSort(
+                    tenants = latestTenants,
+                    properties = state.properties,
+                    buildingFilterId = buildingServerId,
+                    order = state.sortOrder,
+                ),
+            )
+        }
+    }
+
     fun onSortOrderChange(order: TenantSortOrder) {
         savedStateHandle[SORT_KEY] = order.name
         _uiState.update { state ->
             state.copy(
                 sortOrder = order,
-                tenants = sortTenants(latestTenants, order),
+                tenants = applyFiltersAndSort(
+                    tenants = latestTenants,
+                    properties = state.properties,
+                    buildingFilterId = state.buildingFilterId,
+                    order = order,
+                ),
             )
         }
     }
@@ -332,7 +369,8 @@ class TenantsViewModel @Inject constructor(
     fun clearFilters() {
         savedStateHandle[QUERY_KEY] = ""
         savedStateHandle[STATUS_KEY] = null
-        _uiState.update { it.copy(query = "", statusFilter = null) }
+        savedStateHandle[BUILDING_FILTER_KEY] = null
+        _uiState.update { it.copy(query = "", statusFilter = null, buildingFilterId = null) }
         observeList()
     }
 
@@ -340,7 +378,7 @@ class TenantsViewModel @Inject constructor(
         val current = _uiState.value
         if (!current.canWrite || current.saving || current.deleting) return
         clearDepositAttempt()
-        val form = TenantForm()
+        val form = TenantForm(contacts = listOf(TenantContactForm()))
         savedStateHandle[FORM_KEY] = json.encodeToString(form)
         savedStateHandle[FORM_VISIBLE_KEY] = true
         savedStateHandle[EDITING_KEY] = null
@@ -930,7 +968,12 @@ class TenantsViewModel @Inject constructor(
                 latestTenants = tenants
                 _uiState.update { current ->
                     current.copy(
-                        tenants = sortTenants(tenants, current.sortOrder),
+                        tenants = applyFiltersAndSort(
+                            tenants = tenants,
+                            properties = current.properties,
+                            buildingFilterId = current.buildingFilterId,
+                            order = current.sortOrder,
+                        ),
                         loading = false,
                     )
                 }
@@ -945,6 +988,27 @@ class TenantsViewModel @Inject constructor(
                 _uiState.update { it.copy(hasAnyData = tenants.isNotEmpty()) }
             }
         }
+    }
+
+    private fun applyFiltersAndSort(
+        tenants: List<Tenant>,
+        properties: List<Property>,
+        buildingFilterId: Int?,
+        order: TenantSortOrder,
+    ): List<Tenant> {
+        val filtered = if (buildingFilterId == null) {
+            tenants
+        } else {
+            val matchingPropertyIds = properties
+                .asSequence()
+                .filter { it.parentId == buildingFilterId || it.serverId == buildingFilterId }
+                .mapNotNull { it.serverId }
+                .toSet()
+            tenants.filter { tenant ->
+                tenant.properties.any { it.propertyId in matchingPropertyIds }
+            }
+        }
+        return sortTenants(filtered, order)
     }
 
     private fun sortTenants(tenants: List<Tenant>, order: TenantSortOrder): List<Tenant> = when (order) {
@@ -1188,6 +1252,7 @@ class TenantsViewModel @Inject constructor(
     private companion object {
         const val QUERY_KEY = "tenants_query"
         const val STATUS_KEY = "tenants_status"
+        const val BUILDING_FILTER_KEY = "tenants_building_filter"
         const val SORT_KEY = "tenants_sort"
         const val FORM_KEY = "tenant_form"
         const val FORM_VISIBLE_KEY = "tenant_form_visible"

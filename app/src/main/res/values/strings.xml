@@ -285,6 +285,7 @@
     <string name="tenant_property_add">Agregar propiedad</string>
     <string name="tenant_property_remove">Quitar</string>
     <string name="tenant_property_select">Propiedad</string>
+    <string name="tenant_property_filter_search">Filtrar propiedades</string>
     <string name="tenant_property_unavailable">Todavía no hay propiedades cargadas.</string>
     <string name="tenant_property_rent">Renta</string>
     <string name="tenant_property_entry_date">Fecha de ingreso</string>
