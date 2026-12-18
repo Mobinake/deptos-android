@@ -825,4 +825,7 @@
     <string name="reminders_open_whatsapp">Abrir WhatsApp</string>
     <string name="reminders_no_phone">Este inquilino não tem um telefone válido cadastrado.</string>
     <string name="reminders_open_tenant">Ver ficha do inquilino</string>
+    <string name="section_document_identity">Identidade em documentos</string>
+    <string name="org_logo_url">URL do logotipo</string>
+    <string name="org_document_footer">Rodapé do documento</string>
 </resources>

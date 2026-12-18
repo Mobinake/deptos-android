@@ -40,6 +40,8 @@ fun RealmDto.toDomain(): Organization = Organization(
     currencySymbol = currencySymbol,
     locale = locale,
     timezone = timezone,
+    logoUrl = logoUrl,
+    documentFooter = documentFooter,
 )
 
 fun CompanyInfoDto.toDomain(): CompanyInfo = CompanyInfo(
@@ -116,6 +118,8 @@ fun OrganizationPatch.toDto(): RealmUpdateDto = RealmUpdateDto(
     currencySymbol = currencySymbol,
     locale = locale,
     timezone = timezone,
+    logoUrl = logoUrl,
+    documentFooter = documentFooter,
 )
 
 /** Patch completo con los datos editables del formulario de organización. */
@@ -130,4 +134,6 @@ fun Organization.toPatch(): OrganizationPatch = OrganizationPatch(
     currencySymbol = currencySymbol,
     locale = locale,
     timezone = timezone,
+    logoUrl = logoUrl,
+    documentFooter = documentFooter,
 )

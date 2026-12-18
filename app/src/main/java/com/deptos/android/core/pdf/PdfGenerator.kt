@@ -4,9 +4,11 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import androidx.core.content.FileProvider
@@ -16,8 +18,11 @@ import com.deptos.android.domain.model.RentPayment
 import com.deptos.android.domain.model.Tenant
 import com.deptos.android.domain.repository.PdfRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.OutputStream
+import java.net.HttpURLConnection
+import java.net.URI
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
@@ -48,6 +53,30 @@ class AndroidPdfDocumentWriter @Inject constructor() : PdfDocumentWriter {
         }
 
         blocks.forEach { block ->
+            val imageBytes = block.image
+            if (imageBytes != null) {
+                val bitmap = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
+                if (bitmap != null) {
+                    val maxHeight = 96f
+                    val scale = minOf(
+                        contentWidth / bitmap.width,
+                        maxHeight / bitmap.height,
+                        1f,
+                    )
+                    val drawWidth = bitmap.width * scale
+                    val drawHeight = bitmap.height * scale
+                    if (y + drawHeight > pageHeight - margin) startNewPage()
+                    val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                    canvas.drawBitmap(
+                        bitmap,
+                        null,
+                        RectF(margin, y, margin + drawWidth, y + drawHeight),
+                        imagePaint,
+                    )
+                    y += drawHeight + 10f
+                }
+                return@forEach
+            }
             val paint = paintFor(block.style)
             val lines = wrapText(block.text, paint, contentWidth)
             val lineHeight = paint.textSize * lineSpacing
@@ -72,12 +101,14 @@ class AndroidPdfDocumentWriter @Inject constructor() : PdfDocumentWriter {
             PdfStyle.SUBTITLE -> Color.rgb(33, 33, 33)
             PdfStyle.BODY -> Color.rgb(40, 40, 40)
             PdfStyle.MUTED -> Color.rgb(110, 110, 110)
+            PdfStyle.IMAGE -> Color.BLACK
         }
         textSize = when (style) {
             PdfStyle.TITLE -> 20f
             PdfStyle.SUBTITLE -> 13f
             PdfStyle.BODY -> 11f
             PdfStyle.MUTED -> 9.5f
+            PdfStyle.IMAGE -> 11f
         }
         isFakeBoldText = style == PdfStyle.TITLE || style == PdfStyle.SUBTITLE
     }
@@ -122,6 +153,48 @@ class AndroidPdfDocumentWriter @Inject constructor() : PdfDocumentWriter {
     }
 }
 
+interface LogoLoader {
+    fun load(url: String): ByteArray?
+}
+
+class UrlLogoLoader : LogoLoader {
+    override fun load(url: String): ByteArray? {
+        val uri = runCatching { URI(url) }.getOrNull() ?: return null
+        if (uri.scheme != "http" && uri.scheme != "https") return null
+        val connection = runCatching {
+            uri.toURL().openConnection() as HttpURLConnection
+        }.getOrNull() ?: return null
+        return try {
+            connection.connectTimeout = TIMEOUT_MS
+            connection.readTimeout = TIMEOUT_MS
+            connection.instanceFollowRedirects = true
+            if (connection.responseCode !in 200..299) return null
+            connection.inputStream.use { stream ->
+                val buffer = ByteArrayOutputStream()
+                val chunk = ByteArray(8_192)
+                var total = 0
+                while (true) {
+                    val read = stream.read(chunk)
+                    if (read < 0) break
+                    total += read
+                    if (total > MAX_LOGO_BYTES) return null
+                    buffer.write(chunk, 0, read)
+                }
+                buffer.toByteArray().takeIf { it.isNotEmpty() }
+            }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private companion object {
+        const val TIMEOUT_MS = 5_000
+        const val MAX_LOGO_BYTES = 2_000_000
+    }
+}
+
 /**
  * PDFs nativos en `filesDir/pdfs/` y compartidos como `content://` mediante el
  * FileProvider `${applicationId}.fileprovider` (ver `res/xml/file_paths.xml`).
@@ -131,11 +204,17 @@ class PdfGenerator @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val writer: PdfDocumentWriter,
 ) : PdfRepository {
+    internal var logoLoader: LogoLoader = UrlLogoLoader()
+
     override suspend fun rentNotice(
         organization: Organization,
         tenant: Tenant,
         rent: RentDetail,
-    ): Result<File> = generate(PdfKind.RENT_NOTICE, PdfContent.rentNotice(organization, tenant, rent)) {
+    ): Result<File> = generate(
+        PdfKind.RENT_NOTICE,
+        organization.logoUrl,
+        { logo -> PdfContent.rentNotice(organization, tenant, rent, logo) },
+    ) {
         "${PdfKind.RENT_NOTICE.slug}-${tenant.serverId ?: tenant.localId}-${rent.term}.pdf"
     }
 
@@ -146,7 +225,8 @@ class PdfGenerator @Inject constructor(
         payment: RentPayment?,
     ): Result<File> = generate(
         PdfKind.PAYMENT_RECEIPT,
-        PdfContent.paymentReceipt(organization, tenant, rent, payment),
+        organization.logoUrl,
+        { logo -> PdfContent.paymentReceipt(organization, tenant, rent, payment, logo) },
     ) {
         "${PdfKind.PAYMENT_RECEIPT.slug}-${tenant.serverId ?: tenant.localId}-${rent.term}.pdf"
     }
@@ -154,20 +234,30 @@ class PdfGenerator @Inject constructor(
     override suspend fun contractSummary(
         organization: Organization,
         tenant: Tenant,
-    ): Result<File> = generate(PdfKind.CONTRACT_SUMMARY, PdfContent.contractSummary(organization, tenant)) {
+    ): Result<File> = generate(
+        PdfKind.CONTRACT_SUMMARY,
+        organization.logoUrl,
+        { logo -> PdfContent.contractSummary(organization, tenant, logo) },
+    ) {
         "${PdfKind.CONTRACT_SUMMARY.slug}-${tenant.serverId ?: tenant.localId}.pdf"
     }
 
-    private suspend fun generate(kind: PdfKind, blocks: List<PdfBlock>, name: () -> String): Result<File> =
+    private suspend fun generate(
+        kind: PdfKind,
+        logoUrl: String?,
+        blocks: (ByteArray?) -> List<PdfBlock>,
+        name: () -> String,
+    ): Result<File> =
         try {
             val target = withContext(Dispatchers.IO) {
+                val renderedBlocks = blocks(loadLogo(logoUrl))
                 val dir = pdfsDir(context)
                 val fileName = safePdfName(name())
                 val file = File(dir, fileName)
                 val temp = File(dir, "$fileName${PdfExportFiles.TEMP_SUFFIX}")
                 try {
                     temp.outputStream().use { output ->
-                        writer.write(output, blocks, PdfExportFiles.PAGE_WIDTH, PdfExportFiles.PAGE_HEIGHT)
+                        writer.write(output, renderedBlocks, PdfExportFiles.PAGE_WIDTH, PdfExportFiles.PAGE_HEIGHT)
                     }
                     if (!temp.renameTo(file)) {
                         temp.copyTo(file, overwrite = true)
@@ -185,6 +275,17 @@ class PdfGenerator @Inject constructor(
         } catch (error: Throwable) {
             Result.failure(error)
         }
+
+    private fun loadLogo(url: String?): ByteArray? {
+        val target = url?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return try {
+            logoLoader.load(target)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            null
+        }
+    }
 
     private fun safePdfName(raw: String): String {
         val cleaned = raw.filter { it.isLetterOrDigit() || it == '.' || it == '_' || it == '-' }

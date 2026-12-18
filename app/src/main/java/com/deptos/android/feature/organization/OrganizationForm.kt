@@ -38,6 +38,8 @@ data class OrganizationForm(
     val currencySymbol: String = Organization.DEFAULT_CURRENCY_SYMBOL,
     val locale: String = Organization.DEFAULT_LOCALE,
     val timezone: String = Organization.DEFAULT_TIMEZONE,
+    val logoUrl: String = "",
+    val documentFooter: String = "",
 )
 
 fun Organization.toForm(): OrganizationForm = OrganizationForm(
@@ -69,6 +71,8 @@ fun Organization.toForm(): OrganizationForm = OrganizationForm(
     currencySymbol = currencySymbol,
     locale = locale,
     timezone = timezone,
+    logoUrl = logoUrl.orEmpty(),
+    documentFooter = documentFooter.orEmpty(),
 )
 
 fun OrganizationForm.toPatch(): OrganizationPatch {
@@ -114,5 +118,7 @@ fun OrganizationForm.toPatch(): OrganizationPatch {
         currencySymbol = currencySymbol.trim(),
         locale = locale.trim(),
         timezone = timezone.trim(),
+        logoUrl = logoUrl.trim().ifEmpty { null },
+        documentFooter = documentFooter.trim().ifEmpty { null },
     )
 }
