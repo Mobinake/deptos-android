@@ -561,3 +561,46 @@ fun duplicateWarningJson(
     matchesJson: String = "[{\"id\":2,\"name\":\"Casa 1\",\"tax_id\":null}]",
     message: String = "Ya existe una propiedad con el mismo nombre: Casa 1.",
 ): String = """{"fields":$fieldsJson,"matches":$matchesJson,"message":"$message"}"""
+
+fun whatsappReminderItemJson(
+    tenantId: Int = 1,
+    tenantName: String = "Ana Pérez",
+    tenantUrl: String = "/api/v1/tenants/$tenantId",
+    phone: String? = "+595981123456",
+    phoneValid: Boolean = true,
+    waUrl: String? = "https://wa.me/595981123456?text=Hola%20Ana",
+    totalDebt: String = "1500000.00",
+    unpaidRentsJson: String = "",
+    contractJson: String? =
+        """{"end_date":"2027-01-15","days_remaining":28}""",
+    documentsJson: String = "",
+    message: String = "Hola Ana, tenés pendientes de pago.",
+): String {
+    val phoneJson = if (phone == null) "null" else "\"$phone\""
+    val waJson = if (waUrl == null) "null" else "\"$waUrl\""
+    val contractValue = contractJson ?: "null"
+    return """
+    {
+      "tenant_id": $tenantId,
+      "tenant_name": "$tenantName",
+      "tenant_url": "$tenantUrl",
+      "phone": $phoneJson,
+      "phone_valid": $phoneValid,
+      "wa_url": $waJson,
+      "total_debt": "$totalDebt",
+      "unpaid_rents": [$unpaidRentsJson],
+      "contract": $contractValue,
+      "documents": [$documentsJson],
+      "message": "$message"
+    }
+    """.trimIndent()
+}
+
+fun whatsappRemindersJson(
+    unpaidDays: Int = 0,
+    contractDays: Int = 30,
+    documentDays: Int = 30,
+    generatedAt: String = "2026-12-18T14:00:00Z",
+    itemsJson: String = "",
+): String = """{"thresholds":{"unpaid_days":$unpaidDays,"contract_days":$contractDays,"document_days":$documentDays},""" +
+    """"generated_at":"$generatedAt","items":[$itemsJson]}"""

@@ -49,6 +49,7 @@ fun DashboardScreen(
     onOpenTenant: (String?) -> Unit,
     onOpenHelpStep: (HelpStep) -> Unit = {},
     onOpenActivity: () -> Unit,
+    onOpenReminders: (() -> Unit)? = null,
     viewModel: DashboardViewModel = hiltViewModel(),
     helpViewModel: HelpViewModel = hiltViewModel(),
 ) {
@@ -115,6 +116,14 @@ fun DashboardScreen(
                         if (state.refreshing) R.string.dashboard_refreshing else R.string.dashboard_refresh,
                     ),
                 )
+            }
+        }
+        if (onOpenReminders != null) {
+            OutlinedButton(
+                onClick = onOpenReminders,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(stringResource(R.string.reminders_open))
             }
         }
         if (state.pendingOps > 0) {
