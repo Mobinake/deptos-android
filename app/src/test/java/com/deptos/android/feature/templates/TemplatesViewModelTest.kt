@@ -101,12 +101,17 @@ class TemplatesViewModelTest {
 
         vm.onFormChange(TemplateForm(name = "   ", kind = TemplateKind.TEXT, text = "Contenido"))
         vm.submit()
+        assertTrue(vm.uiState.value.nameError)
+        assertFalse(vm.uiState.value.textError)
         assertTrue(vm.uiState.value.error is ApiFailure.Validation)
         assertTrue((vm.uiState.value.error as ApiFailure.Validation).detail.orEmpty().contains("nombre"))
         assertTrue(repository.created.isEmpty())
 
         vm.onFormChange(TemplateForm(name = "Contrato", kind = TemplateKind.TEXT, text = "   "))
+        assertFalse(vm.uiState.value.nameError)
         vm.submit()
+        assertFalse(vm.uiState.value.nameError)
+        assertTrue(vm.uiState.value.textError)
         assertTrue(vm.uiState.value.error is ApiFailure.Validation)
         assertTrue((vm.uiState.value.error as ApiFailure.Validation).detail.orEmpty().contains("texto"))
         assertTrue(repository.created.isEmpty())

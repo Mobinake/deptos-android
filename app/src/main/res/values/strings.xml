@@ -699,6 +699,8 @@
     <string name="templates_edit_title">Editar plantilla de mensaje</string>
     <string name="templates_description">Descripción</string>
     <string name="templates_text">Texto del mensaje</string>
+    <string name="templates_error_name">Ingresá un nombre para la plantilla.</string>
+    <string name="templates_error_text">Ingresá el texto de la plantilla.</string>
 
     <string name="emails_title">Historial de correos</string>
     <string name="emails_title_tenant">Correos de %1$s</string>

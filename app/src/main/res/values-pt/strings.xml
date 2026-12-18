@@ -672,6 +672,8 @@
     <string name="templates_edit_title">Editar modelo de mensagem</string>
     <string name="templates_description">Descrição</string>
     <string name="templates_text">Texto da mensagem</string>
+    <string name="templates_error_name">Informe um nome para o modelo.</string>
+    <string name="templates_error_text">Informe o texto do modelo.</string>
     <string name="emails_title">Histórico de emails</string>
     <string name="emails_title_tenant">Emails de %1$s</string>
     <string name="emails_empty">Ainda não foram enviados emails.</string>
