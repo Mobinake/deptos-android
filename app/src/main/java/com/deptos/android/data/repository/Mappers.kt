@@ -82,6 +82,7 @@ fun MemberDto.toDomain(): OrganizationMember = OrganizationMember(
     firstname = firstname,
     lastname = lastname,
     role = RealmRole.fromWire(role),
+    isActive = isActive,
 )
 
 fun OrganizationPatch.toDto(): RealmUpdateDto = RealmUpdateDto(

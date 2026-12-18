@@ -5,7 +5,10 @@ import com.deptos.android.data.local.RealmDao
 import com.deptos.android.data.local.RealmEntity
 import com.deptos.android.data.remote.DeptosApi
 import com.deptos.android.data.remote.dto.MemberCreateDto
+import com.deptos.android.data.remote.dto.MemberResetDto
+import com.deptos.android.data.remote.dto.MemberUpdateDto
 import com.deptos.android.data.remote.dto.RealmDto
+import com.deptos.android.domain.model.MemberUpdate
 import com.deptos.android.domain.model.NewMember
 import com.deptos.android.domain.model.Organization
 import com.deptos.android.domain.model.OrganizationMember
@@ -30,8 +33,8 @@ class DefaultRealmRepository @Inject constructor(
     override suspend fun update(patch: OrganizationPatch): Result<Organization> =
         apiCall { cache(api.updateRealm(patch.toDto())) }
 
-    override suspend fun members(): Result<List<OrganizationMember>> =
-        apiCall { api.members().map { it.toDomain() } }
+    override suspend fun members(includeInactive: Boolean): Result<List<OrganizationMember>> =
+        apiCall { api.members(includeInactive.takeIf { it }).map { it.toDomain() } }
 
     override suspend fun addMember(member: NewMember): Result<OrganizationMember> = apiCall {
         api.addMember(
@@ -46,6 +49,27 @@ class DefaultRealmRepository @Inject constructor(
 
     override suspend fun removeMember(userId: Int): Result<Unit> = apiCall {
         api.removeMember(userId)
+    }
+
+    override suspend fun updateMember(userId: Int, update: MemberUpdate): Result<OrganizationMember> = apiCall {
+        api.updateMember(
+            userId,
+            MemberUpdateDto(
+                email = update.email?.trim(),
+                firstname = update.firstname?.trim(),
+                lastname = update.lastname?.trim(),
+            ),
+        ).toDomain()
+    }
+
+    override suspend fun activateMember(userId: Int): Result<OrganizationMember> =
+        apiCall { api.activateMember(userId).toDomain() }
+
+    override suspend fun deactivateMember(userId: Int): Result<OrganizationMember> =
+        apiCall { api.deactivateMember(userId).toDomain() }
+
+    override suspend fun resetMemberPassword(userId: Int, newPass: String): Result<Unit> = apiCall {
+        api.resetMemberPassword(userId, MemberResetDto(newPass))
     }
 
     private suspend fun cache(dto: RealmDto): Organization {

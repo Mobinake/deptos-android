@@ -46,6 +46,7 @@ import com.deptos.android.domain.model.DashboardTodo
 import com.deptos.android.domain.model.Lease
 import com.deptos.android.domain.model.LeaseDraft
 import com.deptos.android.domain.model.LeaseTimeRange
+import com.deptos.android.domain.model.MemberUpdate
 import com.deptos.android.domain.model.NewMember
 import com.deptos.android.domain.model.Organization
 import com.deptos.android.domain.model.OrganizationContact
@@ -392,6 +393,15 @@ class FakeRealmRepository(
     var updatePatches = mutableListOf<OrganizationPatch>()
     var addedMembers = mutableListOf<NewMember>()
     var removedIds = mutableListOf<Int>()
+    var updateMemberResult: Result<OrganizationMember>? = null
+    var activateMemberResult: Result<OrganizationMember>? = null
+    var deactivateMemberResult: Result<OrganizationMember>? = null
+    var resetMemberPassResult: Result<Unit> = Result.success(Unit)
+    val membersIncludeInactiveCalls = mutableListOf<Boolean>()
+    val updatedMembers = mutableListOf<Pair<Int, MemberUpdate>>()
+    val activatedIds = mutableListOf<Int>()
+    val deactivatedIds = mutableListOf<Int>()
+    val resetPassCalls = mutableListOf<Pair<Int, String>>()
 
     override fun observe(): Flow<Organization?> = flow
 
@@ -413,7 +423,11 @@ class FakeRealmRepository(
         return result
     }
 
-    override suspend fun members(): Result<List<OrganizationMember>> = membersResult
+    override suspend fun members(includeInactive: Boolean): Result<List<OrganizationMember>> {
+        membersIncludeInactiveCalls += includeInactive
+        val result = membersResult
+        return if (includeInactive) result else result.map { list -> list.filter { it.isActive } }
+    }
 
     override suspend fun addMember(member: NewMember): Result<OrganizationMember> {
         addedMembers += member
@@ -425,6 +439,38 @@ class FakeRealmRepository(
     override suspend fun removeMember(userId: Int): Result<Unit> {
         removedIds += userId
         return removeMemberResult
+    }
+
+    override suspend fun updateMember(userId: Int, update: MemberUpdate): Result<OrganizationMember> {
+        updatedMembers += userId to update
+        return updateMemberResult ?: Result.success(
+            OrganizationMember(
+                id = userId,
+                email = update.email.orEmpty(),
+                firstname = update.firstname.orEmpty(),
+                lastname = update.lastname.orEmpty(),
+                role = RealmRole.COLLABORATOR,
+            ),
+        )
+    }
+
+    override suspend fun activateMember(userId: Int): Result<OrganizationMember> {
+        activatedIds += userId
+        return activateMemberResult ?: Result.success(
+            OrganizationMember(id = userId, email = TestData.email, role = RealmRole.COLLABORATOR, isActive = true),
+        )
+    }
+
+    override suspend fun deactivateMember(userId: Int): Result<OrganizationMember> {
+        deactivatedIds += userId
+        return deactivateMemberResult ?: Result.success(
+            OrganizationMember(id = userId, email = TestData.email, role = RealmRole.COLLABORATOR, isActive = false),
+        )
+    }
+
+    override suspend fun resetMemberPassword(userId: Int, newPass: String): Result<Unit> {
+        resetPassCalls += userId to newPass
+        return resetMemberPassResult
     }
 }
 

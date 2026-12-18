@@ -77,6 +77,7 @@ data class MemberDto(
     val firstname: String = "",
     val lastname: String = "",
     val role: String = "",
+    @SerialName("is_active") val isActive: Boolean = true,
 )
 
 @Serializable
@@ -85,4 +86,16 @@ data class MemberCreateDto(
     val firstname: String,
     val lastname: String,
     val password: String,
+)
+
+@Serializable
+data class MemberUpdateDto(
+    val email: String? = null,
+    val firstname: String? = null,
+    val lastname: String? = null,
+)
+
+@Serializable
+data class MemberResetDto(
+    @SerialName("password") val newPass: String,
 )

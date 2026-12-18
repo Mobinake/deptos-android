@@ -543,3 +543,21 @@ fun activityTenantJson(
 
 fun dashboardActivityJson(year: Int = 2026, tenantsJson: String = ""): String =
     """{"year":$year,"tenants":[$tenantsJson]}"""
+
+fun memberJson(
+    id: Int = 5,
+    email: String = "colab@deptos.test",
+    firstname: String = "Ana",
+    lastname: String = "Pérez",
+    role: String = "collaborator",
+    isActive: Boolean = true,
+): String = """
+    {
+      "id": $id,
+      "email": "$email",
+      "firstname": "$firstname",
+      "lastname": "$lastname",
+      "role": "$role",
+      "is_active": $isActive
+    }
+""".trimIndent()

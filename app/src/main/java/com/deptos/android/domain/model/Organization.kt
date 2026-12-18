@@ -84,6 +84,7 @@ data class OrganizationMember(
     val firstname: String = "",
     val lastname: String = "",
     val role: RealmRole? = null,
+    val isActive: Boolean = true,
 ) {
     val fullName: String
         get() = listOf(firstname.trim(), lastname.trim()).filter { it.isNotBlank() }.joinToString(" ")
@@ -95,6 +96,12 @@ data class NewMember(
     val firstname: String,
     val lastname: String,
     val password: String,
+)
+
+data class MemberUpdate(
+    val firstname: String? = null,
+    val lastname: String? = null,
+    val email: String? = null,
 )
 
 private fun CompanyInfo.hasData(): Boolean =

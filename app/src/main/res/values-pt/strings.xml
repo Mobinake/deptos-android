@@ -755,4 +755,32 @@
     <string name="error_offline_terminate">Sem conexão com a internet. Conecte-se para encerrar o contrato.</string>
     <string name="error_offline_payment">Sem conexão com a internet. Conecte-se para registrar pagamentos.</string>
     <string name="error_offline_adjustment">Sem conexão com a internet. Conecte-se para editar ajustes.</string>
+
+    <string name="members_show_inactive">Mostrar inativos</string>
+    <string name="members_inactive">Inativo</string>
+    <string name="members_edit">Editar</string>
+    <string name="members_edit_title">Editar colaborador</string>
+    <string name="members_save">Salvar</string>
+    <string name="members_cancel">Cancelar</string>
+    <string name="members_edit_missing">Preencha nome, sobrenome e email.</string>
+    <string name="members_edit_email_invalid">Informe um email válido.</string>
+    <string name="members_updated">Colaborador atualizado.</string>
+    <string name="members_reset_pass">Alterar senha</string>
+    <string name="members_reset_pass_title">Alterar senha</string>
+    <string name="members_reset_pass_new">Nova senha</string>
+    <string name="members_reset_pass_repeat">Repetir nova senha</string>
+    <string name="members_reset_pass_too_short">A senha deve ter pelo menos 8 caracteres.</string>
+    <string name="members_reset_pass_done">Senha atualizada. O colaborador deverá entrar com a nova.</string>
+    <string name="members_deactivate">Desativar</string>
+    <string name="members_reactivate">Reativar</string>
+    <string name="members_deactivate_confirm_title">Desativar colaborador?</string>
+    <string name="members_deactivate_confirm">O acesso de %1$s à organização será suspenso.</string>
+    <string name="members_deactivate_confirm_generic">O acesso deste colaborador à organização será suspenso.</string>
+    <string name="members_deactivate_confirm_button">Desativar</string>
+    <string name="members_activate_confirm_title">Reativar colaborador?</string>
+    <string name="members_activate_confirm">O acesso de %1$s à organização será restaurado.</string>
+    <string name="members_activate_confirm_generic">O acesso deste colaborador à organização será restaurado.</string>
+    <string name="members_activate_confirm_button">Reativar</string>
+    <string name="members_deactivated">Acesso desativado.</string>
+    <string name="members_activated">Acesso reativado.</string>
 </resources>
