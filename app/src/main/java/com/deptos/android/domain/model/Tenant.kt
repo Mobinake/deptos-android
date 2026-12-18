@@ -111,6 +111,7 @@ data class Tenant(
     val syncStatus: SyncStatus = SyncStatus.SYNCED,
     val createdAt: String = "",
     val updatedAt: String = "",
+    val duplicateWarning: DuplicateWarning? = null,
 )
 
 data class TenantContactDraft(

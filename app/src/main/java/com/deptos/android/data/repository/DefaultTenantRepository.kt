@@ -20,6 +20,9 @@ import com.deptos.android.data.remote.dto.SyncPullRequestDto
 import com.deptos.android.data.remote.dto.SyncPullResponseDto
 import com.deptos.android.data.remote.dto.TenantDto
 import com.deptos.android.data.remote.dto.TenantWriteDto
+import com.deptos.android.domain.model.DeleteCheck
+import com.deptos.android.domain.model.DuplicateMatch
+import com.deptos.android.domain.model.DuplicateWarning
 import com.deptos.android.domain.model.SecurityDeposit
 import com.deptos.android.domain.model.SecurityDepositDraft
 import com.deptos.android.domain.model.SecurityDepositKind
@@ -97,7 +100,7 @@ class DefaultTenantRepository @Inject constructor(
                 dao.fullByLocalId(localId)?.toDomain() ?: entity.toDomainBasic()
             }
             syncTrigger.requestSync()
-            created
+            created.copy(duplicateWarning = duplicateWarning(localId, draft))
         }
     }
 
@@ -160,7 +163,7 @@ class DefaultTenantRepository @Inject constructor(
                 dao.fullByLocalId(localId)?.toDomain() ?: changed.toDomainBasic()
             }
             syncTrigger.requestSync()
-            updated
+            updated.copy(duplicateWarning = duplicateWarning(localId, draft))
         }
     }
 
@@ -656,6 +659,41 @@ class DefaultTenantRepository @Inject constructor(
 
     override suspend fun findLocalIdByServerId(serverId: Int): String? =
         dao.byServerId(serverId)?.localId
+
+    override suspend fun deleteCheck(serverId: Int): Result<DeleteCheck> = localCall {
+        api.tenantDeleteCheck(serverId).toDomain()
+    }
+
+    override suspend fun duplicateWarning(localId: String?, draft: TenantDraft): DuplicateWarning? {
+        val name = draft.name.trim()
+        val taxId = draft.taxId.orEmpty().trim()
+        if (name.isEmpty() && taxId.isEmpty()) return null
+        val candidates = dao.all().filter { tenant ->
+            tenant.localId != localId && tenant.terminationDate == null
+        }
+        val byName = if (name.isEmpty()) {
+            emptyList()
+        } else {
+            candidates.filter { it.name.trim().equals(name, ignoreCase = true) }
+        }
+        val byTaxId = if (taxId.isEmpty()) {
+            emptyList()
+        } else {
+            candidates.filter { it.taxId.orEmpty().trim().equals(taxId, ignoreCase = true) }
+        }
+        val matches = (byName + byTaxId).distinctBy { it.localId }.sortedBy { it.serverId ?: Int.MAX_VALUE }
+        if (matches.isEmpty()) return null
+        val fields = buildList {
+            if (byName.isNotEmpty()) add("name")
+            if (byTaxId.isNotEmpty()) add("tax_id")
+        }
+        val detail = if (fields == listOf("name")) "nombre" else "nombre o documento"
+        return DuplicateWarning(
+            fields = fields,
+            matches = matches.map { DuplicateMatch(id = it.serverId ?: 0, name = it.name, taxId = it.taxId) },
+            message = "Ya existe un inquilino activo con el mismo $detail: ${matches.first().name}.",
+        )
+    }
 
     private suspend fun upsertFromServer(
         dto: TenantDto,

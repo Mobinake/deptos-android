@@ -1,6 +1,8 @@
 package com.deptos.android.domain.repository
 
 import com.deptos.android.data.remote.dto.SyncPullResponseDto
+import com.deptos.android.domain.model.DeleteCheck
+import com.deptos.android.domain.model.DuplicateWarning
 import com.deptos.android.domain.model.Property
 import com.deptos.android.domain.model.PropertyDraft
 import com.deptos.android.domain.model.PropertyKind
@@ -31,4 +33,8 @@ interface PropertyRepository {
     ): Result<Unit>
 
     suspend fun findLocalIdByServerId(serverId: Int): String?
+
+    suspend fun deleteCheck(serverId: Int): Result<DeleteCheck>
+
+    suspend fun duplicateWarning(localId: String?, draft: PropertyDraft): DuplicateWarning?
 }

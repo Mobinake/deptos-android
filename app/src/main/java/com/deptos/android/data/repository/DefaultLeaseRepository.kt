@@ -14,6 +14,7 @@ import com.deptos.android.data.remote.DeptosApi
 import com.deptos.android.data.remote.dto.LeaseDto
 import com.deptos.android.data.remote.dto.SyncPullRequestDto
 import com.deptos.android.data.remote.dto.SyncPullResponseDto
+import com.deptos.android.domain.model.DeleteCheck
 import com.deptos.android.domain.model.Lease
 import com.deptos.android.domain.model.LeaseDraft
 import com.deptos.android.domain.model.SyncEntityType
@@ -233,6 +234,10 @@ class DefaultLeaseRepository @Inject constructor(
 
     override suspend fun findLocalIdByServerId(serverId: Int): String? =
         dao.byServerId(serverId)?.localId
+
+    override suspend fun deleteCheck(serverId: Int): Result<DeleteCheck> = localCall {
+        api.leaseDeleteCheck(serverId).toDomain()
+    }
 
     private suspend fun applyLeasePull(
         response: SyncPullResponseDto,

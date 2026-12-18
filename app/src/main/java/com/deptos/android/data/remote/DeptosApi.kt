@@ -4,6 +4,7 @@ import com.deptos.android.data.remote.dto.ChangePasswordRequestDto
 import com.deptos.android.data.remote.dto.ContractNearRenewalDto
 import com.deptos.android.data.remote.dto.DashboardActivityDto
 import com.deptos.android.data.remote.dto.DashboardSummaryDto
+import com.deptos.android.data.remote.dto.DeleteCheckDto
 import com.deptos.android.data.remote.dto.LeaseDto
 import com.deptos.android.data.remote.dto.LeaseWriteDto
 import com.deptos.android.data.remote.dto.LoginRequestDto
@@ -337,6 +338,15 @@ interface DeptosApi {
 
     @POST("api/v1/realm/test-smtp")
     suspend fun testSmtp(@Body body: SmtpTestRequestDto): SmtpTestResponseDto
+
+    @GET("api/v1/properties/{id}/delete-check")
+    suspend fun propertyDeleteCheck(@Path("id") id: Int): DeleteCheckDto
+
+    @GET("api/v1/leases/{id}/delete-check")
+    suspend fun leaseDeleteCheck(@Path("id") id: Int): DeleteCheckDto
+
+    @GET("api/v1/tenants/{id}/delete-check")
+    suspend fun tenantDeleteCheck(@Path("id") id: Int): DeleteCheckDto
 
     @GET("api/v1/reminders/whatsapp")
     suspend fun whatsappReminders(

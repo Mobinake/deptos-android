@@ -58,6 +58,7 @@ import com.deptos.android.domain.model.Lease
 import com.deptos.android.domain.model.LeaseTimeRange
 import com.deptos.android.domain.model.SyncStatus
 import com.deptos.android.ui.CollapsibleSection
+import com.deptos.android.ui.DeleteCheckDialog
 import com.deptos.android.ui.FormErrorScroller
 import com.deptos.android.ui.LocalAppSnackbar
 import com.deptos.android.ui.SyncStatusBadge
@@ -89,7 +90,9 @@ fun LeasesScreen(viewModel: LeasesViewModel = hiltViewModel()) {
                 onFormChange = viewModel::onFormChange,
                 onSubmit = viewModel::submit,
                 onBack = viewModel::closeForm,
-                onDelete = viewModel::deleteLease,
+                onRequestDelete = viewModel::requestDelete,
+                onConfirmDelete = viewModel::confirmDelete,
+                onCancelDelete = viewModel::cancelDelete,
             )
         }
         state.detailVisible -> {
@@ -414,11 +417,19 @@ private fun LeaseFormScreen(
     onFormChange: (LeaseForm) -> Unit,
     onSubmit: () -> Unit,
     onBack: () -> Unit,
-    onDelete: (String) -> Unit,
+    onRequestDelete: (String) -> Unit,
+    onConfirmDelete: () -> Unit,
+    onCancelDelete: () -> Unit,
 ) {
     val form = state.form
     val enabled = state.canWrite && !state.saving && !state.deleting
-    var confirmDelete by rememberSaveable { mutableStateOf(false) }
+    val countLabels = remember {
+        mapOf(
+            "tenants_total" to R.string.delete_count_tenants_total,
+            "active_tenants" to R.string.delete_count_active_tenants,
+            "terminated_tenants" to R.string.delete_count_terminated_tenants,
+        )
+    }
     val initialForm = remember(state.editingLocalId) { state.form }
     var showDiscardDialog by rememberSaveable { mutableStateOf(false) }
     val hasChanges = form != initialForm
@@ -616,7 +627,7 @@ private fun LeaseFormScreen(
         }
         if (state.editingLocalId != null && state.canWrite) {
             TextButton(
-                onClick = { confirmDelete = true },
+                onClick = { state.editingLocalId?.let(onRequestDelete) },
                 enabled = !state.deleting,
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -627,26 +638,20 @@ private fun LeaseFormScreen(
             }
         }
     }
-    if (confirmDelete && state.editingLocalId != null) {
-        AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text(stringResource(R.string.lease_delete)) },
-            text = { Text(stringResource(R.string.lease_delete_confirm)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmDelete = false
-                        state.editingLocalId?.let(onDelete)
-                    },
-                ) {
-                    Text(stringResource(R.string.lease_confirm_delete))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmDelete = false }) {
-                    Text(stringResource(R.string.lease_cancel))
-                }
-            },
+    if (state.deleteCheckVisible && state.editingLocalId != null) {
+        DeleteCheckDialog(
+            title = stringResource(R.string.lease_delete),
+            intro = stringResource(R.string.lease_delete_confirm),
+            confirmLabel = stringResource(R.string.lease_confirm_delete),
+            cancelLabel = stringResource(R.string.lease_cancel),
+            check = state.deleteCheck,
+            loading = state.deleteCheckLoading,
+            failure = state.deleteCheckError,
+            blockedFallback = stringResource(R.string.delete_check_blocked_fallback),
+            unverifiedMessage = stringResource(R.string.delete_check_unverified),
+            countLabels = countLabels,
+            onConfirm = onConfirmDelete,
+            onDismiss = onCancelDelete,
         )
     }
     if (showDiscardDialog) {

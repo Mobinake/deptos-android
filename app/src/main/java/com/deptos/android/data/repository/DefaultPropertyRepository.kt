@@ -14,6 +14,9 @@ import com.deptos.android.data.remote.DeptosApi
 import com.deptos.android.data.remote.dto.PropertyDto
 import com.deptos.android.data.remote.dto.SyncPullRequestDto
 import com.deptos.android.data.remote.dto.SyncPullResponseDto
+import com.deptos.android.domain.model.DeleteCheck
+import com.deptos.android.domain.model.DuplicateMatch
+import com.deptos.android.domain.model.DuplicateWarning
 import com.deptos.android.domain.model.Property
 import com.deptos.android.domain.model.PropertyDraft
 import com.deptos.android.domain.model.PropertyKind
@@ -67,7 +70,8 @@ class DefaultPropertyRepository @Inject constructor(
             )
         }
         syncTrigger.requestSync()
-        entity.toDomain()
+        val created = entity.toDomain()
+        created.copy(duplicateWarning = duplicateWarning(created.localId, draft))
     }
 
     override suspend fun update(localId: String, draft: PropertyDraft): Result<Property> = localCall {
@@ -122,7 +126,8 @@ class DefaultPropertyRepository @Inject constructor(
             changed
         }
         syncTrigger.requestSync()
-        updated.toDomain()
+        val domain = updated.toDomain()
+        domain.copy(duplicateWarning = duplicateWarning(localId, draft))
     }
 
     override suspend fun delete(localId: String): Result<Unit> = localCall {
@@ -234,6 +239,24 @@ class DefaultPropertyRepository @Inject constructor(
 
     override suspend fun findLocalIdByServerId(serverId: Int): String? =
         dao.byServerId(serverId)?.localId
+
+    override suspend fun deleteCheck(serverId: Int): Result<DeleteCheck> = localCall {
+        api.propertyDeleteCheck(serverId).toDomain()
+    }
+
+    override suspend fun duplicateWarning(localId: String?, draft: PropertyDraft): DuplicateWarning? {
+        val name = draft.name.trim()
+        if (name.isEmpty()) return null
+        val matches = dao.all().filter { property ->
+            property.localId != localId && property.name.trim().equals(name, ignoreCase = true)
+        }
+        if (matches.isEmpty()) return null
+        return DuplicateWarning(
+            fields = listOf("name"),
+            matches = matches.map { DuplicateMatch(id = it.serverId ?: 0, name = it.name) },
+            message = "Ya existe una propiedad con el mismo nombre: ${matches.first().name}.",
+        )
+    }
 
     private suspend fun applyPropertyPull(
         response: SyncPullResponseDto,

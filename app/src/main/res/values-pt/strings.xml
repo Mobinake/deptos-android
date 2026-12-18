@@ -756,6 +756,21 @@
     <string name="error_offline_payment">Sem conexão com a internet. Conecte-se para registrar pagamentos.</string>
     <string name="error_offline_adjustment">Sem conexão com a internet. Conecte-se para editar ajustes.</string>
 
+    <string name="delete_check_checking">Verificando dependências…</string>
+    <string name="delete_check_unverified">Não foi possível verificar as dependências. Você pode excluir mesmo assim.</string>
+    <string name="delete_check_blocked_fallback">Não é possível excluir: tem dependências associadas.</string>
+    <string name="delete_count_tenant_assignments">Atribuições de inquilinos</string>
+    <string name="delete_count_active_tenants">Inquilinos ativos</string>
+    <string name="delete_count_tenants_total">Inquilinos totais</string>
+    <string name="delete_count_terminated_tenants">Inquilinos encerrados</string>
+    <string name="delete_count_rents">Aluguéis</string>
+    <string name="delete_count_rent_payments">Pagamentos de aluguel</string>
+    <string name="delete_count_deposit_entries">Depósitos</string>
+    <string name="delete_count_documents">Documentos</string>
+    <string name="delete_count_contacts">Contatos</string>
+    <string name="delete_count_property_assignments">Imóveis atribuídos</string>
+    <string name="duplicate_warning_title">Possível duplicata</string>
+    <string name="duplicate_warning_save_anyway">Salvar mesmo assim</string>
     <string name="reminders_title">Lembretes</string>
     <string name="reminders_open">Central de lembretes WhatsApp</string>
     <string name="reminders_unpaid_days">Em atraso (dias)</string>
