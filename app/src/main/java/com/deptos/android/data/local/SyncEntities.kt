@@ -28,6 +28,8 @@ data class PropertyEntity(
     val country: String? = null,
     val price: String? = null,
     val status: String = "vacant",
+    @ColumnInfo(name = "parent_id") val parentId: Int? = null,
+    val floor: String? = null,
     @ColumnInfo(name = "sync_status") val syncStatus: String = "SYNCED",
     @ColumnInfo(name = "created_at") val createdAt: String,
     @ColumnInfo(name = "updated_at") val updatedAt: String,
@@ -72,7 +74,8 @@ interface PropertyDao {
             OR name LIKE '%' || :query || '%' COLLATE NOCASE
             OR IFNULL(description, '') LIKE '%' || :query || '%' COLLATE NOCASE
             OR IFNULL(city, '') LIKE '%' || :query || '%' COLLATE NOCASE
-            OR IFNULL(street1, '') LIKE '%' || :query || '%' COLLATE NOCASE)
+            OR IFNULL(street1, '') LIKE '%' || :query || '%' COLLATE NOCASE
+            OR IFNULL(floor, '') LIKE '%' || :query || '%' COLLATE NOCASE)
           AND (:kind IS NULL OR type = :kind)
         ORDER BY name COLLATE NOCASE ASC
         """,
@@ -112,6 +115,9 @@ interface PropertyDao {
 
     @Query("UPDATE properties SET status = :status WHERE server_id IN (:serverIds) AND status != :status")
     suspend fun updateStatusForServerIds(serverIds: List<Int>, status: String)
+
+    @Query("UPDATE properties SET parent_id = NULL WHERE parent_id = :buildingServerId")
+    suspend fun clearParentId(buildingServerId: Int)
 
     @Query("DELETE FROM properties WHERE local_id = :localId")
     suspend fun deleteByLocalId(localId: String)

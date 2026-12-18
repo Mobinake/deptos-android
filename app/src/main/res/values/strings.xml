@@ -157,6 +157,13 @@
     <string name="property_error_name">Ingresá un nombre.</string>
     <string name="property_error_surface">Superficie inválida (decimal con hasta 2 decimales).</string>
     <string name="property_error_price">Precio inválido (decimal con hasta 2 decimales).</string>
+    <string name="property_parent_building">Edificio</string>
+    <string name="property_parent_building_none">Sin edificio (independiente)</string>
+    <string name="property_floor">Piso</string>
+    <string name="property_floor_short">Piso %1$s</string>
+    <string name="property_error_floor">El piso no puede superar los 40 caracteres.</string>
+    <string name="properties_building_all">Todos los edificios</string>
+    <string name="properties_floor_all">Todos los pisos</string>
 
     <string name="kind_apartment">Departamento</string>
     <string name="kind_building">Edificio</string>

@@ -694,6 +694,45 @@ class PropertyRepositoryTest {
 
         assertNull(updated.duplicateWarning)
     }
+
+    @Test
+    fun `persiste parentId y floor en create, update y al borrar edificio desvincula hijas`() = runBlocking {
+        val building = repository.create(
+            PropertyDraft(name = "Torre Sur", type = PropertyKind.BUILDING),
+        ).getOrThrow()
+        database.propertyDao().upsert(
+            database.propertyDao().byLocalId(building.localId)!!.copy(
+                serverId = 10,
+                syncStatus = "SYNCED",
+            ),
+        )
+
+        val unit = repository.create(
+            PropertyDraft(
+                name = "Depto 2A",
+                type = PropertyKind.APARTMENT,
+                parentId = 10,
+                floor = "2",
+            ),
+        ).getOrThrow()
+        assertEquals(10, unit.parentId)
+        assertEquals("2", unit.floor)
+
+        val updated = repository.update(
+            unit.localId,
+            PropertyDraft(
+                name = "Depto 2A",
+                type = PropertyKind.APARTMENT,
+                parentId = 10,
+                floor = "PB",
+            ),
+        ).getOrThrow()
+        assertEquals("PB", updated.floor)
+
+        repository.delete(building.localId).getOrThrow()
+        val unlinked = database.propertyDao().byLocalId(unit.localId)
+        assertNull(unlinked?.parentId)
+    }
 }
 
 private class FailingPendingSyncOpDao(

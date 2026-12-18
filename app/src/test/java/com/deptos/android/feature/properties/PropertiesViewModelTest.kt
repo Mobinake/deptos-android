@@ -573,4 +573,41 @@ class PropertiesViewModelTest {
         viewModel.submit()
         assertEquals(1, repository.updated.size)
     }
+
+    @Test
+    fun `filtra por edificio y piso y valida longitud de floor`() = runTest {
+        val buildingA = sampleProperty(localId = "b1", serverId = 10, name = "Torre A", type = PropertyKind.BUILDING)
+        val buildingB = sampleProperty(localId = "b2", serverId = 20, name = "Torre B", type = PropertyKind.BUILDING)
+        val unitA1 = sampleProperty(localId = "u1", serverId = 101, name = "Depto 1A").copy(parentId = 10, floor = "1")
+        val unitA2 = sampleProperty(localId = "u2", serverId = 102, name = "Depto 2A").copy(parentId = 10, floor = "2")
+        val unitB1 = sampleProperty(localId = "u3", serverId = 201, name = "Depto 1B").copy(parentId = 20, floor = "1")
+        val repository = FakePropertyRepository(listOf(buildingA, buildingB, unitA1, unitA2, unitB1))
+        val viewModel = viewModel(repository)
+
+        assertEquals(2, viewModel.uiState.value.buildings.size)
+        assertEquals(listOf("1", "2"), viewModel.uiState.value.availableFloors)
+
+        viewModel.onBuildingFilterChange(10)
+        assertEquals(listOf("u1", "u2"), viewModel.uiState.value.properties.map { it.localId })
+        assertTrue(viewModel.uiState.value.hasActiveFilters)
+
+        viewModel.onFloorFilterChange("2")
+        assertEquals(listOf("u2"), viewModel.uiState.value.properties.map { it.localId })
+
+        viewModel.clearFilters()
+        assertFalse(viewModel.uiState.value.hasActiveFilters)
+        assertEquals(5, viewModel.uiState.value.properties.size)
+
+        viewModel.openCreateForm()
+        viewModel.onFormChange(
+            PropertyForm(name = "Depto largo", floor = "x".repeat(41))
+                .withParentBuilding(buildingA.copy(street1 = "Av. España")),
+        )
+        assertEquals(10, viewModel.uiState.value.form.parentId)
+        assertEquals("Av. España", viewModel.uiState.value.form.street1)
+
+        viewModel.submit()
+        assertTrue(viewModel.uiState.value.floorError)
+        assertTrue(repository.created.isEmpty())
+    }
 }

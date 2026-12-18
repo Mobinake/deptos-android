@@ -20,6 +20,8 @@ data class PropertyForm(
     val state: String = "",
     val country: String = "",
     val price: String = "",
+    val parentId: Int? = null,
+    val floor: String = "",
 )
 
 fun Property.toForm(): PropertyForm = PropertyForm(
@@ -36,7 +38,22 @@ fun Property.toForm(): PropertyForm = PropertyForm(
     state = state.orEmpty(),
     country = country.orEmpty(),
     price = price.orEmpty(),
+    parentId = parentId,
+    floor = floor.orEmpty(),
 )
+
+fun PropertyForm.withParentBuilding(building: Property?): PropertyForm {
+    if (building == null) return copy(parentId = null)
+    return copy(
+        parentId = building.serverId,
+        street1 = street1.ifBlank { building.street1.orEmpty() },
+        street2 = street2.ifBlank { building.street2.orEmpty() },
+        zipCode = zipCode.ifBlank { building.zipCode.orEmpty() },
+        city = city.ifBlank { building.city.orEmpty() },
+        state = state.ifBlank { building.state.orEmpty() },
+        country = country.ifBlank { building.country.orEmpty() },
+    )
+}
 
 fun PropertyForm.toDraft(): PropertyDraft = PropertyDraft(
     name = name.trim(),
@@ -52,20 +69,25 @@ fun PropertyForm.toDraft(): PropertyDraft = PropertyDraft(
     state = state.trim(),
     country = country.trim(),
     price = price.trim(),
+    parentId = if (kind == PropertyKind.BUILDING.wire) null else parentId,
+    floor = floor.trim(),
 )
 
 enum class PropertyFormField {
     NAME,
+    FLOOR,
     SURFACE,
     PRICE,
 }
 
 fun PropertyForm.firstErrorField(
     nameError: Boolean,
+    floorError: Boolean = false,
     surfaceError: Boolean,
     priceError: Boolean,
 ): PropertyFormField? = when {
     nameError -> PropertyFormField.NAME
+    floorError -> PropertyFormField.FLOOR
     surfaceError -> PropertyFormField.SURFACE
     priceError -> PropertyFormField.PRICE
     else -> null

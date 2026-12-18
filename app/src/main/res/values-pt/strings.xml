@@ -147,6 +147,13 @@
     <string name="property_error_name">Informe um nome.</string>
     <string name="property_error_surface">Área inválida (decimal com até 2 casas decimais).</string>
     <string name="property_error_price">Preço inválido (decimal com até 2 casas decimais).</string>
+    <string name="property_parent_building">Edifício</string>
+    <string name="property_parent_building_none">Sem edifício (independente)</string>
+    <string name="property_floor">Andar</string>
+    <string name="property_floor_short">Andar %1$s</string>
+    <string name="property_error_floor">O andar não pode exceder 40 caracteres.</string>
+    <string name="properties_building_all">Todos os edifícios</string>
+    <string name="properties_floor_all">Todos os andares</string>
     <string name="kind_apartment">Apartamento</string>
     <string name="kind_building">Edifício</string>
     <string name="kind_room">Quarto</string>

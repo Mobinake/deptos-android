@@ -28,6 +28,8 @@ data class PropertyDto(
     val country: String? = null,
     val price: String? = null,
     val status: String = "vacant",
+    @SerialName("parent_id") val parentId: Int? = null,
+    val floor: String? = null,
     @SerialName("created_at") val createdAt: String = "",
     @SerialName("updated_at") val updatedAt: String = "",
     @SerialName("duplicate_warning") val duplicateWarning: DuplicateWarningDto? = null,
@@ -48,4 +50,6 @@ data class PropertyWriteDto(
     val state: String? = null,
     val country: String? = null,
     val price: String? = null,
+    @SerialName("parent_id") val parentId: Int? = null,
+    val floor: String? = null,
 )

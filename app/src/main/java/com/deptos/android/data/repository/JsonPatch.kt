@@ -18,6 +18,10 @@ internal fun JsonObjectBuilder.putDiff(name: String, current: Int, next: Int) {
     if (current != next) put(name, JsonPrimitive(next))
 }
 
+internal fun JsonObjectBuilder.putDiff(name: String, current: Int?, next: Int?) {
+    if (current != next) put(name, next?.let { JsonPrimitive(it) } ?: JsonNull)
+}
+
 internal fun JsonObjectBuilder.putDiff(name: String, current: Boolean, next: Boolean) {
     if (current != next) put(name, JsonPrimitive(next))
 }

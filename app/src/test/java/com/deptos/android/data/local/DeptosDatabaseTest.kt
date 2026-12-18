@@ -283,6 +283,7 @@ class DeptosDatabaseTest {
                 DatabaseMigrations.MIGRATION_6_7,
                 DatabaseMigrations.MIGRATION_7_8,
                 DatabaseMigrations.MIGRATION_8_9,
+                DatabaseMigrations.MIGRATION_9_10,
             )
             .allowMainThreadQueries()
             .build()
@@ -495,6 +496,7 @@ class DeptosDatabaseTest {
                 DatabaseMigrations.MIGRATION_6_7,
                 DatabaseMigrations.MIGRATION_7_8,
                 DatabaseMigrations.MIGRATION_8_9,
+                DatabaseMigrations.MIGRATION_9_10,
             )
             .allowMainThreadQueries()
             .build()
@@ -619,6 +621,7 @@ class DeptosDatabaseTest {
                 DatabaseMigrations.MIGRATION_6_7,
                 DatabaseMigrations.MIGRATION_7_8,
                 DatabaseMigrations.MIGRATION_8_9,
+                DatabaseMigrations.MIGRATION_9_10,
             )
             .allowMainThreadQueries()
             .build()
@@ -732,6 +735,7 @@ class DeptosDatabaseTest {
                 DatabaseMigrations.MIGRATION_6_7,
                 DatabaseMigrations.MIGRATION_7_8,
                 DatabaseMigrations.MIGRATION_8_9,
+                DatabaseMigrations.MIGRATION_9_10,
             )
             .allowMainThreadQueries()
             .build()
@@ -934,6 +938,7 @@ class DeptosDatabaseTest {
                 DatabaseMigrations.MIGRATION_6_7,
                 DatabaseMigrations.MIGRATION_7_8,
                 DatabaseMigrations.MIGRATION_8_9,
+                DatabaseMigrations.MIGRATION_9_10,
             )
             .allowMainThreadQueries()
             .build()
@@ -1121,7 +1126,11 @@ class DeptosDatabaseTest {
         legacy.close()
 
         val migrated = Room.databaseBuilder(context, DeptosDatabase::class.java, name)
-            .addMigrations(DatabaseMigrations.MIGRATION_7_8, DatabaseMigrations.MIGRATION_8_9)
+            .addMigrations(
+                DatabaseMigrations.MIGRATION_7_8,
+                DatabaseMigrations.MIGRATION_8_9,
+                DatabaseMigrations.MIGRATION_9_10,
+            )
             .allowMainThreadQueries()
             .build()
         try {
@@ -1203,6 +1212,118 @@ class DeptosDatabaseTest {
         val path = context.getDatabasePath("deptos.db")
         path.parentFile?.mkdirs()
         val legacy = SQLiteDatabase.openOrCreateDatabase(path, null)
+        createV8Schema(legacy)
+        legacy.execSQL("INSERT INTO realms VALUES (10, 'Org Legacy', 'PYG', '{}', 1)")
+        legacy.execSQL(
+            "INSERT INTO tenants VALUES ('t-legacy', 21, 'REF', 3, 'Inquilino Legacy', 0, NULL, NULL, NULL, NULL, " +
+                "NULL, NULL, NULL, NULL, 'Asunción', NULL, NULL, '2026-01-01', '2026-12-31', NULL, 0, '0', '0', " +
+                "NULL, 0, NULL, 'active', '0.00', 'SYNCED', '2026-12-01T10:00:00Z', '2026-12-01T10:00:00Z')",
+        )
+        legacy.execSQL(
+            "INSERT INTO security_deposits (id, tenant_local_id, server_id, kind, amount, date, payment_type, " +
+                "reference, created_at, updated_at) VALUES (7, 't-legacy', 3, 'entry', '1500000.00', " +
+                "'2026-01-05', 'transfer', 'DEP-1', '2026-01-05T10:00:00Z', '2026-01-05T10:00:00Z')",
+        )
+        legacy.execSQL(
+            "INSERT INTO rents VALUES (101, 21, 'Inquilino Legacy', 2026120100, 2026, 12, '2026-12-01', " +
+                "'2026-12-31', '2026-12-05', '1500000.00', '0.00', '0.00', '0.00', '0.00', '0.00', " +
+                "'1500000.00', '0.00', '1500000.00', 'unpaid', 0, '2026-12-01T10:00:00Z', " +
+                "'2026-12-01T10:00:00Z')",
+        )
+        legacy.execSQL(
+            "INSERT INTO rent_payments VALUES (50, 101, '2026-12-03', '500000.00', 'transfer', 'TRX-1', " +
+                "'2026-12-03T10:00:00Z', '2026-12-03T10:00:00Z')",
+        )
+        legacy.version = 8
+        legacy.close()
+
+        val migrated = DatabaseModule.provideDatabase(context)
+        try {
+            assertEquals("Org Legacy", migrated.realmDao().byId(10)?.name)
+            assertEquals("Inquilino Legacy", migrated.tenantDao().byLocalId("t-legacy")?.name)
+            val deposit = migrated.tenantDao().depositsFor("t-legacy").single()
+            assertEquals("transfer", deposit.paymentType)
+            assertNull(deposit.paymentMethod)
+            val payment = migrated.rentDao().paymentsFor(101).single()
+            assertEquals("transfer", payment.paymentType)
+            assertEquals("TRX-1", payment.reference)
+            assertNull(payment.paymentMethod)
+            assertNull(payment.receiptLabel)
+            val columns = mutableSetOf<String>()
+            migrated.openHelper.readableDatabase.query("PRAGMA table_info(`rent_payments`)").use { cursor ->
+                while (cursor.moveToNext()) columns += cursor.getString(1)
+            }
+            assertTrue(columns.containsAll(listOf("payment_method", "payment_method_label", "receipt_label")))
+            val depositColumns = mutableSetOf<String>()
+            migrated.openHelper.readableDatabase.query("PRAGMA table_info(`security_deposits`)").use { cursor ->
+                while (cursor.moveToNext()) depositColumns += cursor.getString(1)
+            }
+            assertTrue(depositColumns.containsAll(listOf("payment_method", "payment_method_label")))
+            val propertyColumns = mutableSetOf<String>()
+            migrated.openHelper.readableDatabase.query("PRAGMA table_info(`properties`)").use { cursor ->
+                while (cursor.moveToNext()) propertyColumns += cursor.getString(1)
+            }
+            assertTrue(propertyColumns.containsAll(listOf("parent_id", "floor")))
+            assertEquals(10, migrated.openHelper.readableDatabase.version)
+        } finally {
+            migrated.close()
+            context.deleteDatabase("deptos.db")
+        }
+    }
+
+    @Test
+    fun `migracion 9 a 10 agrega parent_id y floor en properties conservando filas`() = runTest {
+        val context: Context = ApplicationProvider.getApplicationContext()
+        context.deleteDatabase("deptos.db")
+        val path = context.getDatabasePath("deptos.db")
+        path.parentFile?.mkdirs()
+        val legacy = SQLiteDatabase.openOrCreateDatabase(path, null)
+        createV8Schema(legacy)
+        legacy.execSQL("ALTER TABLE `rent_payments` ADD COLUMN `payment_method` TEXT")
+        legacy.execSQL("ALTER TABLE `rent_payments` ADD COLUMN `payment_method_label` TEXT")
+        legacy.execSQL("ALTER TABLE `rent_payments` ADD COLUMN `receipt_series_id` INTEGER")
+        legacy.execSQL("ALTER TABLE `rent_payments` ADD COLUMN `receipt_number` INTEGER")
+        legacy.execSQL("ALTER TABLE `rent_payments` ADD COLUMN `receipt_prefix` TEXT")
+        legacy.execSQL("ALTER TABLE `rent_payments` ADD COLUMN `receipt_label` TEXT")
+        legacy.execSQL("ALTER TABLE `security_deposits` ADD COLUMN `payment_method` TEXT")
+        legacy.execSQL("ALTER TABLE `security_deposits` ADD COLUMN `payment_method_label` TEXT")
+        legacy.execSQL(
+            "INSERT INTO properties VALUES ('p-legacy', 10, 'Edificio Central', 'building', NULL, NULL, " +
+                "NULL, NULL, 'Av. Mariscal', NULL, NULL, 'Asunción', NULL, 'Paraguay', NULL, 'vacant', " +
+                "'SYNCED', '2026-12-01T10:00:00Z', '2026-12-01T10:00:00Z')",
+        )
+        legacy.version = 9
+        legacy.close()
+
+        val migrated = DatabaseModule.provideDatabase(context)
+        try {
+            val building = migrated.propertyDao().byLocalId("p-legacy")
+            assertNotNull(building)
+            assertNull(building?.parentId)
+            assertNull(building?.floor)
+
+            migrated.propertyDao().upsert(
+                PropertyEntity(
+                    localId = "p-unit",
+                    serverId = 25,
+                    name = "Depto 2B",
+                    type = "apartment",
+                    parentId = 10,
+                    floor = "2",
+                    createdAt = "2026-12-02T10:00:00Z",
+                    updatedAt = "2026-12-02T10:00:00Z",
+                ),
+            )
+            val unit = migrated.propertyDao().byLocalId("p-unit")
+            assertEquals(10, unit?.parentId)
+            assertEquals("2", unit?.floor)
+        } finally {
+            migrated.close()
+            context.deleteDatabase("deptos.db")
+        }
+    }
+
+    private fun createV8Schema(legacy: SQLiteDatabase) {
         legacy.execSQL(
             "CREATE TABLE IF NOT EXISTS `realms` (`id` INTEGER NOT NULL, `name` TEXT NOT NULL, " +
                 "`currency` TEXT NOT NULL, `payload_json` TEXT NOT NULL, `updated_at` INTEGER NOT NULL, " +
@@ -1350,56 +1471,5 @@ class DeptosDatabaseTest {
                 "`title` TEXT NOT NULL, `body` TEXT NOT NULL, `created_at` INTEGER NOT NULL, " +
                 "PRIMARY KEY(`alert_key`))",
         )
-        legacy.execSQL("INSERT INTO realms VALUES (10, 'Org Legacy', 'PYG', '{}', 1)")
-        legacy.execSQL(
-            "INSERT INTO tenants VALUES ('t-legacy', 21, 'REF', 3, 'Inquilino Legacy', 0, NULL, NULL, NULL, NULL, " +
-                "NULL, NULL, NULL, NULL, 'Asunción', NULL, NULL, '2026-01-01', '2026-12-31', NULL, 0, '0', '0', " +
-                "NULL, 0, NULL, 'active', '0.00', 'SYNCED', '2026-12-01T10:00:00Z', '2026-12-01T10:00:00Z')",
-        )
-        legacy.execSQL(
-            "INSERT INTO security_deposits (id, tenant_local_id, server_id, kind, amount, date, payment_type, " +
-                "reference, created_at, updated_at) VALUES (7, 't-legacy', 3, 'entry', '1500000.00', " +
-                "'2026-01-05', 'transfer', 'DEP-1', '2026-01-05T10:00:00Z', '2026-01-05T10:00:00Z')",
-        )
-        legacy.execSQL(
-            "INSERT INTO rents VALUES (101, 21, 'Inquilino Legacy', 2026120100, 2026, 12, '2026-12-01', " +
-                "'2026-12-31', '2026-12-05', '1500000.00', '0.00', '0.00', '0.00', '0.00', '0.00', " +
-                "'1500000.00', '0.00', '1500000.00', 'unpaid', 0, '2026-12-01T10:00:00Z', " +
-                "'2026-12-01T10:00:00Z')",
-        )
-        legacy.execSQL(
-            "INSERT INTO rent_payments VALUES (50, 101, '2026-12-03', '500000.00', 'transfer', 'TRX-1', " +
-                "'2026-12-03T10:00:00Z', '2026-12-03T10:00:00Z')",
-        )
-        legacy.version = 8
-        legacy.close()
-
-        val migrated = DatabaseModule.provideDatabase(context)
-        try {
-            assertEquals("Org Legacy", migrated.realmDao().byId(10)?.name)
-            assertEquals("Inquilino Legacy", migrated.tenantDao().byLocalId("t-legacy")?.name)
-            val deposit = migrated.tenantDao().depositsFor("t-legacy").single()
-            assertEquals("transfer", deposit.paymentType)
-            assertNull(deposit.paymentMethod)
-            val payment = migrated.rentDao().paymentsFor(101).single()
-            assertEquals("transfer", payment.paymentType)
-            assertEquals("TRX-1", payment.reference)
-            assertNull(payment.paymentMethod)
-            assertNull(payment.receiptLabel)
-            val columns = mutableSetOf<String>()
-            migrated.openHelper.readableDatabase.query("PRAGMA table_info(`rent_payments`)").use { cursor ->
-                while (cursor.moveToNext()) columns += cursor.getString(1)
-            }
-            assertTrue(columns.containsAll(listOf("payment_method", "payment_method_label", "receipt_label")))
-            val depositColumns = mutableSetOf<String>()
-            migrated.openHelper.readableDatabase.query("PRAGMA table_info(`security_deposits`)").use { cursor ->
-                while (cursor.moveToNext()) depositColumns += cursor.getString(1)
-            }
-            assertTrue(depositColumns.containsAll(listOf("payment_method", "payment_method_label")))
-            assertEquals(9, migrated.openHelper.readableDatabase.version)
-        } finally {
-            migrated.close()
-            context.deleteDatabase("deptos.db")
-        }
     }
 }

@@ -156,6 +156,9 @@ class DefaultPropertyRepository @Inject constructor(
                     payloadJson = json.encodeToString(existing.toServerDto()),
                     idempotencyKey = UUID.randomUUID().toString(),
                 )
+                if (existing.type == PropertyKind.BUILDING.wire && existing.serverId != null) {
+                    dao.clearParentId(existing.serverId)
+                }
                 dao.deleteByLocalId(localId)
             }
         }
