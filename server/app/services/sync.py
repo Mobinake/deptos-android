@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.errors import ConflictError, DomainError
+from app.core.errors import ConflictError, DomainError, translate_validation_error
 from app.models.document import Document
 from app.models.lease import Lease
 from app.models.property import Property
@@ -415,7 +415,7 @@ def _apply_operation(
 def _error_message(exc: ValidationError) -> str:
     errors = exc.errors()
     if errors:
-        return str(errors[0].get("msg", "Datos de entrada inválidos."))
+        return translate_validation_error(errors[0])
     return "Datos de entrada inválidos."
 
 

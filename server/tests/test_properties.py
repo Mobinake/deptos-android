@@ -530,3 +530,38 @@ def test_property_hierarchy_building_floor_apartment_and_filters(
     unlinked = client.get(f"/api/v1/properties/{unit_2b['id']}", headers=headers).json()
     assert unlinked["parent_id"] is None
     assert unlinked["floor"] == "2"
+
+
+def test_validation_errors_are_translated_to_spanish(client) -> None:
+    from tests.helpers import signup_owner
+
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+
+    invalid_body = client.post(
+        "/api/v1/properties",
+        headers=headers,
+        json={"name": "", "type": "villa", "price": "-500000"},
+    )
+    assert invalid_body.status_code == 422
+    errors_by_field = {
+        tuple(err["loc"]): err for err in invalid_body.json()["error"]["details"]["errors"]
+    }
+    assert "al menos 1" in errors_by_field[("body", "name")]["msg"]
+    assert "Valor inválido" in errors_by_field[("body", "type")]["msg"]
+    assert " or " not in errors_by_field[("body", "type")]["msg"]
+    assert "mayor o igual que 0" in errors_by_field[("body", "price")]["msg"]
+
+    invalid_query = client.get(
+        "/api/v1/properties?updated_since=not-a-date",
+        headers=headers,
+    )
+    assert invalid_query.status_code == 422
+    query_msg = invalid_query.json()["error"]["details"]["errors"][0]["msg"]
+    assert "fecha y hora válida" in query_msg
+
+    missing_field = client.post("/api/v1/properties", headers=headers, json={"type": "apartment"})
+    assert missing_field.status_code == 422
+    assert (
+        missing_field.json()["error"]["details"]["errors"][0]["msg"] == "Campo obligatorio."
+    )
