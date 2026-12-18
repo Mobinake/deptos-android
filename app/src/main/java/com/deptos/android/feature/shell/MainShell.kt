@@ -73,6 +73,7 @@ import com.deptos.android.feature.help.HelpStep
 import com.deptos.android.feature.leases.LeasesScreen
 import com.deptos.android.feature.organization.OrganizationScreen
 import com.deptos.android.feature.properties.PropertiesScreen
+import com.deptos.android.feature.reminders.RemindersScreen
 import com.deptos.android.feature.rents.RentsScreen
 import com.deptos.android.feature.search.SearchScreen
 import com.deptos.android.feature.tenants.TenantsScreen
@@ -108,7 +109,12 @@ fun MainShell(user: UserAccount) {
     val currentEntry by navController.currentBackStackEntryAsState()
     val selected = currentEntry.currentSection()
     val onHelp = currentEntry?.destination?.hasRoute<HelpRoute>() == true
-    val titleRes = if (onHelp) R.string.nav_help else selected.labelRes
+    val onReminders = currentEntry?.destination?.hasRoute<RemindersRoute>() == true
+    val titleRes = when {
+        onHelp -> R.string.nav_help
+        onReminders -> R.string.reminders_title
+        else -> selected.labelRes
+    }
     val inSearch = currentEntry?.destination?.hasRoute<SearchRoute>() == true
 
     ModalNavigationDrawer(
@@ -343,6 +349,13 @@ fun MainShell(user: UserAccount) {
                             onOpenActivity = {
                                 navController.navigate(ActivityRoute) { launchSingleTop = true }
                             },
+                            onOpenReminders = if (user.hasPermission(Permissions.RENT_VIEW)) {
+                                {
+                                    navController.navigate(RemindersRoute) { launchSingleTop = true }
+                                }
+                            } else {
+                                null
+                            },
                         )
                     } else {
                         ForbiddenScreen()
@@ -439,6 +452,23 @@ fun MainShell(user: UserAccount) {
                 composable<HelpRoute> {
                     HelpScreen()
                 }
+                composable<RemindersRoute> {
+                    if (user.hasPermission(Permissions.RENT_VIEW)) {
+                        RemindersScreen(
+                            onOpenTenant = if (user.hasPermission(Permissions.TENANT_VIEW)) {
+                                { tenantServerId ->
+                                    navController.navigate(TenantsRoute(openServerId = tenantServerId)) {
+                                        launchSingleTop = true
+                                    }
+                                }
+                            } else {
+                                null
+                            },
+                        )
+                    } else {
+                        ForbiddenScreen()
+                    }
+                }
             }
             }
         }
@@ -483,6 +513,7 @@ private fun NavBackStackEntry?.currentSection(): NavSection {
         entry.destination.hasRoute<DocumentsRoute>() -> NavSection.TENANTS
         entry.destination.hasRoute<TemplatesRoute>() -> NavSection.SETTINGS
         entry.destination.hasRoute<EmailsRoute>() -> NavSection.SETTINGS
+        entry.destination.hasRoute<RemindersRoute>() -> NavSection.DASHBOARD
         else -> NavSection.SETTINGS
     }
 }

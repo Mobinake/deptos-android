@@ -41,6 +41,7 @@ import com.deptos.android.data.remote.dto.SmtpTestRequestDto
 import com.deptos.android.data.remote.dto.SmtpTestResponseDto
 import com.deptos.android.data.remote.dto.TemplateCreateDto
 import com.deptos.android.data.remote.dto.TemplateDto
+import com.deptos.android.data.remote.dto.WhatsappRemindersDto
 import kotlinx.serialization.json.JsonElement
 import okhttp3.MultipartBody
 import okhttp3.RequestBody
@@ -336,4 +337,11 @@ interface DeptosApi {
 
     @POST("api/v1/realm/test-smtp")
     suspend fun testSmtp(@Body body: SmtpTestRequestDto): SmtpTestResponseDto
+
+    @GET("api/v1/reminders/whatsapp")
+    suspend fun whatsappReminders(
+        @Query("unpaid_days") unpaidDays: Int = 0,
+        @Query("contract_days") contractDays: Int = 30,
+        @Query("document_days") documentDays: Int = 30,
+    ): WhatsappRemindersDto
 }

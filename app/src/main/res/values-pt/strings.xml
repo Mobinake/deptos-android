@@ -755,4 +755,32 @@
     <string name="error_offline_terminate">Sem conexão com a internet. Conecte-se para encerrar o contrato.</string>
     <string name="error_offline_payment">Sem conexão com a internet. Conecte-se para registrar pagamentos.</string>
     <string name="error_offline_adjustment">Sem conexão com a internet. Conecte-se para editar ajustes.</string>
+
+    <string name="reminders_title">Lembretes</string>
+    <string name="reminders_open">Central de lembretes WhatsApp</string>
+    <string name="reminders_unpaid_days">Em atraso (dias)</string>
+    <string name="reminders_contract_days">Contrato (dias)</string>
+    <string name="reminders_document_days">Documentos (dias)</string>
+    <string name="reminders_apply">Aplicar</string>
+    <string name="reminders_refresh">Atualizar</string>
+    <string name="reminders_refreshing">Atualizando…</string>
+    <string name="reminders_invalid_thresholds">Informe dias entre 0 e 3650.</string>
+    <string name="reminders_error_retry">Tentar novamente</string>
+    <string name="reminders_empty">Não há lembretes pendentes com estes limites.</string>
+    <string name="reminders_generated_at">Gerado: %1$s</string>
+    <string name="reminders_total_debt">Dívida total: %1$s</string>
+    <string name="reminders_phone">Telefone: %1$s</string>
+    <string name="reminders_section_rents">Aluguéis pendentes</string>
+    <string name="reminders_rent_line">Período %1$s · vence %2$s · %3$d dias · %4$s (%5$s)</string>
+    <string name="reminders_rent_unpaid">Em atraso</string>
+    <string name="reminders_rent_partially_paid">Pagamento parcial</string>
+    <string name="reminders_section_contract">Contrato</string>
+    <string name="reminders_contract_line">Vence %1$s · %2$d dias restantes</string>
+    <string name="reminders_section_documents">Documentos</string>
+    <string name="reminders_document_expired">%1$s · vencido há %2$d dias</string>
+    <string name="reminders_document_expiring">%1$s · vence em %2$d dias</string>
+    <string name="reminders_message_preview">Mensagem</string>
+    <string name="reminders_open_whatsapp">Abrir WhatsApp</string>
+    <string name="reminders_no_phone">Este inquilino não tem um telefone válido cadastrado.</string>
+    <string name="reminders_open_tenant">Ver ficha do inquilino</string>
 </resources>
