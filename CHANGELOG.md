@@ -7,6 +7,23 @@ y este proyecto adhiere a [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-18
+
+### Agregado
+- **Centro de Recordatorios WhatsApp (`#42`)**: listado consolidado de recordatorios de cobro en backend (`GET /api/v1/reminders/whatsapp`, migración `0008_reminders_whatsapp`) y pantalla Android para envío rápido por WhatsApp.
+- **Seguridad operativa y prevención de errores (`#43`)**: endpoints `delete-check` para propiedades, contratos e inquilinos (migración `0009_delete_checks`) y aviso de posibles duplicados antes de crear o borrar registros.
+- **Ciclo de vida de colaboradores (`#44`)**: edición de datos, suspensión/reactivación y restablecimiento de contraseña de colaboradores desde backend (migración `0010_member_lifecycle`) y Android.
+- **Comprobantes, identidad visual y medios de pago (`#45`)**: logo y pie institucional en organización/PDFs, series correlativas de recibos, métodos de pago configurables con borrado lógico y pagos parciales/múltiples (migraciones `0011_invoice_series_payments` y `0012_payment_method_delete`).
+- **Soporte multi-idioma (`#46`)**: selector Español / Portugués en Ajustes y localización reactiva en Android.
+
+### Corregido
+- Uso de `LocalConfiguration.current` en `LocalizedContent` para aplicar correctamente el idioma seleccionado (`#46`).
+- Hallazgos de revisión de código en módulos `#42`–`#45` (rondas 1 a 3).
+
+### Cambiado
+- Optimización de GitHub Actions (`ci.yml`) para reducir el consumo de minutos de CI (`#75`).
+- Actualización del contrato REST en `docs/API_CONTRACT.md` con los endpoints de `#42`–`#45`.
+
 ## [1.0.0] - 2026-12-17
 
 ### Agregado
@@ -36,5 +53,6 @@ y este proyecto adhiere a [Versionado Semántico](https://semver.org/lang/es/).
 - Correcciones de IME, estado de propiedades, drawer y UI en Android (`#27`), e I/O de streams y archivos en `Dispatchers.IO` (`#71`).
 - Múltiples rondas de hardening y revisión en sesión, auth, sync y arquitectura durante Fases 1 y 2.
 
-[Unreleased]: https://github.com/Mobinake/deptos-android/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/Mobinake/deptos-android/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/Mobinake/deptos-android/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Mobinake/deptos-android/releases/tag/v1.0.0
