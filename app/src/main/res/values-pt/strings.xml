@@ -873,4 +873,7 @@
     <string name="invoice_series_created">Série criada.</string>
     <string name="invoice_series_updated">Série atualizada.</string>
     <string name="invoice_series_deleted">Série excluída.</string>
+    <string name="section_document_identity">Identidade em documentos</string>
+    <string name="org_logo_url">URL do logotipo</string>
+    <string name="org_document_footer">Rodapé do documento</string>
 </resources>

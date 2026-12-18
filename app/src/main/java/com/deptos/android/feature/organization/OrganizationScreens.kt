@@ -367,6 +367,22 @@ fun OrganizationFormContent(
                     enabled = enabled,
                     onChange = { onFormChange(form.copy(timezone = it)) },
                 )
+
+                SectionTitle(stringResource(R.string.section_document_identity))
+                Field(
+                    value = form.logoUrl,
+                    label = stringResource(R.string.org_logo_url),
+                    enabled = enabled,
+                    keyboardType = KeyboardType.Uri,
+                    onChange = { onFormChange(form.copy(logoUrl = it)) },
+                )
+                Field(
+                    value = form.documentFooter,
+                    label = stringResource(R.string.org_document_footer),
+                    enabled = enabled,
+                    multiline = true,
+                    onChange = { onFormChange(form.copy(documentFooter = it)) },
+                )
             }
         } else {
             SectionTitle(stringResource(R.string.section_general))
@@ -551,6 +567,22 @@ fun OrganizationFormContent(
                 enabled = enabled,
                 onChange = { onFormChange(form.copy(timezone = it)) },
             )
+
+            SectionTitle(stringResource(R.string.section_document_identity))
+            Field(
+                value = form.logoUrl,
+                label = stringResource(R.string.org_logo_url),
+                enabled = enabled,
+                keyboardType = KeyboardType.Uri,
+                onChange = { onFormChange(form.copy(logoUrl = it)) },
+            )
+            Field(
+                value = form.documentFooter,
+                label = stringResource(R.string.org_document_footer),
+                enabled = enabled,
+                multiline = true,
+                onChange = { onFormChange(form.copy(documentFooter = it)) },
+            )
         }
 
         state.error?.let { error ->
@@ -603,6 +635,7 @@ private fun Field(
     label: String,
     enabled: Boolean,
     keyboardType: KeyboardType = KeyboardType.Text,
+    multiline: Boolean = false,
     onChange: (String) -> Unit,
 ) {
     OutlinedTextField(
@@ -610,7 +643,8 @@ private fun Field(
         onValueChange = onChange,
         label = { Text(label) },
         enabled = enabled,
-        singleLine = true,
+        singleLine = !multiline,
+        minLines = if (multiline) 3 else 1,
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
         modifier = Modifier.fillMaxWidth(),
     )

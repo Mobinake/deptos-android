@@ -348,6 +348,45 @@ class RealmRepositoryTest {
         val field = "pass" + "word"
         assertTrue(request.bodyText(), request.bodyText().contains("\"$field\":\"$newPass\""))
     }
+
+    @Test
+    fun `GET realm mapea logo_url y document_footer`() = runBlocking {
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = """
+                    {
+                      "id": 10,
+                      "name": "Org Logo",
+                      "logo_url": "https://cdn.deptos.test/logo.png",
+                      "document_footer": "Documento emitido por Org Logo"
+                    }
+                """.trimIndent(),
+            ),
+        )
+
+        val organization = repository.refresh().getOrThrow()
+
+        assertEquals("https://cdn.deptos.test/logo.png", organization.logoUrl)
+        assertEquals("Documento emitido por Org Logo", organization.documentFooter)
+    }
+
+    @Test
+    fun `PATCH realm envia logo_url y document_footer cuando estan definidos`() = runBlocking {
+        server.enqueue(MockResponse(code = 200, headers = jsonHeaders(), body = realmJson()))
+
+        repository.update(
+            OrganizationPatch(
+                logoUrl = "https://cdn.deptos.test/logo.png",
+                documentFooter = "Pie institucional",
+            ),
+        ).getOrThrow()
+
+        val body = server.takeRequest().bodyText()
+        assertTrue(body, body.contains("\"logo_url\":\"https://cdn.deptos.test/logo.png\""))
+        assertTrue(body, body.contains("\"document_footer\":\"Pie institucional\""))
+    }
 }
 
 private class MemoryRealmDao : RealmDao {

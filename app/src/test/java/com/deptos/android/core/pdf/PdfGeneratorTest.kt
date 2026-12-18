@@ -23,6 +23,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -205,5 +206,62 @@ class PdfGeneratorTest {
         assertEquals(Intent.ACTION_CHOOSER, started.action)
         assertTrue(started.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
         assertTrue(started.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+    }
+
+    @Test
+    fun `incluye logo y pie institucional cuando estan configurados`() = runBlocking {
+        val loader = FakeLogoLoader(bytes = "logo-bytes".toByteArray())
+        generator.logoLoader = loader
+        val organization = sampleOrganization().copy(
+            logoUrl = "https://cdn.deptos.test/logo.png",
+            documentFooter = "Pie institucional",
+        )
+
+        val file = generator.paymentReceipt(organization, tenant(), rentDetail()).getOrThrow()
+
+        assertTrue(file.isFile)
+        assertEquals("https://cdn.deptos.test/logo.png", loader.requested)
+        val blocks = writer.capturedBlocks
+        assertEquals("logo-bytes", blocks.first().image?.decodeToString())
+        assertEquals("Pie institucional", blocks.last().text)
+    }
+
+    @Test
+    fun `si el logo falla genera el pdf sin logo y conserva el pie`() = runBlocking {
+        generator.logoLoader = FakeLogoLoader(error = IllegalStateException("logo inaccesible"))
+        val organization = sampleOrganization().copy(
+            logoUrl = "https://cdn.deptos.test/missing.png",
+            documentFooter = "Pie institucional",
+        )
+
+        val result = generator.rentNotice(organization, tenant(), rentDetail())
+
+        assertTrue(result.isSuccess)
+        assertTrue(writer.capturedBlocks.none { it.image != null })
+        assertTrue(writer.capturedBlocks.any { it.text == "Pie institucional" })
+    }
+
+    @Test
+    fun `sin logo_url no intenta descargar logo`() = runBlocking {
+        val loader = FakeLogoLoader(bytes = "logo-bytes".toByteArray())
+        generator.logoLoader = loader
+
+        generator.contractSummary(sampleOrganization(), tenant()).getOrThrow()
+
+        assertNull(loader.requested)
+        assertTrue(writer.capturedBlocks.none { it.image != null })
+    }
+}
+
+private class FakeLogoLoader(
+    private val bytes: ByteArray? = null,
+    private val error: Throwable? = null,
+) : LogoLoader {
+    var requested: String? = null
+
+    override fun load(url: String): ByteArray? {
+        requested = url
+        error?.let { throw it }
+        return bytes
     }
 }

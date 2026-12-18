@@ -19,15 +19,23 @@ enum class PdfStyle {
     SUBTITLE,
     BODY,
     MUTED,
+    IMAGE,
 }
 
 data class PdfBlock(
-    val text: String,
+    val text: String = "",
     val style: PdfStyle = PdfStyle.BODY,
+    val image: ByteArray? = null,
 )
 
 object PdfContent {
-    fun rentNotice(organization: Organization, tenant: Tenant, rent: RentDetail): List<PdfBlock> = buildList {
+    fun rentNotice(
+        organization: Organization,
+        tenant: Tenant,
+        rent: RentDetail,
+        logo: ByteArray? = null,
+    ): List<PdfBlock> = buildList {
+        logo?.takeIf { it.isNotEmpty() }?.let { add(PdfBlock(style = PdfStyle.IMAGE, image = it)) }
         add(PdfBlock(PdfKind.RENT_NOTICE.title, PdfStyle.TITLE))
         addAll(organizationBlocks(organization))
         add(PdfBlock("Inquilino: ${tenant.name}"))
@@ -45,6 +53,7 @@ object PdfContent {
         add(PdfBlock("Pagado: ${MoneyFormat.format(rent.total.payment, symbol)}"))
         add(PdfBlock("Saldo pendiente: ${MoneyFormat.format(rent.total.remaining, symbol)}"))
         addAll(bankBlocks(organization))
+        addAll(footerBlocks(organization))
     }
 
     fun paymentReceipt(
@@ -52,7 +61,9 @@ object PdfContent {
         tenant: Tenant,
         rent: RentDetail,
         payment: RentPayment? = null,
+        logo: ByteArray? = null,
     ): List<PdfBlock> = buildList {
+        logo?.takeIf { it.isNotEmpty() }?.let { add(PdfBlock(style = PdfStyle.IMAGE, image = it)) }
         add(PdfBlock(PdfKind.PAYMENT_RECEIPT.title, PdfStyle.TITLE))
         addAll(organizationBlocks(organization))
         add(PdfBlock("Inquilino: ${tenant.name}"))
@@ -76,9 +87,15 @@ object PdfContent {
         add(PdfBlock("Total pagado: ${MoneyFormat.format(rent.total.payment, symbol)}"))
         add(PdfBlock("Saldo pendiente: ${MoneyFormat.format(rent.total.remaining, symbol)}"))
         add(PdfBlock("TOTAL DEL PERÍODO: ${MoneyFormat.format(rent.total.grandTotal, symbol)}"))
+        addAll(footerBlocks(organization))
     }
 
-    fun contractSummary(organization: Organization, tenant: Tenant): List<PdfBlock> = buildList {
+    fun contractSummary(
+        organization: Organization,
+        tenant: Tenant,
+        logo: ByteArray? = null,
+    ): List<PdfBlock> = buildList {
+        logo?.takeIf { it.isNotEmpty() }?.let { add(PdfBlock(style = PdfStyle.IMAGE, image = it)) }
         add(PdfBlock(PdfKind.CONTRACT_SUMMARY.title, PdfStyle.TITLE))
         addAll(organizationBlocks(organization))
         add(PdfBlock("Inquilino: ${tenant.name}"))
@@ -130,6 +147,11 @@ object PdfContent {
                 )
             }
         }
+        addAll(footerBlocks(organization))
+    }
+
+    private fun footerBlocks(organization: Organization): List<PdfBlock> = buildList {
+        organization.documentFooter?.takeIf { it.isNotBlank() }?.let { add(PdfBlock(it, PdfStyle.MUTED)) }
     }
 
     private fun organizationBlocks(organization: Organization): List<PdfBlock> = buildList {
