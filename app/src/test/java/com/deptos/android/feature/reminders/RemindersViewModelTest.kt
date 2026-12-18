@@ -192,7 +192,7 @@ class RemindersViewModelTest {
                                 expired = true,
                             ),
                         ),
-                        totalDebt = "250000.00",
+                        totalDebt = "1000000.00",
                         message = "Parte 2",
                     ),
                     reminder(tenantId = 2, tenantName = "Luis Gómez"),
@@ -208,7 +208,7 @@ class RemindersViewModelTest {
         val merged = state.reminders.first()
         assertEquals(listOf(3L, 4L), merged.unpaidRents.map { it.term })
         assertEquals(1, merged.documents.size)
-        assertEquals("750000.00", merged.totalDebt)
+        assertEquals("1000000.00", merged.totalDebt)
         assertEquals("Parte 1\n\nParte 2", merged.message)
     }
 

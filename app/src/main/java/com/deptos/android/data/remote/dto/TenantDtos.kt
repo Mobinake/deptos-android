@@ -53,7 +53,7 @@ data class SecurityDepositDto(
     val kind: String,
     val amount: String,
     val date: String,
-    @SerialName("payment_type") val paymentType: String,
+    @SerialName("payment_type") val paymentType: String? = null,
     @SerialName("payment_method") val paymentMethod: String? = null,
     @SerialName("payment_method_label") val paymentMethodLabel: String? = null,
     val reference: String? = null,

@@ -22,6 +22,7 @@ import com.deptos.android.testing.deptosApi
 import com.deptos.android.testing.jsonHeaders
 import com.deptos.android.testing.monthlyRentsJson
 import com.deptos.android.testing.rentDetailJson
+import com.deptos.android.testing.rentPaymentJson
 import com.deptos.android.testing.rentSummaryJson
 import com.deptos.android.testing.testJson
 import java.math.BigDecimal
@@ -244,6 +245,54 @@ class RentRepositoryTest {
         assertEquals(DefaultRentRepository.OFFLINE_PAYMENT_MESSAGE, failure.detail)
         assertEquals(0, server.requestCount)
         assertTrue(database.pendingSyncOpDao().allFifo().isEmpty())
+    }
+
+    @Test
+    fun `pago con metodo custom tolera payment_type nulo en la respuesta`() = runBlocking {
+        server.enqueue(
+            MockResponse(
+                code = 201,
+                headers = jsonHeaders(),
+                body = rentDetailJson(
+                    id = 101,
+                    tenantId = 21,
+                    term = 2026120100L,
+                    status = "partially_paid",
+                    grandTotal = "1600000.00",
+                    payment = "600000.00",
+                    remaining = "1000000.00",
+                    paymentsJson = rentPaymentJson(
+                        id = 50,
+                        paymentType = null,
+                        paymentMethod = "alias_sipap",
+                        paymentMethodLabel = "Alias SIPAP",
+                    ),
+                    updatedAt = "2026-12-03T10:00:00Z",
+                ),
+            ),
+        )
+
+        val result = repository.recordPayment(
+            tenantId = 21,
+            term = 2026120100L,
+            draft = RentPaymentDraft(
+                amount = "600000.00",
+                date = "2026-12-03",
+                paymentType = PaymentType.OTHER,
+                paymentMethod = "alias_sipap",
+            ),
+        )
+
+        assertTrue(result.isSuccess)
+        val request = server.takeRequest()
+        assertTrue(request.bodyText().contains("\"payment_method\":\"alias_sipap\""))
+        val payment = result.getOrThrow().payments.single()
+        assertEquals(PaymentType.OTHER, payment.paymentType)
+        assertEquals("alias_sipap", payment.paymentMethodCode)
+        assertEquals("Alias SIPAP", payment.paymentMethodLabel)
+        val stored = database.rentDao().paymentsFor(101).single()
+        assertEquals("other", stored.paymentType)
+        assertEquals("alias_sipap", stored.paymentMethod)
     }
 
     @Test

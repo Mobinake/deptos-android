@@ -2,6 +2,7 @@ import secrets
 from datetime import date, timedelta
 from zoneinfo import ZoneInfo
 
+from app.services.reminders import _normalize_phone
 from tests.helpers import add_collaborator, bearer, create_owner_realm, signup_owner
 
 _TZ = ZoneInfo("America/Asuncion")
@@ -240,6 +241,49 @@ def test_whatsapp_reminders_thresholds_and_missing_phone(client) -> None:
     assert only_contract["total_debt"] == "0.00"
     assert only_contract["contract"]["days_remaining"] == 4
     assert only_contract["documents"] == []
+
+
+def test_phone_normalization_rejects_extensions() -> None:
+    assert _normalize_phone("+595 981 123456") == "595981123456"
+    assert _normalize_phone("+595 981 123456 ext 7") is None
+    assert _normalize_phone("+595 981 123456 x7") is None
+    assert _normalize_phone("+595 981 123456 #7") is None
+
+
+def test_whatsapp_reminders_allocate_credit_oldest_first_across_periods(client) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+    lease = _setup_base(client, headers)
+    prop = _create_property(client, headers, "Depto Crédito")
+    today = _today()
+    begin = _first_of_month(today, -2)
+    tenant = _create_tenant(
+        client,
+        headers,
+        lease["id"],
+        prop["id"],
+        name="Crédito Antiguo",
+        begin_date=begin,
+        end_date=today,
+        phone="+595 981 123456",
+    )
+    terms = [
+        item["term"]
+        for item in client.get(
+            f"/api/v1/rents/tenant/{tenant['id']}", headers=headers
+        ).json()["items"]
+    ]
+    assert len(terms) == 3
+
+    _pay(client, headers, tenant["id"], terms[-1], "1200000")
+    response = client.get("/api/v1/reminders/whatsapp", headers=headers)
+    assert response.status_code == 200, response.text
+    item = response.json()["items"][0]
+    assert [rent["term"] for rent in item["unpaid_rents"]] == [terms[1], terms[2]]
+    assert [rent["amount"] for rent in item["unpaid_rents"]] == ["800000.00", "1000000.00"]
+    assert item["unpaid_rents"][0]["status"] == "partially_paid"
+    assert item["unpaid_rents"][1]["status"] == "unpaid"
+    assert item["total_debt"] == "1800000.00"
 
 
 def test_whatsapp_reminders_validation_rbac_and_realm_isolation(client, db_session) -> None:

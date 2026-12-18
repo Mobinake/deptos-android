@@ -24,6 +24,7 @@ from app.schemas.reminder import (
 from app.services.rent_engine import ZERO, quantize
 
 _PHONE_CLEAN = re.compile(r"[^\d+]")
+_PHONE_ALLOWED = re.compile(r"^[\d\s+().-]+$")
 
 
 def _realm_today(realm: Realm) -> date:
@@ -37,7 +38,10 @@ def _realm_today(realm: Realm) -> date:
 def _normalize_phone(raw: str | None) -> str | None:
     if not raw:
         return None
-    candidate = _PHONE_CLEAN.sub("", raw.strip())
+    stripped = raw.strip()
+    if not _PHONE_ALLOWED.fullmatch(stripped):
+        return None
+    candidate = _PHONE_CLEAN.sub("", stripped)
     candidate = candidate.replace("+", "")
     if not candidate:
         return None
@@ -95,13 +99,6 @@ def _build_message(
             )
     lines.append("Gracias.")
     return "\n".join(lines)
-
-
-def _rent_own_balance(rent: Rent) -> Decimal:
-    # why: grand_total incluye el balance arrastrado del período anterior;
-    # restarlo evita contar dos veces la misma deuda en varios meses.
-    own_total = quantize(rent.grand_total) - quantize(rent.balance)
-    return quantize(own_total - quantize(rent.payment))
 
 
 def whatsapp_reminders(
@@ -169,35 +166,39 @@ def whatsapp_reminders(
     items: list[TenantReminderOut] = []
     for tenant in tenants:
         tenant_rents = rents_by_tenant[tenant.id]
+        credit = quantize(
+            sum((quantize(rent.payment) for rent in tenant_rents), ZERO)
+        )
+        remaining_by_rent: dict[int, Decimal] = {}
+        paid_by_rent: dict[int, Decimal] = {}
+        for rent in tenant_rents:
+            own_total = quantize(quantize(rent.grand_total) - quantize(rent.balance))
+            if own_total < ZERO:
+                own_total = ZERO
+            applied = quantize(min(credit, own_total)) if credit > ZERO else ZERO
+            remaining_by_rent[rent.id] = quantize(own_total - applied)
+            paid_by_rent[rent.id] = applied
+            credit = quantize(credit - applied)
         past_rents = [rent for rent in tenant_rents if rent.due_date <= today]
-        outstanding = ZERO
-        if past_rents:
-            last_rent = past_rents[-1]
-            outstanding = quantize(
-                quantize(last_rent.grand_total) - quantize(last_rent.payment)
-            )
-            if outstanding < ZERO:
-                outstanding = ZERO
         unpaid_items: list[UnpaidRentReminderOut] = []
-        if outstanding > ZERO:
-            for rent in past_rents:
-                days_overdue = (today - rent.due_date).days
-                if days_overdue < unpaid_days:
-                    continue
-                own_balance = _rent_own_balance(rent)
-                if own_balance <= ZERO:
-                    continue
-                paid = quantize(rent.payment)
-                unpaid_items.append(
-                    UnpaidRentReminderOut(
-                        term=rent.term,
-                        period_start=rent.period_start,
-                        due_date=rent.due_date,
-                        days_overdue=days_overdue,
-                        amount=own_balance,
-                        status="unpaid" if paid == ZERO else "partially_paid",
-                    )
+        for rent in past_rents:
+            days_overdue = (today - rent.due_date).days
+            if days_overdue < unpaid_days:
+                continue
+            remaining = remaining_by_rent[rent.id]
+            if remaining <= ZERO:
+                continue
+            applied = paid_by_rent[rent.id]
+            unpaid_items.append(
+                UnpaidRentReminderOut(
+                    term=rent.term,
+                    period_start=rent.period_start,
+                    due_date=rent.due_date,
+                    days_overdue=days_overdue,
+                    amount=remaining,
+                    status="unpaid" if applied == ZERO else "partially_paid",
                 )
+            )
         outstanding = quantize(sum((item.amount for item in unpaid_items), ZERO))
 
         contract: ContractReminderOut | None = None

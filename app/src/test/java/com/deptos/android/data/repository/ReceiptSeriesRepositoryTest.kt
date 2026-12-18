@@ -1,5 +1,6 @@
 package com.deptos.android.data.repository
 
+import com.deptos.android.core.network.SessionTokens
 import com.deptos.android.domain.model.ReceiptSeriesDraft
 import com.deptos.android.testing.bodyText
 import com.deptos.android.testing.deptosApi
@@ -24,13 +25,15 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class ReceiptSeriesRepositoryTest {
     private lateinit var server: MockWebServer
+    private lateinit var tokens: SessionTokens
     private lateinit var repository: DefaultReceiptSeriesRepository
 
     @Before
     fun setUp() {
         server = MockWebServer()
         server.start()
-        repository = DefaultReceiptSeriesRepository(deptosApi(server.url("/")))
+        tokens = SessionTokens()
+        repository = DefaultReceiptSeriesRepository(deptosApi(server.url("/")), tokens)
     }
 
     @After
@@ -182,6 +185,61 @@ class ReceiptSeriesRepositoryTest {
         val request = server.takeRequest()
         assertEquals("DELETE", request.method)
         assertEquals("/api/v1/realm/receipt-series/3", request.target)
+        assertTrue(repository.observe().first().isEmpty())
+    }
+
+    @Test
+    fun `refresh conserva una serie inactiva creada localmente`() = runBlocking {
+        server.enqueue(
+            MockResponse(
+                code = 201,
+                headers = jsonHeaders(),
+                body = receiptSeriesJson(id = 9, prefix = "N", active = false),
+            ),
+        )
+        val created = repository.create(
+            ReceiptSeriesDraft(prefix = "N", initialNumber = 1, active = false),
+        ).getOrThrow()
+        assertFalse(created.active)
+        server.takeRequest()
+
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = "[" + receiptSeriesJson(id = 3, prefix = "R", active = true) + "]",
+            ),
+        )
+        assertTrue(repository.refresh().isSuccess)
+
+        val series = repository.observe().first()
+        assertEquals(listOf(3, 9), series.map { it.id })
+        assertFalse(series.first { it.id == 9 }.active)
+    }
+
+    @Test
+    fun `cambio de sesion limpia el cache y un refresh fallido no muestra series ajenas`() = runBlocking {
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = "[" + receiptSeriesJson(id = 3, prefix = "R", active = true) + "]",
+            ),
+        )
+        assertTrue(repository.refresh().isSuccess)
+        assertEquals(listOf(3), repository.observe().first().map { it.id })
+
+        tokens.beginSession(access = "token-a", refresh = "refresh-a")
+        assertTrue(repository.observe().first().isEmpty())
+
+        server.enqueue(
+            MockResponse(
+                code = 500,
+                headers = jsonHeaders(),
+                body = """{"detail":"error"}""",
+            ),
+        )
+        assertTrue(repository.refresh().isFailure)
         assertTrue(repository.observe().first().isEmpty())
     }
 }

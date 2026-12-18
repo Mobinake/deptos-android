@@ -9,12 +9,15 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -81,4 +84,30 @@ class LanguageStoreTest {
         assertEquals(AppLanguage.PORTUGUESE, AppLanguage.fromTag("pt-BR"))
         assertEquals(AppLanguage.PORTUGUESE, AppLanguage.fromTag("PT-BR"))
     }
+
+    @Test
+    fun `error de lectura de DataStore cae en espanol sin escribir`() = runBlocking {
+        val store = LanguageStore(FailingDataStore(IOException("disco ilegible")))
+
+        assertEquals(AppLanguage.SPANISH, store.read())
+        assertEquals(AppLanguage.SPANISH, store.language.first())
+    }
+
+    @Test
+    fun `error que no es IOException se propaga`() = runBlocking {
+        val store = LanguageStore(FailingDataStore(IllegalStateException("corrupcion")))
+
+        val failure = runCatching { store.read() }.exceptionOrNull()
+
+        assertTrue(failure is IllegalStateException)
+    }
+}
+
+private class FailingDataStore(
+    private val failure: Throwable,
+) : DataStore<Preferences> {
+    override val data: Flow<Preferences> = flow { throw failure }
+
+    override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences =
+        throw failure
 }

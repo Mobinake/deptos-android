@@ -1,3 +1,12 @@
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import sessionmaker
+
+from app.core.database import Base
+from app.core.errors import NotFoundError
+from app.core.security import hash_password
+from app.models.realm import Realm
+from app.models.user import User
+from app.services.realm import deactivate_member
 from tests.helpers import (
     bearer,
     create_owner_realm,
@@ -142,6 +151,9 @@ def test_deactivate_reactivate_and_include_inactive(client) -> None:
     assert deactivated.json()["is_active"] is False
 
     assert client.get("/api/v1/auth/me", headers=collab_headers).status_code == 401
+    reused = client.get("/api/v1/realm/members", headers=collab_headers)
+    assert reused.status_code == 401
+    assert reused.json()["error"]["code"] == "INVALID_TOKEN"
     assert (
         client.post(
             "/api/v1/auth/refresh",
@@ -239,6 +251,84 @@ def test_password_reset_revokes_sessions(client) -> None:
     )
     assert alias_reset.status_code == 204, alias_reset.text
     login(client, email=collaborator["email"], password=alias_password)
+
+
+def test_member_lifecycle_rejects_stale_membership_across_sessions(tmp_path) -> None:
+    db_path = tmp_path / "membership.db"
+    engine = create_engine(
+        f"sqlite:///{db_path}",
+        connect_args={"check_same_thread": False, "timeout": 30},
+    )
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
+
+    with factory() as setup:
+        owner = User(
+            email=random_email("owner"),
+            firstname="Dueño",
+            lastname="Sesiones",
+            hashed_password=hash_password(random_password()),
+            is_active=True,
+        )
+        setup.add(owner)
+        setup.flush()
+        realm = Realm(name="Membresías", owner_id=owner.id)
+        setup.add(realm)
+        setup.flush()
+        owner.realm_id = realm.id
+        first = User(
+            email=random_email("collab-a"),
+            firstname="A",
+            lastname="Original",
+            hashed_password=hash_password(random_password()),
+            is_active=True,
+            realm_id=realm.id,
+        )
+        second = User(
+            email=random_email("collab-b"),
+            firstname="B",
+            lastname="Reemplazo",
+            hashed_password=hash_password(random_password()),
+            is_active=True,
+            realm_id=realm.id,
+        )
+        setup.add_all([first, second])
+        setup.flush()
+        realm.collaborator_id = first.id
+        setup.commit()
+        realm_id = realm.id
+        first_id = first.id
+        second_id = second.id
+
+    with factory() as stale_session:
+        stale_realm = stale_session.scalar(select(Realm).where(Realm.id == realm_id))
+        assert stale_realm is not None
+        assert stale_realm.collaborator_id == first_id
+        stale_session.commit()
+
+        with factory() as other_session:
+            other_realm = other_session.get(Realm, realm_id)
+            assert other_realm is not None
+            other_realm.collaborator_id = second_id
+            other_session.commit()
+
+        try:
+            deactivate_member(stale_session, stale_realm, first_id)
+        except NotFoundError:
+            pass
+        else:
+            raise AssertionError("Debe rechazar la membresía reemplazada.")
+        stale_session.rollback()
+        assert stale_realm.collaborator_id == second_id
+
+    with factory() as check:
+        stored_first = check.get(User, first_id)
+        stored_second = check.get(User, second_id)
+        stored_realm = check.get(Realm, realm_id)
+        assert stored_first is not None and stored_first.is_active is True
+        assert stored_second is not None and stored_second.is_active is True
+        assert stored_realm is not None and stored_realm.collaborator_id == second_id
+    engine.dispose()
 
 
 def test_member_lifecycle_requires_auth_and_realm_isolation(client, db_session) -> None:

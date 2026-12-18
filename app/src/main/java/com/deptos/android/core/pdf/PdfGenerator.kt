@@ -55,25 +55,31 @@ class AndroidPdfDocumentWriter @Inject constructor() : PdfDocumentWriter {
         blocks.forEach { block ->
             val imageBytes = block.image
             if (imageBytes != null) {
-                val bitmap = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
-                if (bitmap != null) {
-                    val maxHeight = 96f
-                    val scale = minOf(
-                        contentWidth / bitmap.width,
-                        maxHeight / bitmap.height,
-                        1f,
-                    )
-                    val drawWidth = bitmap.width * scale
-                    val drawHeight = bitmap.height * scale
-                    if (y + drawHeight > pageHeight - margin) startNewPage()
-                    val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-                    canvas.drawBitmap(
-                        bitmap,
-                        null,
-                        RectF(margin, y, margin + drawWidth, y + drawHeight),
-                        imagePaint,
-                    )
-                    y += drawHeight + 10f
+                val maxHeight = LOGO_MAX_HEIGHT
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size, bounds)
+                val sampleSize = LogoBitmapLimits.sampleSize(bounds.outWidth, bounds.outHeight, contentWidth, maxHeight)
+                if (sampleSize != null) {
+                    val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+                    val bitmap = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size, options)
+                    if (bitmap != null) {
+                        val scale = minOf(
+                            contentWidth / bitmap.width,
+                            maxHeight / bitmap.height,
+                            1f,
+                        )
+                        val drawWidth = bitmap.width * scale
+                        val drawHeight = bitmap.height * scale
+                        if (y + drawHeight > pageHeight - margin) startNewPage()
+                        val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                        canvas.drawBitmap(
+                            bitmap,
+                            null,
+                            RectF(margin, y, margin + drawWidth, y + drawHeight),
+                            imagePaint,
+                        )
+                        y += drawHeight + 10f
+                    }
                 }
                 return@forEach
             }
@@ -152,6 +158,24 @@ class AndroidPdfDocumentWriter @Inject constructor() : PdfDocumentWriter {
         return pieces.ifEmpty { listOf(word) }
     }
 }
+
+internal object LogoBitmapLimits {
+    const val MAX_SOURCE_SIDE = 4096
+    const val MAX_SOURCE_PIXELS = 16_000_000L
+
+    fun sampleSize(width: Int, height: Int, maxWidth: Float, maxHeight: Float): Int? {
+        if (width <= 0 || height <= 0) return null
+        if (width > MAX_SOURCE_SIDE || height > MAX_SOURCE_SIDE) return null
+        if (width.toLong() * height.toLong() > MAX_SOURCE_PIXELS) return null
+        val safeWidth = maxWidth.coerceAtLeast(1f)
+        val safeHeight = maxHeight.coerceAtLeast(1f)
+        var sample = 1
+        while (width / sample > safeWidth || height / sample > safeHeight) sample *= 2
+        return sample
+    }
+}
+
+private const val LOGO_MAX_HEIGHT = 96f
 
 interface LogoLoader {
     fun load(url: String): ByteArray?

@@ -251,6 +251,17 @@ class PdfGeneratorTest {
         assertNull(loader.requested)
         assertTrue(writer.capturedBlocks.none { it.image != null })
     }
+
+    @Test
+    fun `limites del logo reducen el bitmap al tamano de dibujo y descartan dimensiones inseguras`() {
+        assertEquals(32, LogoBitmapLimits.sampleSize(4000, 3000, 523f, 96f))
+        assertEquals(1, LogoBitmapLimits.sampleSize(120, 60, 523f, 96f))
+        assertEquals(8, LogoBitmapLimits.sampleSize(800, 600, 110f, 96f))
+        assertNull(LogoBitmapLimits.sampleSize(8000, 6000, 523f, 96f))
+        assertNull(LogoBitmapLimits.sampleSize(5000, 100, 523f, 96f))
+        assertNull(LogoBitmapLimits.sampleSize(0, 100, 523f, 96f))
+        assertNull(LogoBitmapLimits.sampleSize(-10, -10, 523f, 96f))
+    }
 }
 
 private class FakeLogoLoader(

@@ -1,5 +1,6 @@
 package com.deptos.android.data.repository
 
+import com.deptos.android.core.network.SessionTokens
 import com.deptos.android.core.network.toApiFailure
 import com.deptos.android.data.remote.DeptosApi
 import com.deptos.android.data.remote.dto.ReceiptSeriesCreateDto
@@ -18,17 +19,27 @@ import kotlinx.coroutines.flow.update
 @Singleton
 class DefaultReceiptSeriesRepository @Inject constructor(
     private val api: DeptosApi,
+    private val tokens: SessionTokens,
 ) : ReceiptSeriesRepository {
     private val series = MutableStateFlow<List<ReceiptSeries>>(emptyList())
+    @Volatile
+    private var cachedSessionId: Long = tokens.sessionId
 
-    override fun observe(): Flow<List<ReceiptSeries>> = series.asStateFlow()
+    override fun observe(): Flow<List<ReceiptSeries>> {
+        clearIfSessionChanged()
+        return series.asStateFlow()
+    }
 
     override suspend fun refresh(): Result<Unit> = apiCall {
-        val fetched = api.receiptSeries()
-        series.value = fetched.map { it.toDomain() }.sorted()
+        clearIfSessionChanged()
+        val fetched = api.receiptSeries().map { it.toDomain() }
+        val fetchedIds = fetched.mapTo(HashSet()) { it.id }
+        val retained = series.value.filter { !it.active && it.id !in fetchedIds }
+        series.value = (fetched + retained).sorted()
     }
 
     override suspend fun create(draft: ReceiptSeriesDraft): Result<ReceiptSeries> = apiCall {
+        clearIfSessionChanged()
         val dto = api.createReceiptSeries(
             ReceiptSeriesCreateDto(
                 name = draft.name?.trim()?.takeIf { it.isNotEmpty() },
@@ -48,6 +59,7 @@ class DefaultReceiptSeriesRepository @Inject constructor(
     }
 
     override suspend fun update(id: Int, draft: ReceiptSeriesDraft): Result<ReceiptSeries> = apiCall {
+        clearIfSessionChanged()
         val dto = api.updateReceiptSeries(
             id = id,
             body = ReceiptSeriesUpdateDto(
@@ -68,6 +80,7 @@ class DefaultReceiptSeriesRepository @Inject constructor(
     }
 
     override suspend fun setActive(id: Int, active: Boolean): Result<ReceiptSeries> = apiCall {
+        clearIfSessionChanged()
         val dto = api.updateReceiptSeries(id = id, body = ReceiptSeriesUpdateDto(active = active))
         val updated = dto.toDomain()
         series.update { existing ->
@@ -77,8 +90,17 @@ class DefaultReceiptSeriesRepository @Inject constructor(
     }
 
     override suspend fun delete(id: Int): Result<Unit> = apiCall {
+        clearIfSessionChanged()
         api.deleteReceiptSeries(id)
         series.update { existing -> existing.filterNot { it.id == id } }
+    }
+
+    private fun clearIfSessionChanged() {
+        val current = tokens.sessionId
+        if (cachedSessionId != current) {
+            cachedSessionId = current
+            series.value = emptyList()
+        }
     }
 
     private suspend fun <T> apiCall(block: suspend () -> T): Result<T> = try {

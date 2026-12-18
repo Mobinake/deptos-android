@@ -125,10 +125,23 @@ def list_members(db: Session, realm: Realm, *, include_inactive: bool = False) -
     return members
 
 
+def _lock_realm_fresh(db: Session, realm: Realm) -> None:
+    lock_realm(db, realm.id)
+    db.refresh(realm)
+
+
+def _load_user_fresh(db: Session, user_id: int) -> User | None:
+    return db.scalar(
+        select(User)
+        .where(User.id == user_id)
+        .execution_options(populate_existing=True)
+    )
+
+
 def _get_collaborator(db: Session, realm: Realm, user_id: int) -> User:
     if realm.collaborator_id is None or realm.collaborator_id != user_id:
         raise NotFoundError("Colaborador no encontrado en la organización.")
-    user = db.get(User, user_id)
+    user = _load_user_fresh(db, user_id)
     if user is None:
         raise NotFoundError("Colaborador no encontrado en la organización.")
     return user
@@ -140,7 +153,7 @@ def update_member(
     user_id: int,
     payload: MemberPatchIn,
 ) -> MemberOut:
-    lock_realm(db, realm.id)
+    _lock_realm_fresh(db, realm)
     user = _get_collaborator(db, realm, user_id)
     data = payload.model_dump(exclude_unset=True)
     if "email" in data:
@@ -160,7 +173,7 @@ def update_member(
 
 
 def deactivate_member(db: Session, realm: Realm, user_id: int) -> MemberOut:
-    lock_realm(db, realm.id)
+    _lock_realm_fresh(db, realm)
     user = _get_collaborator(db, realm, user_id)
     if user.is_active:
         user.is_active = False
@@ -171,7 +184,7 @@ def deactivate_member(db: Session, realm: Realm, user_id: int) -> MemberOut:
 
 
 def activate_member(db: Session, realm: Realm, user_id: int) -> MemberOut:
-    lock_realm(db, realm.id)
+    _lock_realm_fresh(db, realm)
     user = _get_collaborator(db, realm, user_id)
     if not user.is_active:
         user.is_active = True
@@ -186,7 +199,7 @@ def reset_member_password(
     user_id: int,
     payload: MemberPasswordIn,
 ) -> None:
-    lock_realm(db, realm.id)
+    _lock_realm_fresh(db, realm)
     user = _get_collaborator(db, realm, user_id)
     user.hashed_password = hash_password(payload.password)
     user.must_change_password = False
@@ -204,7 +217,12 @@ def _revoke_user_tokens(db: Session, user: User) -> None:
 
 
 def add_collaborator(db: Session, realm: Realm, payload: MemberCreateIn) -> MemberOut:
-    current = db.get(User, realm.collaborator_id) if realm.collaborator_id is not None else None
+    _lock_realm_fresh(db, realm)
+    current = (
+        _load_user_fresh(db, realm.collaborator_id)
+        if realm.collaborator_id is not None
+        else None
+    )
     if current is not None and current.is_active:
         raise ConflictError(
             "La organización ya tiene un colaborador activo.",
@@ -244,6 +262,7 @@ def add_collaborator(db: Session, realm: Realm, payload: MemberCreateIn) -> Memb
 
 
 def remove_collaborator(db: Session, realm: Realm, user_id: int) -> None:
+    _lock_realm_fresh(db, realm)
     user = _get_collaborator(db, realm, user_id)
     realm.collaborator_id = None
     user.is_active = False

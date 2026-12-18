@@ -8,7 +8,7 @@ from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.errors import ConflictError, NotFoundError
+from app.core.errors import ConflictError, DomainError, NotFoundError
 from app.models.lease import Lease, LeaseTimeRange
 from app.models.property import Property
 from app.models.realm import Realm
@@ -679,12 +679,20 @@ def record_payments(
 
     try:
         for item in payload.payments:
-            resolved = billing.resolve_payment_method(
-                db,
-                realm,
-                payment_type=item.payment_type,
-                payment_method=item.payment_method,
+            billing.validate_receipt_date(db, realm, item.date)
+        resolved_payments = [
+            (
+                item,
+                billing.resolve_payment_method(
+                    db,
+                    realm,
+                    payment_type=item.payment_type,
+                    payment_method=item.payment_method,
+                ),
             )
+            for item in payload.payments
+        ]
+        for item, resolved in resolved_payments:
             receipt = billing.assign_receipt_number(db, realm, item.date)
             db.add(
                 RentPayment(
@@ -712,6 +720,9 @@ def record_payments(
             body=body,
         )
         db.commit()
+    except DomainError:
+        db.rollback()
+        raise
     except IntegrityError:
         db.rollback()
         replayed = idempotency.replay(db, realm.id, idempotency_request)

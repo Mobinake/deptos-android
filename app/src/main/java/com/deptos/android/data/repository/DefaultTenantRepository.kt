@@ -668,7 +668,14 @@ class DefaultTenantRepository @Inject constructor(
         val name = draft.name.trim()
         val taxId = draft.taxId.orEmpty().trim()
         if (name.isEmpty() && taxId.isEmpty()) return null
-        val candidates = dao.all().filter { tenant ->
+        val stored = try {
+            dao.all()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            return null
+        }
+        val candidates = stored.filter { tenant ->
             tenant.localId != localId && tenant.terminationDate == null
         }
         val byName = if (name.isEmpty()) {

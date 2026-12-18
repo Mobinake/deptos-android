@@ -33,7 +33,7 @@ data class RentPaymentDto(
     val id: Int,
     val date: String,
     val amount: String,
-    @SerialName("payment_type") val paymentType: String,
+    @SerialName("payment_type") val paymentType: String? = null,
     @SerialName("payment_method") val paymentMethod: String? = null,
     @SerialName("payment_method_label") val paymentMethodLabel: String? = null,
     @SerialName("receipt_series_id") val receiptSeriesId: Int? = null,

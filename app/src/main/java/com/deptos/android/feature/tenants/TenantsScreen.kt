@@ -1297,6 +1297,30 @@ private fun SettlementRow(
     }
 }
 
+internal fun depositDraftForSelection(
+    kind: String,
+    amount: String,
+    date: String,
+    selectedCode: String,
+    reference: String,
+    paymentMethods: List<PaymentMethod>,
+): SecurityDepositDraft {
+    val selectedMethod = paymentMethods.firstOrNull { it.code == selectedCode }
+    val paymentType = when {
+        selectedMethod == null -> PaymentType.fromWire(selectedCode)
+        selectedMethod.isStandard -> PaymentType.fromWire(selectedMethod.code)
+        else -> PaymentType.OTHER
+    }
+    return SecurityDepositDraft(
+        kind = SecurityDepositKind.fromWire(kind),
+        amount = amount.trim(),
+        date = date.trim(),
+        paymentType = paymentType,
+        reference = reference.trim(),
+        paymentMethod = selectedMethod?.takeIf { !it.isStandard }?.code,
+    )
+}
+
 @Composable
 private fun DepositDialog(
     saving: Boolean,
@@ -1376,16 +1400,14 @@ private fun DepositDialog(
             TextButton(
                 enabled = !saving,
                 onClick = {
-                    val selectedMethod = paymentMethods.firstOrNull { it.code == paymentType }
-                    val customMethod = selectedMethod?.takeIf { !it.isStandard }?.code
                     onConfirm(
-                        SecurityDepositDraft(
-                            kind = SecurityDepositKind.fromWire(kind),
-                            amount = amount.trim(),
-                            date = date.trim(),
-                            paymentType = PaymentType.fromWire(paymentType),
-                            reference = reference.trim(),
-                            paymentMethod = customMethod,
+                        depositDraftForSelection(
+                            kind = kind,
+                            amount = amount,
+                            date = date,
+                            selectedCode = paymentType,
+                            reference = reference,
+                            paymentMethods = paymentMethods,
                         ),
                     )
                 },

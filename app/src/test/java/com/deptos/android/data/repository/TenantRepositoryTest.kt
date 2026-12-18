@@ -14,6 +14,7 @@ import com.deptos.android.data.local.PropertyEntity
 import com.deptos.android.data.local.RentEntity
 import com.deptos.android.data.local.SecurityDepositEntity
 import com.deptos.android.data.local.TenantContactEntity
+import com.deptos.android.data.local.TenantDao
 import com.deptos.android.data.local.TenantEntity
 import com.deptos.android.data.local.TenantPropertyEntity
 import com.deptos.android.data.local.TenantWithChildren
@@ -570,6 +571,51 @@ class TenantRepositoryTest {
         val stored = database.tenantDao().fullByLocalId("local-21")
         assertEquals(2, stored?.deposits?.size)
         assertEquals("1000000.00", stored?.tenant?.depositBalance)
+    }
+
+    @Test
+    fun `addDeposit con metodo custom tolera payment_type nulo en la respuesta`() = runBlocking {
+        seedTenant(localId = "local-21", serverId = 21)
+        server.enqueue(
+            MockResponse(
+                code = 201,
+                headers = jsonHeaders(),
+                body = """{"id":31,"kind":"entry","amount":"1500000.00","date":"2026-01-05","payment_type":null,"payment_method":"alias_sipap","payment_method_label":"Alias SIPAP","reference":"DEP-1","created_at":"2026-01-05T10:00:00Z","updated_at":"2026-01-05T10:00:00Z"}""",
+            ),
+        )
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = tenantJson(
+                    id = 21,
+                    depositBalance = "1500000.00",
+                    depositsJson = """[{"id":31,"kind":"entry","amount":"1500000.00","date":"2026-01-05","payment_type":null,"payment_method":"alias_sipap","payment_method_label":"Alias SIPAP","reference":"DEP-1","created_at":"2026-01-05T10:00:00Z","updated_at":"2026-01-05T10:00:00Z"}]""",
+                ),
+            ),
+        )
+
+        val deposit = repository.addDeposit(
+            "local-21",
+            SecurityDepositDraft(
+                kind = SecurityDepositKind.ENTRY,
+                amount = "1500000.00",
+                date = "2026-01-05",
+                paymentType = PaymentType.OTHER,
+                paymentMethod = "alias_sipap",
+                reference = "DEP-1",
+            ),
+        ).getOrThrow()
+
+        assertEquals(31, deposit.id)
+        assertEquals(PaymentType.OTHER, deposit.paymentType)
+        assertEquals("alias_sipap", deposit.paymentMethodCode)
+        assertEquals("Alias SIPAP", deposit.paymentMethodLabel)
+        val request = server.takeRequest()
+        assertTrue(request.bodyText().contains("\"payment_method\":\"alias_sipap\""))
+        val stored = database.tenantDao().depositsFor("local-21").single()
+        assertEquals("other", stored.paymentType)
+        assertEquals("alias_sipap", stored.paymentMethod)
     }
 
     @Test
@@ -2046,6 +2092,41 @@ class TenantRepositoryTest {
         assertEquals(listOf("tax_id"), taxWarning?.fields)
         assertEquals("800123", taxWarning?.matches?.single()?.taxId)
         assertTrue(taxWarning?.message.orEmpty().contains("documento"))
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun `fallo al leer duplicados no rompe el alta ni duplica la operacion pendiente`() = runBlocking {
+        val failingDao = object : TenantDao by database.tenantDao() {
+            override suspend fun all(): List<TenantEntity> = throw IllegalStateException("lectura fallida")
+        }
+        val failingRepository = DefaultTenantRepository(
+            api = deptosApi(server.url("/")),
+            db = database,
+            dao = failingDao,
+            opDao = database.pendingSyncOpDao(),
+            syncState = syncState,
+            syncTrigger = trigger,
+            json = testJson,
+            networkMonitor = networkMonitor,
+            sessionTokens = tokens,
+        )
+
+        val created = failingRepository.create(
+            TenantDraft(
+                leaseId = 3,
+                name = "Ana Pérez",
+                taxId = "800123",
+                beginDate = "2026-01-01",
+                endDate = "2026-12-31",
+                properties = listOf(TenantPropertyDraft(propertyId = 5, rent = "1000.00")),
+            ),
+        )
+
+        assertTrue(created.isSuccess)
+        assertNull(created.getOrThrow().duplicateWarning)
+        assertEquals(1, database.tenantDao().all().size)
+        assertEquals(1, database.pendingSyncOpDao().allFifo().size)
         assertEquals(0, server.requestCount)
     }
 }

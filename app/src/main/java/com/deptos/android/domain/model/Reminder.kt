@@ -76,25 +76,39 @@ fun consolidateReminders(items: List<TenantReminder>): List<TenantReminder> {
     return grouped.values.toList()
 }
 
-private fun TenantReminder.merge(other: TenantReminder): TenantReminder = TenantReminder(
-    tenantId = tenantId,
-    tenantName = tenantName.ifBlank { other.tenantName },
-    tenantUrl = tenantUrl ?: other.tenantUrl,
-    phone = phone ?: other.phone,
-    phoneValid = phoneValid || other.phoneValid,
-    waUrl = whatsappUrl ?: other.whatsappUrl ?: waUrl ?: other.waUrl,
-    totalDebt = sumAmounts(totalDebt, other.totalDebt),
-    unpaidRents = (unpaidRents + other.unpaidRents).distinctBy { it.term },
-    contract = contract ?: other.contract,
-    documents = (documents + other.documents).distinctBy { it.documentId },
-    message = listOf(message, other.message)
-        .filter { it.isNotBlank() }
-        .distinct()
-        .joinToString(separator = "\n\n"),
-)
+private fun TenantReminder.merge(other: TenantReminder): TenantReminder {
+    val mergedRents = (unpaidRents + other.unpaidRents).distinctBy { it.term }
+    val mergedDocuments = (documents + other.documents).distinctBy { it.documentId }
+    return TenantReminder(
+        tenantId = tenantId,
+        tenantName = tenantName.ifBlank { other.tenantName },
+        tenantUrl = tenantUrl ?: other.tenantUrl,
+        phone = phone ?: other.phone,
+        phoneValid = phoneValid || other.phoneValid,
+        waUrl = whatsappUrl ?: other.whatsappUrl ?: waUrl ?: other.waUrl,
+        totalDebt = mergedTotalDebt(mergedRents, this, other),
+        unpaidRents = mergedRents,
+        contract = contract ?: other.contract,
+        documents = mergedDocuments,
+        message = listOf(message, other.message)
+            .filter { it.isNotBlank() }
+            .distinct()
+            .joinToString(separator = "\n\n"),
+    )
+}
 
-private fun sumAmounts(first: String, second: String): String {
-    val left = first.toBigDecimalOrNull() ?: BigDecimal.ZERO
-    val right = second.toBigDecimalOrNull() ?: BigDecimal.ZERO
-    return left.add(right).toPlainString()
+private fun mergedTotalDebt(
+    mergedRents: List<UnpaidRentReminder>,
+    first: TenantReminder,
+    second: TenantReminder,
+): String {
+    val rentsTotal = mergedRents.fold(BigDecimal.ZERO) { acc, rent ->
+        acc.add(rent.amount.toBigDecimalOrNull() ?: BigDecimal.ZERO)
+    }
+    val debtWithoutRents = listOf(first, second)
+        .filter { it.unpaidRents.isEmpty() }
+        .fold(BigDecimal.ZERO) { acc, reminder ->
+            acc.add(reminder.totalDebt.toBigDecimalOrNull() ?: BigDecimal.ZERO)
+        }
+    return rentsTotal.add(debtWithoutRents).toPlainString()
 }

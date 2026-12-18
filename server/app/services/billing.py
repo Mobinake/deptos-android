@@ -4,6 +4,7 @@ from datetime import date
 from typing import Any
 
 from sqlalchemy import case, func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.errors import (
@@ -98,22 +99,58 @@ def ensure_standard_payment_methods(db: Session, realm_id: int) -> None:
             select(PaymentMethod.code).where(PaymentMethod.realm_id == realm_id)
         ).all()
     )
-    added = False
     for code, label in STANDARD_PAYMENT_METHODS:
         if code in existing:
             continue
-        db.add(
-            PaymentMethod(
-                realm_id=realm_id,
-                code=code,
-                name=label,
-                is_standard=True,
-                active=True,
+        try:
+            with db.begin_nested():
+                db.add(
+                    PaymentMethod(
+                        realm_id=realm_id,
+                        code=code,
+                        name=label,
+                        is_standard=True,
+                        active=True,
+                    )
+                )
+                db.flush()
+        except IntegrityError:
+            existing.add(code)
+
+
+def _validate_active_method_collision(
+    db: Session,
+    realm_id: int,
+    *,
+    code: str,
+    name: str,
+    exclude_id: int | None = None,
+) -> None:
+    conditions: list[Any] = [
+        PaymentMethod.realm_id == realm_id,
+        PaymentMethod.active.is_(True),
+    ]
+    if exclude_id is not None:
+        conditions.append(PaymentMethod.id != exclude_id)
+    normalized_name = name.strip().lower()
+    for other in db.scalars(select(PaymentMethod).where(*conditions)).all():
+        other_name = other.name.strip().lower()
+        if other.code == code:
+            raise ConflictError(
+                "Ya existe un método de pago con ese código en la organización.",
+                code="PAYMENT_METHOD_EXISTS",
+                details={"code": code},
             )
-        )
-        added = True
-    if added:
-        db.flush()
+        if (
+            other.name.strip().lower() == normalized_name
+            or other.code == normalized_name
+            or other_name == code
+        ):
+            raise ConflictError(
+                "El método de pago colisiona con el código o nombre de otro método activo.",
+                code="PAYMENT_METHOD_COLLISION",
+                details={"code": code, "name": name},
+            )
 
 
 def list_payment_methods(
@@ -168,6 +205,13 @@ def create_payment_method(
             code="PAYMENT_METHOD_EXISTS",
             details={"code": code},
         )
+    if payload.active:
+        _validate_active_method_collision(
+            db,
+            realm.id,
+            code=code,
+            name=payload.name,
+        )
     method = PaymentMethod(
         realm_id=realm.id,
         code=code,
@@ -194,7 +238,18 @@ def update_payment_method(
             "Los métodos de pago estándar no se pueden modificar.",
             code="STANDARD_PAYMENT_METHOD",
         )
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    changes = payload.model_dump(exclude_unset=True)
+    candidate_name = changes.get("name", method.name)
+    candidate_active = changes.get("active", method.active)
+    if candidate_active:
+        _validate_active_method_collision(
+            db,
+            realm.id,
+            code=method.code,
+            name=candidate_name,
+            exclude_id=method.id,
+        )
+    for field, value in changes.items():
         setattr(method, field, value)
     db.commit()
     db.refresh(method)
@@ -220,6 +275,7 @@ def resolve_payment_method(
     payment_type: PaymentType | None,
     payment_method: str | None,
 ) -> ResolvedPaymentMethod:
+    lock_realm(db, realm.id)
     ensure_standard_payment_methods(db, realm.id)
     if payment_method is None:
         if payment_type is None:
@@ -255,8 +311,9 @@ def resolve_payment_method(
             label=STANDARD_PAYMENT_LABELS[candidate],
         )
 
-    method = db.scalar(
-        select(PaymentMethod).where(
+    matches = db.scalars(
+        select(PaymentMethod)
+        .where(
             PaymentMethod.realm_id == realm.id,
             PaymentMethod.active.is_(True),
             or_(
@@ -264,8 +321,19 @@ def resolve_payment_method(
                 func.lower(PaymentMethod.name) == candidate,
             ),
         )
-    )
+        .order_by(
+            case((PaymentMethod.code == candidate, 0), else_=1),
+            PaymentMethod.id,
+        )
+    ).all()
+    method = matches[0] if matches else None
     if method is None:
+        if payment_type == PaymentType.OTHER:
+            return ResolvedPaymentMethod(
+                payment_type=PaymentType.OTHER,
+                code=raw[:64],
+                label=raw[:120],
+            )
         raise UnprocessableEntityError(
             "El método de pago no existe o está inactivo en la organización.",
             code="UNKNOWN_PAYMENT_METHOD",
@@ -418,11 +486,11 @@ def next_receipt_number(db: Session, realm_id: int, series_id: int) -> int:
     return int(number)
 
 
-def assign_receipt_number(
+def _active_series_for_date(
     db: Session,
     realm: Realm,
     payment_date: date,
-) -> ReceiptAssignment | None:
+) -> ReceiptSeries | None:
     series = db.scalar(
         select(ReceiptSeries).where(
             ReceiptSeries.realm_id == realm.id,
@@ -449,5 +517,22 @@ def assign_receipt_number(
                 "payment_date": payment_date.isoformat(),
             },
         )
+    return series
+
+
+def validate_receipt_date(db: Session, realm: Realm, payment_date: date) -> None:
+    lock_realm(db, realm.id)
+    _active_series_for_date(db, realm, payment_date)
+
+
+def assign_receipt_number(
+    db: Session,
+    realm: Realm,
+    payment_date: date,
+) -> ReceiptAssignment | None:
+    lock_realm(db, realm.id)
+    series = _active_series_for_date(db, realm, payment_date)
+    if series is None:
+        return None
     number = next_receipt_number(db, realm.id, series.id)
     return ReceiptAssignment(series_id=series.id, number=number, prefix=series.prefix)

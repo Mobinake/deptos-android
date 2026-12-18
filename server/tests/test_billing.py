@@ -1,20 +1,26 @@
 import secrets
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 from pathlib import Path
+from threading import Barrier
 
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
 from app.core.database import Base
-from app.models.billing import ReceiptSeries
+from app.core.security import hash_password
+from app.models.billing import PaymentMethod, ReceiptSeries
 from app.models.realm import Realm
+from app.models.tenant import PaymentType
 from app.models.user import User
+from app.services import billing as billing_service
 from app.services.billing import next_receipt_number
 from tests.helpers import (
     add_collaborator,
     bearer,
     create_owner_realm,
     random_email,
+    random_password,
     signup_owner,
 )
 
@@ -679,6 +685,264 @@ def test_payment_methods_catalog_and_custom_payments(client, db_session) -> None
     )
     assert foreign_method.status_code == 422
     assert foreign_method.json()["error"]["code"] == "UNKNOWN_PAYMENT_METHOD"
+
+
+def test_receipt_series_and_assignment_share_realm_lock(client, db_session, monkeypatch) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+    realm_id = client.get("/api/v1/realm", headers=headers).json()["id"]
+    lock_calls: list[int] = []
+    monkeypatch.setattr(
+        billing_service, "lock_realm", lambda db, target: lock_calls.append(target)
+    )
+
+    created = client.post(
+        "/api/v1/realm/receipt-series",
+        headers=headers,
+        json={"prefix": "LOCK", "active": True},
+    )
+    assert created.status_code == 201, created.text
+    series_id = created.json()["id"]
+    updated = client.patch(
+        f"/api/v1/realm/receipt-series/{series_id}",
+        headers=headers,
+        json={"name": "Con lock"},
+    )
+    assert updated.status_code == 200, updated.text
+    realm = db_session.get(Realm, realm_id)
+    assert realm is not None
+    assignment = billing_service.assign_receipt_number(db_session, realm, date(2026, 1, 5))
+    assert assignment is not None
+    assert assignment.prefix == "LOCK"
+    db_session.commit()
+    deleted = client.delete(
+        f"/api/v1/realm/receipt-series/{series_id}",
+        headers=headers,
+    )
+    assert deleted.status_code == 204
+    assert lock_calls == [realm_id, realm_id, realm_id, realm_id]
+
+
+def test_payment_method_code_precedence_and_collision_validation(client, db_session) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+    realm_id = client.get("/api/v1/realm", headers=headers).json()["id"]
+    created = client.post(
+        "/api/v1/realm/payment-methods",
+        headers=headers,
+        json={"name": "Cartera", "code": "cartera_uno"},
+    )
+    assert created.status_code == 201, created.text
+
+    name_collides = client.post(
+        "/api/v1/realm/payment-methods",
+        headers=headers,
+        json={"name": "cartera_uno", "code": "otra"},
+    )
+    assert name_collides.status_code == 409
+    assert name_collides.json()["error"]["code"] == "PAYMENT_METHOD_COLLISION"
+
+    code_collides = client.post(
+        "/api/v1/realm/payment-methods",
+        headers=headers,
+        json={"name": "Otra", "code": "cartera"},
+    )
+    assert code_collides.status_code == 409
+    assert code_collides.json()["error"]["code"] == "PAYMENT_METHOD_COLLISION"
+
+    second = client.post(
+        "/api/v1/realm/payment-methods",
+        headers=headers,
+        json={"name": "Bar", "code": "bar"},
+    )
+    assert second.status_code == 201, second.text
+    patched = client.patch(
+        f"/api/v1/realm/payment-methods/{second.json()['id']}",
+        headers=headers,
+        json={"name": "cartera_uno"},
+    )
+    assert patched.status_code == 409
+    assert patched.json()["error"]["code"] == "PAYMENT_METHOD_COLLISION"
+
+    realm = db_session.get(Realm, realm_id)
+    assert realm is not None
+    db_session.add_all(
+        [
+            PaymentMethod(
+                realm_id=realm_id,
+                code="cruzado_a",
+                name="Nombre B",
+                is_standard=False,
+                active=True,
+            ),
+            PaymentMethod(
+                realm_id=realm_id,
+                code="cruzado_b",
+                name="cruzado_a",
+                is_standard=False,
+                active=True,
+            ),
+        ]
+    )
+    db_session.commit()
+    chosen = billing_service.resolve_payment_method(
+        db_session,
+        realm,
+        payment_type=PaymentType.OTHER,
+        payment_method="cruzado_a",
+    )
+    assert chosen.code == "cruzado_a"
+    assert chosen.label == "Nombre B"
+
+
+def test_standard_payment_methods_first_use_is_concurrency_safe(tmp_path: Path) -> None:
+    db_path = tmp_path / "payment_methods.db"
+    engine = create_engine(
+        f"sqlite:///{db_path}",
+        connect_args={"check_same_thread": False, "timeout": 30},
+    )
+    Base.metadata.create_all(engine)
+    session_factory = sessionmaker(
+        bind=engine, autoflush=False, autocommit=False, expire_on_commit=False
+    )
+
+    with session_factory() as setup:
+        user = User(
+            email=random_email("methods"),
+            firstname="Con",
+            lastname="Current",
+            hashed_password=hash_password(random_password()),
+            is_active=True,
+        )
+        setup.add(user)
+        setup.flush()
+        realm = Realm(name="Métodos concurrentes", owner_id=user.id)
+        setup.add(realm)
+        setup.flush()
+        user.realm_id = realm.id
+        setup.commit()
+        realm_id = realm.id
+
+    barrier = Barrier(4)
+
+    def resolve(_: int) -> str:
+        with session_factory() as session:
+            realm = session.get(Realm, realm_id)
+            assert realm is not None
+            barrier.wait(timeout=10)
+            resolved = billing_service.resolve_payment_method(
+                session,
+                realm,
+                payment_type=PaymentType.CASH,
+                payment_method=None,
+            )
+            session.commit()
+            return resolved.code
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        assert list(pool.map(resolve, range(4))) == ["cash", "cash", "cash", "cash"]
+
+    with session_factory() as check:
+        codes = list(
+            check.scalars(
+                select(PaymentMethod.code).where(PaymentMethod.realm_id == realm_id)
+            ).all()
+        )
+    assert sorted(codes) == sorted(_STANDARD_CODES)
+    engine.dispose()
+
+
+def test_payment_batch_is_atomic_when_series_rejects_later_date(client) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+    tenant = _setup_rent(client, headers)
+    created = client.post(
+        "/api/v1/realm/receipt-series",
+        headers=headers,
+        json={
+            "name": "Serie 2026",
+            "prefix": "R",
+            "initial_number": 1,
+            "valid_from": "2026-01-01",
+            "valid_until": "2026-12-31",
+            "active": True,
+        },
+    )
+    assert created.status_code == 201, created.text
+    series = created.json()
+
+    rejected = _pay(
+        client,
+        headers,
+        tenant["id"],
+        {
+            "payments": [
+                {"date": "2026-01-05", "amount": "100000", "payment_type": "cash"},
+                {"date": "2025-12-31", "amount": "100000", "payment_type": "cash"},
+            ]
+        },
+    )
+    assert rejected.status_code == 409, rejected.text
+    assert rejected.json()["error"]["code"] == "RECEIPT_SERIES_OUT_OF_VALIDITY"
+
+    stored = next(
+        item
+        for item in client.get("/api/v1/realm/receipt-series", headers=headers).json()
+        if item["id"] == series["id"]
+    )
+    assert stored["current_number"] is None
+    assert stored["next_number"] == 1
+    detail = client.get(
+        f"/api/v1/rents/tenant/{tenant['id']}/2026010100",
+        headers=headers,
+    ).json()
+    assert detail["payments"] == []
+    assert detail["total"]["payment"] == "0.00"
+
+    accepted = _pay(
+        client,
+        headers,
+        tenant["id"],
+        {"date": "2026-01-05", "amount": "100000", "payment_type": "cash"},
+    )
+    assert accepted.status_code == 201, accepted.text
+    assert accepted.json()["payments"][-1]["receipt_number"] == 1
+
+
+def test_deposit_legacy_free_text_method_only_with_other_payment_type(client) -> None:
+    """Regla: texto libre no catalogado se acepta sólo con payment_type=other."""
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+    tenant = _setup_rent(client, headers)
+    legacy = client.post(
+        f"/api/v1/tenants/{tenant['id']}/deposits",
+        headers={**headers, "Idempotency-Key": secrets.token_hex(16)},
+        json={
+            "kind": "entry",
+            "amount": "300000",
+            "date": "2026-01-05",
+            "payment_type": "other",
+            "payment_method": "bank slip",
+        },
+    )
+    assert legacy.status_code == 201, legacy.text
+    body = legacy.json()
+    assert body["payment_type"] == "other"
+    assert body["payment_method"] == "bank slip"
+    assert body["payment_method_label"] == "bank slip"
+
+    without_type = _pay(
+        client,
+        headers,
+        tenant["id"],
+        {
+            "date": "2026-01-06",
+            "amount": "1000",
+            "payment_method": "bank slip",
+        },
+    )
+    assert without_type.status_code == 422
+    assert without_type.json()["error"]["code"] == "UNKNOWN_PAYMENT_METHOD"
 
 
 def test_payment_methods_rbac(client) -> None:

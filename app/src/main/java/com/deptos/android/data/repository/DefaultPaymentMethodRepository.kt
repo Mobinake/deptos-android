@@ -1,5 +1,6 @@
 package com.deptos.android.data.repository
 
+import com.deptos.android.core.network.SessionTokens
 import com.deptos.android.core.network.toApiFailure
 import com.deptos.android.data.remote.DeptosApi
 import com.deptos.android.data.remote.dto.PaymentMethodCreateDto
@@ -17,17 +18,25 @@ import kotlinx.coroutines.flow.update
 @Singleton
 class DefaultPaymentMethodRepository @Inject constructor(
     private val api: DeptosApi,
+    private val tokens: SessionTokens,
 ) : PaymentMethodRepository {
     private val methods = MutableStateFlow<List<PaymentMethod>>(emptyList())
+    @Volatile
+    private var cachedSessionId: Long = tokens.sessionId
 
-    override fun observe(): Flow<List<PaymentMethod>> = methods.asStateFlow()
+    override fun observe(): Flow<List<PaymentMethod>> {
+        clearIfSessionChanged()
+        return methods.asStateFlow()
+    }
 
     override suspend fun refresh(includeInactive: Boolean): Result<Unit> = apiCall {
+        clearIfSessionChanged()
         val fetched = api.paymentMethods(includeInactive = includeInactive)
         methods.value = fetched.map { it.toDomain() }.sorted()
     }
 
     override suspend fun create(name: String, code: String?): Result<PaymentMethod> = apiCall {
+        clearIfSessionChanged()
         val dto = api.createPaymentMethod(
             PaymentMethodCreateDto(
                 name = name.trim(),
@@ -43,6 +52,7 @@ class DefaultPaymentMethodRepository @Inject constructor(
     }
 
     override suspend fun update(id: Int, name: String?, active: Boolean?): Result<PaymentMethod> = apiCall {
+        clearIfSessionChanged()
         val dto = api.updatePaymentMethod(
             id = id,
             body = PaymentMethodUpdateDto(name = name?.trim(), active = active),
@@ -55,8 +65,17 @@ class DefaultPaymentMethodRepository @Inject constructor(
     }
 
     override suspend fun delete(id: Int): Result<Unit> = apiCall {
+        clearIfSessionChanged()
         api.deletePaymentMethod(id)
         methods.update { existing -> existing.filterNot { it.id == id } }
+    }
+
+    private fun clearIfSessionChanged() {
+        val current = tokens.sessionId
+        if (cachedSessionId != current) {
+            cachedSessionId = current
+            methods.value = emptyList()
+        }
     }
 
     private suspend fun <T> apiCall(block: suspend () -> T): Result<T> = try {

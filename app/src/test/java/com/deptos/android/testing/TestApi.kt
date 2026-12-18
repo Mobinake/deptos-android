@@ -659,7 +659,7 @@ fun rentPaymentJson(
     id: Int = 50,
     date: String = "2026-12-03",
     amount: String = "600000.00",
-    paymentType: String = "other",
+    paymentType: String? = "other",
     paymentMethod: String? = null,
     paymentMethodLabel: String? = null,
     receiptSeriesId: Int? = null,
@@ -670,6 +670,7 @@ fun rentPaymentJson(
     createdAt: String = "2026-12-03T10:00:00Z",
     updatedAt: String = "2026-12-03T10:00:00Z",
 ): String {
+    val paymentTypeJson = if (paymentType == null) "null" else "\"$paymentType\""
     val methodJson = if (paymentMethod == null) "null" else "\"$paymentMethod\""
     val methodLabelJson = if (paymentMethodLabel == null) "null" else "\"$paymentMethodLabel\""
     val seriesJson = receiptSeriesId?.toString() ?: "null"
@@ -677,5 +678,5 @@ fun rentPaymentJson(
     val prefixJson = if (receiptPrefix == null) "null" else "\"$receiptPrefix\""
     val receiptLabelJson = if (receiptLabel == null) "null" else "\"$receiptLabel\""
     val referenceJson = if (reference == null) "null" else "\"$reference\""
-    return """{"id":$id,"date":"$date","amount":"$amount","payment_type":"$paymentType","payment_method":$methodJson,"payment_method_label":$methodLabelJson,"receipt_series_id":$seriesJson,"receipt_number":$numberJson,"receipt_prefix":$prefixJson,"receipt_label":$receiptLabelJson,"reference":$referenceJson,"created_at":"$createdAt","updated_at":"$updatedAt"}"""
+    return """{"id":$id,"date":"$date","amount":"$amount","payment_type":$paymentTypeJson,"payment_method":$methodJson,"payment_method_label":$methodLabelJson,"receipt_series_id":$seriesJson,"receipt_number":$numberJson,"receipt_prefix":$prefixJson,"receipt_label":$receiptLabelJson,"reference":$referenceJson,"created_at":"$createdAt","updated_at":"$updatedAt"}"""
 }

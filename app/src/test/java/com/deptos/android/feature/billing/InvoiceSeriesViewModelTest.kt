@@ -160,4 +160,26 @@ class InvoiceSeriesViewModelTest {
         assertTrue(vm.uiState.value.series.isEmpty())
         assertEquals(BillingMessage.DELETED, vm.uiState.value.message)
     }
+
+    @Test
+    fun `crear serie inactiva la conserva tras refresh y permite activarla`() = runTest {
+        val repository = FakeReceiptSeriesRepository()
+        val vm = viewModel(repository)
+        vm.openForm()
+        vm.onPrefixChange("R")
+        vm.onInitialNumberChange("100")
+        vm.submit()
+
+        val created = vm.uiState.value.series.single()
+        assertFalse(created.active)
+
+        vm.refresh()
+        val afterRefresh = vm.uiState.value.series
+        assertEquals(listOf(created.id), afterRefresh.map { it.id })
+        assertFalse(afterRefresh.single().active)
+
+        vm.toggleActive(afterRefresh.single())
+        assertEquals(listOf(created.id to true), repository.activeChanges)
+        assertTrue(vm.uiState.value.series.single().active)
+    }
 }
