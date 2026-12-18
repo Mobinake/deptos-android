@@ -5,6 +5,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.deptos.android.BuildConfig
 import com.deptos.android.core.datastore.ServerUrlStorage
+import com.deptos.android.core.i18n.AppLanguage
+import com.deptos.android.core.i18n.LanguageStorage
 import com.deptos.android.core.network.ApiFailure
 import com.deptos.android.core.session.AuthGateway
 import com.deptos.android.core.session.SessionState
@@ -47,6 +49,7 @@ data class SettingsUiState(
     val serverUrlSaved: Boolean = false,
     val pendingOps: Int = 0,
     val logoutConfirmVisible: Boolean = false,
+    val language: AppLanguage = AppLanguage.default,
 )
 
 @HiltViewModel
@@ -57,6 +60,7 @@ class SettingsViewModel @Inject constructor(
     private val serverUrlStore: ServerUrlStorage,
     private val savedStateHandle: SavedStateHandle,
     private val dashboardRepository: DashboardRepository,
+    private val languageStore: LanguageStorage,
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(
         SettingsUiState(
@@ -85,6 +89,11 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             dashboardRepository.observePendingOps().collect { count ->
                 _uiState.update { it.copy(pendingOps = count) }
+            }
+        }
+        viewModelScope.launch {
+            languageStore.language.collect { language ->
+                _uiState.update { it.copy(language = language) }
             }
         }
         refreshOrganization()
@@ -206,6 +215,12 @@ class SettingsViewModel @Inject constructor(
 
     fun logout() {
         viewModelScope.launch { auth.logout() }
+    }
+
+    fun selectLanguage(language: AppLanguage) {
+        if (_uiState.value.language == language) return
+        _uiState.update { it.copy(language = language) }
+        viewModelScope.launch { languageStore.write(language) }
     }
 
     private fun currentUser(): UserAccount? = (auth.state.value as? SessionState.LoggedIn)?.user

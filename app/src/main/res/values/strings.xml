@@ -98,6 +98,9 @@
     <string name="settings_title">Ajustes</string>
     <string name="settings_profile">Cuenta</string>
     <string name="settings_role">Rol</string>
+    <string name="settings_language">Idioma</string>
+    <string name="settings_language_spanish">Español</string>
+    <string name="settings_language_portuguese">Português</string>
     <string name="settings_organization">Datos de organización y banco</string>
     <string name="settings_organization_readonly">Tu rol sólo puede consultar estos datos.</string>
     <string name="settings_edit_organization">Editar organización</string>

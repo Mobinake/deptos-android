@@ -1,12 +1,14 @@
 package com.deptos.android.feature.settings
 
 import androidx.lifecycle.SavedStateHandle
+import com.deptos.android.core.i18n.AppLanguage
 import com.deptos.android.core.network.ApiFailure
 import com.deptos.android.core.session.SessionState
 import com.deptos.android.testing.FakeAuthGateway
 import com.deptos.android.testing.FakeDashboardRepository
 import com.deptos.android.testing.FakeEmailRepository
 import com.deptos.android.testing.FakeRealmRepository
+import com.deptos.android.testing.MemoryLanguageStorage
 import com.deptos.android.testing.MemoryServerUrlStorage
 import com.deptos.android.testing.TestData
 import com.deptos.android.testing.collaboratorUser
@@ -47,7 +49,8 @@ class SettingsViewModelTest {
         serverUrls: MemoryServerUrlStorage = MemoryServerUrlStorage(),
         handle: SavedStateHandle = SavedStateHandle(),
         dashboard: FakeDashboardRepository = FakeDashboardRepository(),
-    ) = SettingsViewModel(auth, repository, FakeEmailRepository(), serverUrls, handle, dashboard)
+        languageStore: MemoryLanguageStorage = MemoryLanguageStorage(),
+    ) = SettingsViewModel(auth, repository, FakeEmailRepository(), serverUrls, handle, dashboard, languageStore)
 
     @Test
     fun `muestra los datos de la organizacion cacheados`() = runTest(dispatcher) {
@@ -215,5 +218,28 @@ class SettingsViewModelTest {
 
         assertFalse(viewModel.uiState.value.logoutConfirmVisible)
         assertTrue(auth.state.value is SessionState.LoggedOut)
+    }
+
+    @Test
+    fun `muestra el idioma guardado al iniciar`() = runTest(dispatcher) {
+        val viewModel = viewModel(languageStore = MemoryLanguageStorage(AppLanguage.PORTUGUESE))
+        advanceUntilIdle()
+
+        assertEquals(AppLanguage.PORTUGUESE, viewModel.uiState.value.language)
+    }
+
+    @Test
+    fun `seleccionar idioma lo persiste en el store`() = runTest(dispatcher) {
+        val store = MemoryLanguageStorage()
+        val viewModel = viewModel(languageStore = store)
+        advanceUntilIdle()
+
+        assertEquals(AppLanguage.SPANISH, viewModel.uiState.value.language)
+
+        viewModel.selectLanguage(AppLanguage.PORTUGUESE)
+        advanceUntilIdle()
+
+        assertEquals(AppLanguage.PORTUGUESE, viewModel.uiState.value.language)
+        assertEquals(AppLanguage.PORTUGUESE, store.read())
     }
 }

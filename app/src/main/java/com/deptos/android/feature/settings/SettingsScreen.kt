@@ -2,6 +2,7 @@ package com.deptos.android.feature.settings
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -12,6 +13,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -32,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.deptos.android.R
+import com.deptos.android.core.i18n.AppLanguage
 import com.deptos.android.domain.model.RealmRole
 import com.deptos.android.ui.PasswordField
 import com.deptos.android.ui.messageText
@@ -64,6 +67,7 @@ fun SettingsScreen(
         onOpenEmails = onOpenEmails,
         onSmtpToEmailChange = viewModel::onSmtpToEmailChange,
         onTestSmtp = viewModel::testSmtp,
+        onSelectLanguage = viewModel::selectLanguage,
     )
 }
 
@@ -86,6 +90,7 @@ fun SettingsContent(
     onOpenEmails: () -> Unit = {},
     onSmtpToEmailChange: (String) -> Unit = {},
     onTestSmtp: () -> Unit = {},
+    onSelectLanguage: (AppLanguage) -> Unit = {},
 ) {
     Column(
         modifier = Modifier
@@ -117,6 +122,30 @@ fun SettingsContent(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
                 )
+            }
+        }
+
+        Card {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(text = stringResource(R.string.settings_language), style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AppLanguage.entries.forEach { language ->
+                        FilterChip(
+                            selected = state.language == language,
+                            onClick = { onSelectLanguage(language) },
+                            label = {
+                                Text(
+                                    stringResource(
+                                        when (language) {
+                                            AppLanguage.SPANISH -> R.string.settings_language_spanish
+                                            AppLanguage.PORTUGUESE -> R.string.settings_language_portuguese
+                                        },
+                                    ),
+                                )
+                            },
+                        )
+                    }
+                }
             }
         }
 
