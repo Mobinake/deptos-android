@@ -34,6 +34,7 @@ import com.deptos.android.testing.FakeNetworkMonitor
 import com.deptos.android.testing.MemorySyncStateStorage
 import com.deptos.android.testing.RecordingSyncTrigger
 import com.deptos.android.testing.bodyText
+import com.deptos.android.testing.deleteCheckJson
 import com.deptos.android.testing.deptosApi
 import com.deptos.android.testing.errorJson
 import com.deptos.android.testing.jsonHeaders
@@ -1962,6 +1963,89 @@ class TenantRepositoryTest {
 
         assertNull(database.tenantDao().byLocalId(created.localId))
         assertTrue(database.pendingSyncOpDao().allFifo().isEmpty())
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun `deleteCheck del inquilino mapea conteos y bloqueo`() = runBlocking {
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = deleteCheckJson(
+                    resource = "tenant",
+                    id = 21,
+                    name = "Ana Pérez",
+                    blocked = true,
+                    reason = "El inquilino tiene depósitos o pagos registrados.",
+                    countsJson = "{\"rents\":3,\"rent_payments\":2,\"deposit_entries\":1," +
+                        "\"documents\":4,\"contacts\":1,\"property_assignments\":1}",
+                ),
+            ),
+        )
+
+        val check = repository.deleteCheck(21).getOrThrow()
+
+        assertEquals("tenant", check.resource)
+        assertEquals(21, check.id)
+        assertTrue(check.blocked)
+        assertEquals("El inquilino tiene depósitos o pagos registrados.", check.reason)
+        assertEquals(3, check.counts["rents"])
+        assertEquals(2, check.counts["rent_payments"])
+        assertEquals(1, check.counts["deposit_entries"])
+        assertEquals(4, check.counts["documents"])
+        assertEquals(1, check.counts["contacts"])
+        assertEquals(1, check.counts["property_assignments"])
+        val request = server.takeRequest()
+        assertEquals("GET", request.method)
+        assertEquals("/api/v1/tenants/21/delete-check", request.target)
+    }
+
+    @Test
+    fun `duplicateWarning del inquilino compara nombre y documento`() = runBlocking {
+        val first = repository.create(
+            TenantDraft(
+                leaseId = 3,
+                name = "Ana Pérez",
+                taxId = "800123",
+                beginDate = "2026-01-01",
+                endDate = "2026-12-31",
+                properties = listOf(TenantPropertyDraft(propertyId = 5, rent = "1000.00")),
+            ),
+        ).getOrThrow()
+        assertNull(first.duplicateWarning)
+
+        val byName = repository.create(
+            TenantDraft(
+                leaseId = 3,
+                name = " ana pérez ",
+                taxId = "999999",
+                beginDate = "2026-01-01",
+                endDate = "2026-12-31",
+                properties = listOf(TenantPropertyDraft(propertyId = 5, rent = "1000.00")),
+            ),
+        ).getOrThrow()
+        val nameWarning = byName.duplicateWarning
+        assertNotNull(nameWarning)
+        assertEquals(listOf("name"), nameWarning?.fields)
+        assertEquals(first.name, nameWarning?.matches?.single()?.name)
+        assertTrue(nameWarning?.message.orEmpty().contains("mismo nombre"))
+
+        val byTaxId = repository.create(
+            TenantDraft(
+                leaseId = 3,
+                name = "Otro Inquilino",
+                taxId = "800123",
+                beginDate = "2026-01-01",
+                endDate = "2026-12-31",
+                properties = listOf(TenantPropertyDraft(propertyId = 5, rent = "1000.00")),
+            ),
+        ).getOrThrow()
+        val taxWarning = byTaxId.duplicateWarning
+        assertNotNull(taxWarning)
+        assertEquals(listOf("tax_id"), taxWarning?.fields)
+        assertEquals("800123", taxWarning?.matches?.single()?.taxId)
+        assertTrue(taxWarning?.message.orEmpty().contains("documento"))
         assertEquals(0, server.requestCount)
     }
 }

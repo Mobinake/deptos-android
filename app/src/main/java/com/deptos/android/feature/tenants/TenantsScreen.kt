@@ -80,6 +80,8 @@ import com.deptos.android.ui.CollapsibleSection
 import com.deptos.android.ui.ContactAction
 import com.deptos.android.ui.ContactActionsRow
 import com.deptos.android.ui.DatePickerField
+import com.deptos.android.ui.DeleteCheckDialog
+import com.deptos.android.ui.DuplicateWarningBanner
 import com.deptos.android.ui.FormErrorScroller
 import com.deptos.android.feature.emails.SendEmailDialog
 import com.deptos.android.ui.LocalAppSnackbar
@@ -160,7 +162,9 @@ fun TenantsScreen(
                 state = state,
                 onBack = viewModel::closeDetail,
                 onEdit = viewModel::openEditForm,
-                onDelete = viewModel::deleteTenant,
+                onRequestDelete = viewModel::requestDelete,
+                onConfirmDelete = viewModel::confirmDelete,
+                onCancelDelete = viewModel::cancelDelete,
                 onRetry = viewModel::retryConflict,
                 onDiscard = viewModel::discardLocalChange,
                 onRequestRenew = viewModel::requestRenew,
@@ -388,7 +392,9 @@ private fun TenantDetailScreen(
     state: TenantsUiState,
     onBack: () -> Unit,
     onEdit: (Tenant) -> Unit,
-    onDelete: (String) -> Unit,
+    onRequestDelete: (String) -> Unit,
+    onConfirmDelete: () -> Unit,
+    onCancelDelete: () -> Unit,
     onRetry: (String) -> Unit,
     onDiscard: (String) -> Unit,
     onRequestRenew: (String) -> Unit,
@@ -422,10 +428,19 @@ private fun TenantDetailScreen(
     onConsumeGeneratedPdf: () -> Unit,
     onClearError: () -> Unit,
 ) {
-    var confirmDelete by rememberSaveable { mutableStateOf(false) }
     var depositDialogVisible by rememberSaveable { mutableStateOf(false) }
     var moreActionsExpanded by rememberSaveable { mutableStateOf(false) }
     val tenant = state.detail
+    val countLabels = remember {
+        mapOf(
+            "rents" to R.string.delete_count_rents,
+            "rent_payments" to R.string.delete_count_rent_payments,
+            "deposit_entries" to R.string.delete_count_deposit_entries,
+            "documents" to R.string.delete_count_documents,
+            "contacts" to R.string.delete_count_contacts,
+            "property_assignments" to R.string.delete_count_property_assignments,
+        )
+    }
     val context = LocalContext.current
     val snackbar = LocalAppSnackbar.current
     val shareFailedMessage = stringResource(R.string.pdf_share_failed)
@@ -773,7 +788,7 @@ private fun TenantDetailScreen(
                                 },
                                 onClick = {
                                     moreActionsExpanded = false
-                                    confirmDelete = true
+                                    onRequestDelete(tenant.localId)
                                 },
                                 enabled = actions.canDelete,
                             )
@@ -788,26 +803,20 @@ private fun TenantDetailScreen(
             }
         }
     }
-    if (confirmDelete && tenant != null) {
-        AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text(stringResource(R.string.tenant_delete)) },
-            text = { Text(stringResource(R.string.tenant_delete_confirm)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmDelete = false
-                        onDelete(tenant.localId)
-                    },
-                ) {
-                    Text(stringResource(R.string.tenant_confirm_delete))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmDelete = false }) {
-                    Text(stringResource(R.string.tenant_cancel))
-                }
-            },
+    if (state.deleteCheckVisible && tenant != null) {
+        DeleteCheckDialog(
+            title = stringResource(R.string.tenant_delete),
+            intro = stringResource(R.string.tenant_delete_confirm),
+            confirmLabel = stringResource(R.string.tenant_confirm_delete),
+            cancelLabel = stringResource(R.string.tenant_cancel),
+            check = state.deleteCheck,
+            loading = state.deleteCheckLoading,
+            failure = state.deleteCheckError,
+            blockedFallback = stringResource(R.string.delete_check_blocked_fallback),
+            unverifiedMessage = stringResource(R.string.delete_check_unverified),
+            countLabels = countLabels,
+            onConfirm = onConfirmDelete,
+            onDismiss = onCancelDelete,
         )
     }
     if (state.pendingRenewLocalId != null) {
@@ -1517,6 +1526,9 @@ private fun TenantFormScreen(
                 fontWeight = FontWeight.SemiBold,
             )
         }
+        state.duplicateWarning?.let { warning ->
+            DuplicateWarningBanner(message = warning)
+        }
         CollapsibleSection(
             title = stringResource(R.string.tenant_section_personal),
             expanded = sectionExpanded(TenantFormSection.PERSONAL),
@@ -2167,7 +2179,15 @@ private fun TenantFormScreen(
                 enabled = !state.saving,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(stringResource(if (state.saving) R.string.tenant_saving else R.string.tenant_save))
+                Text(
+                    stringResource(
+                        when {
+                            state.saving -> R.string.tenant_saving
+                            state.duplicateWarning != null -> R.string.duplicate_warning_save_anyway
+                            else -> R.string.tenant_save
+                        },
+                    ),
+                )
             }
         }
     }

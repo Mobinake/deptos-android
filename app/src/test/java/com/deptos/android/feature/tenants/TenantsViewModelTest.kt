@@ -5,6 +5,9 @@ import app.cash.turbine.test
 import com.deptos.android.core.network.ApiFailure
 import com.deptos.android.core.session.SessionState
 import com.deptos.android.data.repository.DefaultTenantRepository
+import com.deptos.android.domain.model.DeleteCheck
+import com.deptos.android.domain.model.DuplicateMatch
+import com.deptos.android.domain.model.DuplicateWarning
 import com.deptos.android.domain.model.PaymentType
 import com.deptos.android.domain.model.SecurityDeposit
 import com.deptos.android.domain.model.SecurityDepositDraft
@@ -27,6 +30,7 @@ import com.deptos.android.testing.sampleLease
 import com.deptos.android.testing.sampleProperty
 import com.deptos.android.testing.sampleTenant
 import com.deptos.android.testing.testJson
+import java.io.IOException
 import java.math.BigDecimal
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -762,5 +766,120 @@ class TenantsViewModelTest {
         viewModel.openTerminateDialog()
         assertFalse(viewModel.uiState.value.terminateDialogVisible)
         assertTrue(repository.terminated.isEmpty())
+    }
+
+    @Test
+    fun `delete-check bloqueado muestra conteos e impide confirmar`() = runTest {
+        val tenant = sampleTenant(localId = "t1", serverId = 21)
+        val repository = FakeTenantRepository(listOf(tenant))
+        repository.deleteCheckResult = Result.success(
+            DeleteCheck(
+                resource = "tenant",
+                id = 21,
+                name = tenant.name,
+                blocked = true,
+                reason = "El inquilino tiene depósitos o pagos registrados.",
+                counts = mapOf(
+                    "rents" to 3,
+                    "rent_payments" to 2,
+                    "deposit_entries" to 1,
+                    "documents" to 4,
+                    "contacts" to 1,
+                    "property_assignments" to 1,
+                ),
+            ),
+        )
+        val viewModel = viewModel(repository)
+
+        viewModel.openDetail("t1")
+        viewModel.requestDelete("t1")
+
+        val state = viewModel.uiState.value
+        assertEquals(listOf(21), repository.deleteCheckCalls)
+        assertTrue(state.deleteCheckVisible)
+        assertFalse(state.deleteCheckLoading)
+        assertTrue(state.deleteCheck?.blocked == true)
+        assertEquals(3, state.deleteCheck?.counts?.get("rents"))
+        assertEquals(2, state.deleteCheck?.counts?.get("rent_payments"))
+        assertEquals(1, state.deleteCheck?.counts?.get("deposit_entries"))
+
+        viewModel.confirmDelete()
+
+        assertTrue(repository.deleted.isEmpty())
+        assertTrue(viewModel.uiState.value.deleteCheckVisible)
+    }
+
+    @Test
+    fun `delete-check permitido confirma y elimina el inquilino`() = runTest {
+        val tenant = sampleTenant(localId = "t1", serverId = 21)
+        val repository = FakeTenantRepository(listOf(tenant))
+        repository.deleteCheckResult = Result.success(
+            DeleteCheck(
+                resource = "tenant",
+                id = 21,
+                name = tenant.name,
+                blocked = false,
+                counts = mapOf("rents" to 0, "rent_payments" to 0, "deposit_entries" to 0),
+            ),
+        )
+        val viewModel = viewModel(repository)
+
+        viewModel.openDetail("t1")
+        viewModel.requestDelete("t1")
+        viewModel.confirmDelete()
+
+        assertEquals(listOf("t1"), repository.deleted)
+        assertFalse(viewModel.uiState.value.deleteCheckVisible)
+        assertTrue(viewModel.uiState.value.deleted)
+    }
+
+    @Test
+    fun `delete-check offline informa el error y no bloquea el borrado local`() = runTest {
+        val tenant = sampleTenant(localId = "t1", serverId = 21)
+        val repository = FakeTenantRepository(listOf(tenant))
+        repository.deleteCheckResult = Result.failure(ApiFailure.Network(IOException("sin red")))
+        val viewModel = viewModel(repository)
+
+        viewModel.openDetail("t1")
+        viewModel.requestDelete("t1")
+
+        val state = viewModel.uiState.value
+        assertTrue(state.deleteCheckVisible)
+        assertNull(state.deleteCheck)
+        assertTrue(state.deleteCheckError is ApiFailure.Network)
+
+        viewModel.confirmDelete()
+
+        assertEquals(listOf("t1"), repository.deleted)
+    }
+
+    @Test
+    fun `aviso de duplicado en alta de inquilino pide confirmacion y luego guarda`() = runTest {
+        val repository = FakeTenantRepository(listOf(sampleTenant(localId = "t1", serverId = 21)))
+        repository.duplicateWarningResult = DuplicateWarning(
+            fields = listOf("name"),
+            matches = listOf(DuplicateMatch(id = 21, name = "Inquilino Centro", taxId = null)),
+            message = "Ya existe un inquilino activo con el mismo nombre: Inquilino Centro.",
+        )
+        val viewModel = viewModel(repository)
+
+        viewModel.openCreateForm()
+        viewModel.onFormChange(validForm())
+        viewModel.submit()
+
+        assertTrue(repository.created.isEmpty())
+        assertFalse(viewModel.uiState.value.saving)
+        assertTrue(viewModel.uiState.value.formVisible)
+        assertEquals(
+            "Ya existe un inquilino activo con el mismo nombre: Inquilino Centro.",
+            viewModel.uiState.value.duplicateWarning,
+        )
+
+        viewModel.submit()
+
+        assertEquals(1, repository.created.size)
+        assertNull(viewModel.uiState.value.duplicateWarning)
+        assertFalse(viewModel.uiState.value.formVisible)
+        assertTrue(viewModel.uiState.value.saved)
     }
 }

@@ -28,6 +28,8 @@ import com.deptos.android.domain.model.EmailKind
 import com.deptos.android.domain.model.EmailLog
 import com.deptos.android.domain.model.EmailSendRequest
 import com.deptos.android.domain.model.EmailStatus
+import com.deptos.android.domain.model.DeleteCheck
+import com.deptos.android.domain.model.DuplicateWarning
 import com.deptos.android.domain.model.Template
 import com.deptos.android.domain.model.TemplateDraft
 import com.deptos.android.domain.model.TemplateKind
@@ -666,6 +668,20 @@ class FakePropertyRepository(initial: List<Property> = emptyList()) : PropertyRe
 
     override suspend fun findLocalIdByServerId(serverId: Int): String? =
         items.value.firstOrNull { it.serverId == serverId }?.localId
+
+    val deleteCheckCalls = mutableListOf<Int>()
+    var deleteCheckResult: Result<DeleteCheck>? = null
+    var duplicateWarningResult: DuplicateWarning? = null
+
+    override suspend fun deleteCheck(serverId: Int): Result<DeleteCheck> {
+        deleteCheckCalls += serverId
+        return deleteCheckResult ?: Result.success(
+            DeleteCheck(resource = "property", id = serverId, name = "", blocked = false),
+        )
+    }
+
+    override suspend fun duplicateWarning(localId: String?, draft: PropertyDraft): DuplicateWarning? =
+        duplicateWarningResult
 }
 
 class FakeLeaseRepository(initial: List<Lease> = emptyList()) : LeaseRepository {
@@ -780,6 +796,16 @@ class FakeLeaseRepository(initial: List<Lease> = emptyList()) : LeaseRepository 
 
     override suspend fun findLocalIdByServerId(serverId: Int): String? =
         items.value.firstOrNull { it.serverId == serverId }?.localId
+
+    val deleteCheckCalls = mutableListOf<Int>()
+    var deleteCheckResult: Result<DeleteCheck>? = null
+
+    override suspend fun deleteCheck(serverId: Int): Result<DeleteCheck> {
+        deleteCheckCalls += serverId
+        return deleteCheckResult ?: Result.success(
+            DeleteCheck(resource = "lease", id = serverId, name = "", blocked = false),
+        )
+    }
 }
 
 fun sampleTenant(
@@ -1126,6 +1152,20 @@ class FakeTenantRepository(initial: List<Tenant> = emptyList()) : TenantReposito
         findGate?.await()
         return items.value.firstOrNull { it.serverId == serverId }?.localId
     }
+
+    val deleteCheckCalls = mutableListOf<Int>()
+    var deleteCheckResult: Result<DeleteCheck>? = null
+    var duplicateWarningResult: DuplicateWarning? = null
+
+    override suspend fun deleteCheck(serverId: Int): Result<DeleteCheck> {
+        deleteCheckCalls += serverId
+        return deleteCheckResult ?: Result.success(
+            DeleteCheck(resource = "tenant", id = serverId, name = "", blocked = false),
+        )
+    }
+
+    override suspend fun duplicateWarning(localId: String?, draft: TenantDraft): DuplicateWarning? =
+        duplicateWarningResult
 }
 
 class FakeSearchRepository(

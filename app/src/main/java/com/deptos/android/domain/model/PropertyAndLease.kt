@@ -89,6 +89,7 @@ data class Property(
     val syncStatus: SyncStatus = SyncStatus.SYNCED,
     val createdAt: String = "",
     val updatedAt: String = "",
+    val duplicateWarning: DuplicateWarning? = null,
 ) {
     companion object {
         const val STATUS_VACANT = "vacant"

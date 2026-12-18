@@ -543,3 +543,21 @@ fun activityTenantJson(
 
 fun dashboardActivityJson(year: Int = 2026, tenantsJson: String = ""): String =
     """{"year":$year,"tenants":[$tenantsJson]}"""
+
+fun deleteCheckJson(
+    resource: String = "property",
+    id: Int = 1,
+    name: String = "Casa 1",
+    blocked: Boolean = false,
+    reason: String? = null,
+    countsJson: String = "{}",
+): String {
+    val reasonJson = if (reason == null) "null" else "\"$reason\""
+    return """{"resource":"$resource","id":$id,"name":"$name","blocked":$blocked,"reason":$reasonJson,"counts":$countsJson}"""
+}
+
+fun duplicateWarningJson(
+    fieldsJson: String = "[\"name\"]",
+    matchesJson: String = "[{\"id\":2,\"name\":\"Casa 1\",\"tax_id\":null}]",
+    message: String = "Ya existe una propiedad con el mismo nombre: Casa 1.",
+): String = """{"fields":$fieldsJson,"matches":$matchesJson,"message":"$message"}"""

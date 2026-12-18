@@ -58,6 +58,8 @@ import com.deptos.android.domain.model.SyncStatus
 import com.deptos.android.ui.CollapsibleSection
 import com.deptos.android.ui.ContactAction
 import com.deptos.android.ui.ContactActionsRow
+import com.deptos.android.ui.DeleteCheckDialog
+import com.deptos.android.ui.DuplicateWarningBanner
 import com.deptos.android.ui.FormErrorScroller
 import com.deptos.android.ui.LocalAppSnackbar
 import com.deptos.android.ui.SyncStatusBadge
@@ -100,7 +102,9 @@ fun PropertiesScreen(viewModel: PropertiesViewModel = hiltViewModel()) {
                 state = state,
                 onBack = viewModel::closeDetail,
                 onEdit = viewModel::openEditForm,
-                onDelete = viewModel::deleteProperty,
+                onRequestDelete = viewModel::requestDelete,
+                onConfirmDelete = viewModel::confirmDelete,
+                onCancelDelete = viewModel::cancelDelete,
                 onRetry = viewModel::retryConflict,
                 onDiscard = viewModel::discardLocalChange,
                 onClearError = viewModel::clearError,
@@ -408,6 +412,9 @@ private fun PropertyFormScreen(
                 fontWeight = FontWeight.SemiBold,
             )
         }
+        state.duplicateWarning?.let { warning ->
+            DuplicateWarningBanner(message = warning)
+        }
         CollapsibleSection(
             title = stringResource(R.string.property_section_general),
             expanded = sectionExpanded(PropertyFormSection.GENERAL),
@@ -565,7 +572,11 @@ private fun PropertyFormScreen(
             ) {
                 Text(
                     stringResource(
-                        if (state.saving) R.string.property_saving else R.string.property_save,
+                        when {
+                            state.saving -> R.string.property_saving
+                            state.duplicateWarning != null -> R.string.duplicate_warning_save_anyway
+                            else -> R.string.property_save
+                        },
                     ),
                 )
             }
@@ -600,13 +611,20 @@ private fun PropertyDetailScreen(
     state: PropertiesUiState,
     onBack: () -> Unit,
     onEdit: (Property) -> Unit,
-    onDelete: (String) -> Unit,
+    onRequestDelete: (String) -> Unit,
+    onConfirmDelete: () -> Unit,
+    onCancelDelete: () -> Unit,
     onRetry: (String) -> Unit,
     onDiscard: (String) -> Unit,
     onClearError: () -> Unit,
 ) {
-    var confirmDelete by rememberSaveable { mutableStateOf(false) }
     val property = state.detail
+    val countLabels = remember {
+        mapOf(
+            "tenant_assignments" to R.string.delete_count_tenant_assignments,
+            "active_tenants" to R.string.delete_count_active_tenants,
+        )
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -689,7 +707,7 @@ private fun PropertyDetailScreen(
                         Text(stringResource(R.string.property_edit))
                     }
                     TextButton(
-                        onClick = { confirmDelete = true },
+                        onClick = { onRequestDelete(property.localId) },
                         enabled = !state.deleting,
                     ) {
                         Text(
@@ -701,26 +719,20 @@ private fun PropertyDetailScreen(
             }
         }
     }
-    if (confirmDelete && property != null) {
-        AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text(stringResource(R.string.property_delete)) },
-            text = { Text(stringResource(R.string.property_delete_confirm)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmDelete = false
-                        onDelete(property.localId)
-                    },
-                ) {
-                    Text(stringResource(R.string.property_confirm_delete))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmDelete = false }) {
-                    Text(stringResource(R.string.property_cancel))
-                }
-            },
+    if (state.deleteCheckVisible && property != null) {
+        DeleteCheckDialog(
+            title = stringResource(R.string.property_delete),
+            intro = stringResource(R.string.property_delete_confirm),
+            confirmLabel = stringResource(R.string.property_confirm_delete),
+            cancelLabel = stringResource(R.string.property_cancel),
+            check = state.deleteCheck,
+            loading = state.deleteCheckLoading,
+            failure = state.deleteCheckError,
+            blockedFallback = stringResource(R.string.delete_check_blocked_fallback),
+            unverifiedMessage = stringResource(R.string.delete_check_unverified),
+            countLabels = countLabels,
+            onConfirm = onConfirmDelete,
+            onDismiss = onCancelDelete,
         )
     }
 }
