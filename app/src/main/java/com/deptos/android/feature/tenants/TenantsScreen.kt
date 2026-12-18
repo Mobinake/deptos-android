@@ -92,6 +92,7 @@ import com.deptos.android.ui.OfflineNoticeBanner
 import com.deptos.android.ui.SyncStatusBadge
 import com.deptos.android.ui.copyActions
 import com.deptos.android.ui.emailActions
+import com.deptos.android.ui.formatDisplayDate
 import com.deptos.android.ui.label
 import com.deptos.android.ui.phoneActions
 import com.deptos.android.ui.messageText
@@ -374,7 +375,7 @@ private fun TenantCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                text = "${tenant.beginDate} → ${tenant.endDate}",
+                text = "${formatDisplayDate(tenant.beginDate)} → ${formatDisplayDate(tenant.endDate)}",
                 style = MaterialTheme.typography.bodySmall,
             )
             if (tenant.syncStatus != SyncStatus.SYNCED) {
@@ -541,8 +542,8 @@ private fun TenantDetailScreen(
                     .filter { it.isNotBlank() }
                     .joinToString(", "),
             )
-            DetailRow(stringResource(R.string.tenant_begin_date), tenant.beginDate)
-            DetailRow(stringResource(R.string.tenant_end_date), tenant.endDate)
+            DetailRow(stringResource(R.string.tenant_begin_date), formatDisplayDate(tenant.beginDate))
+            DetailRow(stringResource(R.string.tenant_end_date), formatDisplayDate(tenant.endDate))
             DetailRow(stringResource(R.string.tenant_termination_date), tenant.terminationDate.orEmpty())
             DetailRow(
                 stringResource(R.string.tenant_is_vat),
@@ -652,18 +653,20 @@ private fun TenantDetailScreen(
                             )
                             property.entryDate?.let {
                                 Text(
-                                    text = "${stringResource(R.string.tenant_property_entry_date)}: $it",
+                                    text = "${stringResource(R.string.tenant_property_entry_date)}: ${formatDisplayDate(it)}",
                                     style = MaterialTheme.typography.bodySmall,
                                 )
                             }
                             property.exitDate?.let {
                                 Text(
-                                    text = "${stringResource(R.string.tenant_property_exit_date)}: $it",
+                                    text = "${stringResource(R.string.tenant_property_exit_date)}: ${formatDisplayDate(it)}",
                                     style = MaterialTheme.typography.bodySmall,
                                 )
                             }
                             property.expenses.forEach { expense ->
-                                val dates = listOfNotNull(expense.beginDate, expense.endDate).joinToString(" → ")
+                                val dates = listOfNotNull(expense.beginDate, expense.endDate)
+                                    .map(::formatDisplayDate)
+                                    .joinToString(" → ")
                                 Text(
                                     text = "${expense.title}: " +
                                         MoneyFormat.format(
@@ -697,7 +700,7 @@ private fun TenantDetailScreen(
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                text = "${deposit.date} · ${
+                                text = "${formatDisplayDate(deposit.date)} · ${
                                     deposit.paymentMethodLabel?.takeIf { it.isNotBlank() }
                                         ?: deposit.paymentType.label()
                                 }",
@@ -845,11 +848,11 @@ private fun TenantDetailScreen(
                                 )
                                 SettlementRow(
                                     label = stringResource(R.string.tenant_renew_current_end_label),
-                                    value = preview.currentEndDate,
+                                    value = formatDisplayDate(preview.currentEndDate),
                                 )
                                 SettlementRow(
                                     label = stringResource(R.string.tenant_renew_new_end_label),
-                                    value = preview.newEndDate,
+                                    value = formatDisplayDate(preview.newEndDate),
                                     bold = true,
                                 )
                             }
@@ -1252,10 +1255,13 @@ private fun TerminationSettlementDialog(
                                 val rangeText = released.entryDate?.let { entry ->
                                     stringResource(
                                         R.string.tenant_settlement_period_range,
-                                        entry,
-                                        released.exitDate,
+                                        formatDisplayDate(entry),
+                                        formatDisplayDate(released.exitDate),
                                     )
-                                } ?: stringResource(R.string.tenant_settlement_exit_date, released.exitDate)
+                                } ?: stringResource(
+                                    R.string.tenant_settlement_exit_date,
+                                    formatDisplayDate(released.exitDate),
+                                )
                                 Text(
                                     text = rangeText,
                                     style = MaterialTheme.typography.bodySmall,

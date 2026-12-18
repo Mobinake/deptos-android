@@ -41,6 +41,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.deptos.android.R
 import com.deptos.android.domain.model.ReceiptSeries
 import com.deptos.android.ui.LocalAppSnackbar
+import com.deptos.android.ui.formatDisplayDate
 import com.deptos.android.ui.messageText
 
 @Composable
@@ -289,8 +290,8 @@ internal fun InvoiceSeriesCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            val from = series.validFrom.orEmpty()
-            val until = series.validUntil.orEmpty()
+            val from = series.validFrom.orEmpty().let(::formatDisplayDate)
+            val until = series.validUntil.orEmpty().let(::formatDisplayDate)
             if (from.isNotBlank() || until.isNotBlank()) {
                 Text(
                     text = "$from – $until",

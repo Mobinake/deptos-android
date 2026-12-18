@@ -42,6 +42,7 @@ import com.deptos.android.domain.model.TopDebtor
 import com.deptos.android.feature.help.HelpStep
 import com.deptos.android.feature.help.HelpUiState
 import com.deptos.android.feature.help.HelpViewModel
+import com.deptos.android.ui.formatDisplayDate
 import com.deptos.android.ui.messageText
 
 @Composable
@@ -441,7 +442,7 @@ private fun ContractCard(
                 Text(stringResource(R.string.dashboard_reference, it), style = MaterialTheme.typography.bodySmall)
             }
             Text(
-                stringResource(R.string.dashboard_end_date, contract.endDate),
+                stringResource(R.string.dashboard_end_date, formatDisplayDate(contract.endDate)),
                 style = MaterialTheme.typography.bodySmall,
             )
             if (contract.propertyNames.isNotEmpty()) {

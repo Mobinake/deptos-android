@@ -25,8 +25,15 @@ import com.deptos.android.R
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 
 private val ISO_DATE_PATTERN = Regex("^\\d{4}-\\d{2}-\\d{2}$")
+private val DISPLAY_DATE_FORMATTER = DateTimeFormatter.ofPattern("dd/MM/yyyy")
+
+fun formatDisplayDate(raw: String): String {
+    val parsed = parseIsoDateValue(raw) ?: return raw
+    return parsed.format(DISPLAY_DATE_FORMATTER)
+}
 
 fun parseIsoDateValue(raw: String): LocalDate? {
     val trimmed = raw.trim()
@@ -54,7 +61,7 @@ fun DatePickerField(
     var pickerVisible by rememberSaveable { mutableStateOf(false) }
     Box(modifier = modifier.fillMaxWidth()) {
         OutlinedTextField(
-            value = value,
+            value = formatDisplayDate(value),
             onValueChange = {},
             readOnly = true,
             enabled = enabled,

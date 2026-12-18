@@ -57,6 +57,7 @@ import com.deptos.android.domain.model.Document
 import com.deptos.android.domain.model.DocumentKind
 import com.deptos.android.domain.model.EmailKind
 import com.deptos.android.ui.LocalAppSnackbar
+import com.deptos.android.ui.formatDisplayDate
 import com.deptos.android.ui.messageText
 
 @Composable
@@ -270,7 +271,7 @@ private fun DocumentCard(
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     val expiryText = document.expiryDate
         ?.takeIf { it.isNotBlank() }
-        ?.let { stringResource(R.string.documents_expiry_short, it) }
+        ?.let { stringResource(R.string.documents_expiry_short, formatDisplayDate(it)) }
     val metaText = listOfNotNull(
         kindLabel(document.kind),
         expiryText,

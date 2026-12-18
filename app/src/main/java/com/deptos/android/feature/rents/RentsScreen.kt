@@ -77,6 +77,7 @@ import com.deptos.android.domain.model.RentSummary
 import com.deptos.android.ui.DatePickerField
 import com.deptos.android.ui.LocalAppSnackbar
 import com.deptos.android.ui.OfflineNoticeBanner
+import com.deptos.android.ui.formatDisplayDate
 import com.deptos.android.ui.label
 import com.deptos.android.ui.messageText
 import java.math.BigDecimal
@@ -515,8 +516,12 @@ private fun RentSummaryCard(
                 RentStatusBadge(rent.status)
             }
             Text(
-                text = stringResource(R.string.rents_period_range, rent.periodStart, rent.periodEnd) +
-                    " · " + stringResource(R.string.rents_due_date, rent.dueDate),
+                text = stringResource(
+                    R.string.rents_period_range,
+                    formatDisplayDate(rent.periodStart),
+                    formatDisplayDate(rent.periodEnd),
+                ) +
+                    " · " + stringResource(R.string.rents_due_date, formatDisplayDate(rent.dueDate)),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -750,12 +755,16 @@ private fun RentDetailScreen(
                         }
                         Text(
                             text = String.format(Locale.US, "%04d/%02d", detail.year, detail.month) +
-                                " · " + stringResource(R.string.rents_period_range, detail.periodStart, detail.periodEnd),
+                                " · " + stringResource(
+                                    R.string.rents_period_range,
+                                    formatDisplayDate(detail.periodStart),
+                                    formatDisplayDate(detail.periodEnd),
+                                ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Text(
-                            text = stringResource(R.string.rents_due_date, detail.dueDate),
+                            text = stringResource(R.string.rents_due_date, formatDisplayDate(detail.dueDate)),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -821,7 +830,7 @@ private fun RentDetailScreen(
                                     ?.takeIf { it.isNotBlank() }
                                     ?: payment.paymentType.label()
                                 Text(
-                                    text = "${payment.date} · $methodLabel",
+                                    text = "${formatDisplayDate(payment.date)} · $methodLabel",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
