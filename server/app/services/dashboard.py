@@ -4,7 +4,7 @@ from decimal import Decimal
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
-from app.models.property import Property
+from app.models.property import Property, PropertyKind
 from app.models.realm import Realm
 from app.models.rent import Rent, RentPayment
 from app.models.tenant import Tenant, TenantProperty
@@ -179,10 +179,13 @@ def summary(
     month: int,
     days: int,
 ) -> DashboardSummaryOut:
+    # why: los edificios son contenedores y no unidades arrendables — #97
+    rentable_filter = (
+        Property.realm_id == realm.id,
+        Property.type != PropertyKind.BUILDING,
+    )
     total_properties = (
-        db.scalar(
-            select(func.count()).select_from(Property).where(Property.realm_id == realm.id)
-        )
+        db.scalar(select(func.count()).select_from(Property).where(*rentable_filter))
         or 0
     )
     occupied_properties = (
@@ -190,7 +193,7 @@ def summary(
             select(func.count())
             .select_from(Property)
             .where(
-                Property.realm_id == realm.id,
+                *rentable_filter,
                 Property.id.in_(occupied_property_ids_query(realm)),
             )
         )

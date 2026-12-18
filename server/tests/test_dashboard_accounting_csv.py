@@ -1169,3 +1169,46 @@ def test_dashboard_summary_top_debtors_excludes_future_not_due_periods(client) -
             "property_names": ["Depto Vigente"],
         }
     ]
+
+
+def test_dashboard_summary_excludes_buildings_from_occupancy(client) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+    today, year, month, month_start, month_end = _current_month_range()
+
+    for idx in range(2):
+        res = client.post(
+            "/api/v1/properties",
+            headers=headers,
+            json={"name": f"Edificio {idx + 1}", "type": "building"},
+        )
+        assert res.status_code == 201, res.text
+
+    only_buildings = _get(client, headers, "/api/v1/dashboard/summary", year=year, month=month)
+    assert only_buildings["properties"] == {
+        "total": 0,
+        "occupied": 0,
+        "vacant": 0,
+        "occupancy_rate": "0.00",
+    }
+
+    lease = _create_lease(client, headers)
+    apartments = [_create_property(client, headers, f"Depto {idx + 1}") for idx in range(4)]
+    _create_tenant(
+        client,
+        headers,
+        lease["id"],
+        apartments[0]["id"],
+        name="Ocupante",
+        begin_date=month_start.isoformat(),
+        end_date=month_end.isoformat(),
+        rent="1000000",
+    )
+
+    summary = _get(client, headers, "/api/v1/dashboard/summary", year=year, month=month)
+    assert summary["properties"] == {
+        "total": 4,
+        "occupied": 1,
+        "vacant": 3,
+        "occupancy_rate": "25.00",
+    }
