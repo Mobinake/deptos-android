@@ -15,7 +15,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
-private val Context.settingsDataStore by preferencesDataStore(name = "deptos_settings")
+internal val Context.settingsDataStore by preferencesDataStore(name = "deptos_settings")
 
 interface ServerUrlStorage {
     suspend fun read(): String?

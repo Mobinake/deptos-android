@@ -15,6 +15,10 @@ import com.deptos.android.core.datastore.ServerUrlStorage
 import com.deptos.android.core.datastore.ServerUrlStore
 import com.deptos.android.core.datastore.SyncStateStorage
 import com.deptos.android.core.datastore.SyncStateStore
+import com.deptos.android.core.datastore.settingsDataStore
+import com.deptos.android.core.i18n.LanguageStorage
+import com.deptos.android.core.i18n.LanguageStore
+import com.deptos.android.core.i18n.SettingsDataStore
 import com.deptos.android.core.session.AuthGateway
 import com.deptos.android.core.session.SessionCleaner
 import com.deptos.android.core.session.SessionLocalStore
@@ -69,7 +73,17 @@ abstract class SessionModule {
     @Singleton
     abstract fun bindSessionLocalStore(impl: RoomSessionLocalStore): SessionLocalStore
 
+    @Binds
+    @Singleton
+    abstract fun bindLanguageStorage(impl: LanguageStore): LanguageStorage
+
     companion object {
+        @Provides
+        @Singleton
+        @SettingsDataStore
+        fun provideSettingsDataStore(@ApplicationContext context: Context): DataStore<Preferences> =
+            context.settingsDataStore
+
         @Provides
         @Singleton
         fun provideSessionDataStore(@ApplicationContext context: Context): DataStore<Preferences> =

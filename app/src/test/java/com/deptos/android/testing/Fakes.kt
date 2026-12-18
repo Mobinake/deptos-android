@@ -7,6 +7,8 @@ import com.deptos.android.core.datastore.RentFilterStorage
 import com.deptos.android.core.datastore.RentPeriodFilter
 import com.deptos.android.core.datastore.ServerUrlStorage
 import com.deptos.android.core.datastore.SyncStateStorage
+import com.deptos.android.core.i18n.AppLanguage
+import com.deptos.android.core.i18n.LanguageStorage
 import com.deptos.android.core.network.NetworkMonitor
 import com.deptos.android.core.security.CryptoManager
 import com.deptos.android.core.session.AuthGateway
@@ -214,6 +216,18 @@ class MemoryServerUrlStorage : ServerUrlStorage {
     override suspend fun clear() {
         stored = null
         clearCalls += 1
+    }
+}
+
+class MemoryLanguageStorage(initial: AppLanguage = AppLanguage.default) : LanguageStorage {
+    private val state = MutableStateFlow(initial)
+
+    override val language: Flow<AppLanguage> = state
+
+    override suspend fun read(): AppLanguage = state.value
+
+    override suspend fun write(language: AppLanguage) {
+        state.value = language
     }
 }
 
