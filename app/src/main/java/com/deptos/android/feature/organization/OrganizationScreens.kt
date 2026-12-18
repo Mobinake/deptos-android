@@ -1,5 +1,6 @@
 package com.deptos.android.feature.organization
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -83,6 +85,7 @@ fun OnboardingScreen(
         secondaryLabel = stringResource(R.string.onboarding_skip),
         onSecondary = { showNextStep = true },
         primaryLabel = stringResource(R.string.onboarding_save),
+        onDiscard = viewModel::discardChanges,
     )
 }
 
@@ -115,7 +118,10 @@ private fun OnboardingNextStep(onContinue: () -> Unit) {
 }
 
 @Composable
-fun OrganizationScreen(viewModel: OrganizationViewModel = hiltViewModel()) {
+fun OrganizationScreen(
+    onBack: () -> Unit = {},
+    viewModel: OrganizationViewModel = hiltViewModel(),
+) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
     OrganizationFormContent(
@@ -131,6 +137,10 @@ fun OrganizationScreen(viewModel: OrganizationViewModel = hiltViewModel()) {
             )
         },
         primaryLabel = stringResource(R.string.org_save),
+        onDiscard = {
+            viewModel.discardChanges()
+            onBack()
+        },
     )
 }
 
@@ -145,10 +155,16 @@ fun OrganizationFormContent(
     secondaryLabel: String? = null,
     onSecondary: (() -> Unit)? = null,
     compact: Boolean = false,
+    onDiscard: () -> Unit = {},
 ) {
     val form = state.form
     val enabled = state.canEdit && !state.saving && !state.loading
     var optionalExpanded by rememberSaveable { mutableStateOf(false) }
+    var showDiscardDialog by rememberSaveable { mutableStateOf(false) }
+
+    BackHandler(enabled = state.hasChanges && !state.saving) {
+        showDiscardDialog = true
+    }
 
     Column(
         modifier = modifier
@@ -616,6 +632,28 @@ fun OrganizationFormContent(
                 Text(secondaryLabel)
             }
         }
+    }
+    if (showDiscardDialog) {
+        AlertDialog(
+            onDismissRequest = { showDiscardDialog = false },
+            title = { Text(stringResource(R.string.form_discard_title)) },
+            text = { Text(stringResource(R.string.form_discard_message)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDiscardDialog = false
+                        onDiscard()
+                    },
+                ) {
+                    Text(stringResource(R.string.form_discard_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDiscardDialog = false }) {
+                    Text(stringResource(R.string.form_discard_cancel))
+                }
+            },
+        )
     }
 }
 
