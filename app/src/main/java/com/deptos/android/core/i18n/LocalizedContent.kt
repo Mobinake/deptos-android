@@ -9,13 +9,14 @@ import androidx.compose.ui.platform.LocalContext
 
 @Composable
 fun LocalizedContent(language: AppLanguage, content: @Composable () -> Unit) {
+    val baseConfiguration = LocalConfiguration.current
     val context = LocalContext.current
-    val configuration = remember(language, context) {
-        Configuration(context.resources.configuration).apply {
+    val configuration = remember(language, baseConfiguration) {
+        Configuration(baseConfiguration).apply {
             setLocale(language.locale)
         }
     }
-    val localizedContext = remember(language, context) {
+    val localizedContext = remember(context, configuration) {
         context.createConfigurationContext(configuration)
     }
     CompositionLocalProvider(
