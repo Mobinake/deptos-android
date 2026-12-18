@@ -85,6 +85,7 @@ import com.deptos.android.ui.DeleteCheckDialog
 import com.deptos.android.ui.DuplicateResourceKind
 import com.deptos.android.ui.DuplicateWarningBanner
 import com.deptos.android.ui.FormErrorScroller
+import com.deptos.android.ui.LabeledCheckboxRow
 import com.deptos.android.feature.emails.SendEmailDialog
 import com.deptos.android.ui.LocalAppSnackbar
 import com.deptos.android.ui.OfflineNoticeBanner
@@ -1594,22 +1595,12 @@ private fun TenantFormScreen(
                 enabled = enabled,
                 imeAction = if (form.isCompany) ImeAction.Next else ImeAction.Done,
             ) { onFormChange(form.copy(reference = it)) }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.toggleable(
-                    value = form.isCompany,
-                    enabled = enabled,
-                    role = Role.Checkbox,
-                    onValueChange = { onFormChange(form.withCompany(it)) },
-                ),
-            ) {
-                Checkbox(
-                    checked = form.isCompany,
-                    onCheckedChange = null,
-                    enabled = enabled,
-                )
-                Text(stringResource(R.string.tenant_is_company))
-            }
+            LabeledCheckboxRow(
+                label = stringResource(R.string.tenant_is_company),
+                checked = form.isCompany,
+                enabled = enabled,
+                onCheckedChange = { onFormChange(form.withCompany(it)) },
+            )
             if (form.isCompany) {
                 TenantField(
                     value = form.company,
@@ -1761,22 +1752,12 @@ private fun TenantFormScreen(
             onToggle = { toggleSection(TenantFormSection.BILLING) },
             hasError = state.vatRatioError || state.discountError || state.expectedDepositError,
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.toggleable(
-                    value = form.isVat,
-                    enabled = enabled,
-                    role = Role.Checkbox,
-                    onValueChange = { onFormChange(form.withVat(it)) },
-                ),
-            ) {
-                Checkbox(
-                    checked = form.isVat,
-                    onCheckedChange = null,
-                    enabled = enabled,
-                )
-                Text(stringResource(R.string.tenant_is_vat))
-            }
+            LabeledCheckboxRow(
+                label = stringResource(R.string.tenant_is_vat),
+                checked = form.isVat,
+                enabled = enabled,
+                onCheckedChange = { onFormChange(form.withVat(it)) },
+            )
             if (form.isVat) {
                 TenantField(
                     value = form.vatRatio,
