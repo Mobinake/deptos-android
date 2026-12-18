@@ -35,6 +35,8 @@ def list_properties(
     q: Annotated[str | None, Query(max_length=180)] = None,
     kind: Annotated[PropertyKind | None, Query()] = None,
     property_status: Annotated[Literal["occupied", "vacant"] | None, Query(alias="status")] = None,
+    parent_id: Annotated[int | None, Query(ge=1)] = None,
+    floor: Annotated[str | None, Query(max_length=40)] = None,
     updated_since: Annotated[datetime | None, Query()] = None,
 ) -> Page[PropertyOut]:
     return property_service.list_properties(
@@ -45,6 +47,8 @@ def list_properties(
         q=q,
         kind=kind,
         status=property_status,
+        parent_id=parent_id,
+        floor=floor,
         updated_since=updated_since,
     )
 

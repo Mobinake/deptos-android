@@ -3,11 +3,11 @@ from datetime import UTC, date, datetime
 from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.errors import ConflictError, NotFoundError
+from app.core.errors import BadRequestError, ConflictError, NotFoundError
 from app.models.property import Property, PropertyKind
 from app.models.realm import Realm
 from app.models.tenant import Tenant, TenantProperty
@@ -193,11 +193,17 @@ def _conditions(
     q: str | None,
     kind: PropertyKind | None,
     status: str | None,
+    parent_id: int | None,
+    floor: str | None,
     updated_since: datetime | None,
 ) -> list[Any]:
     conditions: list[Any] = [Property.realm_id == realm.id]
     if kind is not None:
         conditions.append(Property.type == kind)
+    if parent_id is not None:
+        conditions.append(Property.parent_id == parent_id)
+    if floor is not None and floor.strip():
+        conditions.append(Property.floor == floor.strip())
     if status == "occupied":
         conditions.append(Property.id.in_(occupied_property_ids_query(realm)))
     elif status == "vacant":
@@ -227,6 +233,8 @@ def list_properties(
     q: str | None = None,
     kind: PropertyKind | None = None,
     status: str | None = None,
+    parent_id: int | None = None,
+    floor: str | None = None,
     updated_since: datetime | None = None,
 ) -> Page[PropertyOut]:
     conditions = _conditions(
@@ -234,6 +242,8 @@ def list_properties(
         q=q,
         kind=kind,
         status=status,
+        parent_id=parent_id,
+        floor=floor,
         updated_since=updated_since,
     )
     total = db.scalar(select(func.count()).select_from(Property).where(*conditions)) or 0
@@ -256,6 +266,36 @@ def list_properties(
     )
 
 
+def _validate_hierarchy(
+    db: Session,
+    realm: Realm,
+    *,
+    property_id: int | None,
+    kind: PropertyKind,
+    parent_id: int | None,
+) -> None:
+    if parent_id is None:
+        return
+    if kind == PropertyKind.BUILDING:
+        raise BadRequestError(
+            "Un edificio no puede tener una propiedad padre.",
+            code="INVALID_PROPERTY_PARENT",
+        )
+    if property_id is not None and parent_id == property_id:
+        raise BadRequestError(
+            "Una propiedad no puede ser su propio padre.",
+            code="INVALID_PROPERTY_PARENT",
+        )
+    parent = db.get(Property, parent_id)
+    if parent is None or parent.realm_id != realm.id:
+        raise NotFoundError("Edificio padre no encontrado.")
+    if parent.type != PropertyKind.BUILDING:
+        raise BadRequestError(
+            "La propiedad padre debe ser de tipo 'building'.",
+            code="INVALID_PROPERTY_PARENT",
+        )
+
+
 def create_property(
     db: Session,
     realm: Realm,
@@ -270,6 +310,13 @@ def create_property(
         if replayed is not None:
             return replayed
 
+    _validate_hierarchy(
+        db,
+        realm,
+        property_id=None,
+        kind=payload.type,
+        parent_id=payload.parent_id,
+    )
     property_ = Property(realm_id=realm.id, **payload.model_dump())
     db.add(property_)
     try:
@@ -312,7 +359,32 @@ def update_property(
 ) -> PropertyOut:
     lock_realm(db, realm.id)
     property_ = get_property(db, realm, property_id)
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    updates = payload.model_dump(exclude_unset=True)
+    effective_type = updates.get("type", property_.type)
+    effective_parent_id = updates.get("parent_id", property_.parent_id)
+    if property_.type == PropertyKind.BUILDING and effective_type != PropertyKind.BUILDING:
+        children_count = (
+            db.scalar(
+                select(func.count())
+                .select_from(Property)
+                .where(Property.realm_id == realm.id, Property.parent_id == property_.id)
+            )
+            or 0
+        )
+        if children_count > 0:
+            raise ConflictError(
+                "No se puede cambiar el tipo de un edificio con unidades hijas asociadas.",
+                code="CONFLICT_PROPERTY_HAS_CHILDREN",
+                details={"property_id": property_.id, "children": children_count},
+            )
+    _validate_hierarchy(
+        db,
+        realm,
+        property_id=property_.id,
+        kind=effective_type,
+        parent_id=effective_parent_id,
+    )
+    for field, value in updates.items():
         setattr(property_, field, value)
     property_.updated_at = datetime.now(UTC)
     if commit:
@@ -351,6 +423,13 @@ def delete_property(
             code="CONFLICT_PROPERTY_IN_USE",
             details={"property_id": property_.id},
         )
+    now = datetime.now(UTC)
+    # why: al eliminar un edificio, desvincular hijas y actualizar updated_at para Delta Sync — #92
+    db.execute(
+        update(Property)
+        .where(Property.realm_id == realm.id, Property.parent_id == property_.id)
+        .values(parent_id=None, updated_at=now)
+    )
     record_tombstone(db, realm.id, "property", property_.id)
     db.delete(property_)
     if commit:

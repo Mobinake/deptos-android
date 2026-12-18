@@ -149,7 +149,10 @@ def pull_sync(db: Session, realm: Realm, since: datetime | None) -> SyncPullOut:
         template_query = template_query.where(Template.updated_at > cutoff)
         document_query = document_query.where(Document.updated_at > cutoff)
 
-    properties = list(db.scalars(property_query.order_by(Property.id)).all())
+    # why: entregar edificios padre (parent_id IS NULL) antes que unidades hijas — #92
+    properties = list(
+        db.scalars(property_query.order_by(Property.parent_id.is_not(None), Property.id)).all()
+    )
     leases = list(db.scalars(lease_query.order_by(Lease.id)).all())
     tenants = list(db.scalars(tenant_query.order_by(Tenant.id)).all())
     rents = list(db.scalars(rent_query.order_by(Rent.tenant_id, Rent.term, Rent.id)).all())

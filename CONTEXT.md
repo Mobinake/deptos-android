@@ -19,7 +19,7 @@ Glosario canónico compartido entre el backend (`server/`) y el cliente Android 
 
 - **Propiedad (`Property`)** — unidad inmobiliaria administrada dentro de un `Realm`.
   - **Ocho tipos (`PROPERTY_KINDS`)**: `apartment`, `building`, `room`, `office`, `store`, `garage`, `parking`, `letterbox`.
-  - Campos clave: `name`, `type`, `description`, `surface`, `phone`, `digicode`, dirección (`street1`, `street2`, `zip_code`, `city`, `state`, `country`), `price` (monto base de referencia en `Decimal`).
+  - Campos clave: `name`, `type`, `description`, `surface`, `phone`, `digicode`, dirección (`street1`, `street2`, `zip_code`, `city`, `state`, `country`), `price` (monto base de referencia en `Decimal`), jerarquía opcional (`parent_id` FK a `Property` de tipo `building` y `floor` texto hasta 40 chars).
   - Estado de ocupación derivado (`occupied` / `vacant`): una propiedad está ocupada si algún inquilino activo la tiene asignada en la fecha actual.
 
 - **Plantilla de Contrato (`Lease`)** — definición reutilizable de periodicidad y duración contractual.

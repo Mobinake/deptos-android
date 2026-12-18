@@ -227,6 +227,8 @@ def test_alembic_upgrade_downgrade_roundtrip(tmp_path: Path, monkeypatch) -> Non
                 "state",
                 "country",
                 "price",
+                "parent_id",
+                "floor",
                 "created_at",
                 "updated_at",
             }.issubset(property_columns)

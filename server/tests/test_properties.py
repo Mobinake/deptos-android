@@ -403,3 +403,130 @@ def test_property_occupancy_status_filters_and_current_tenant_detail(client) -> 
     assert released_detail["status"] == "vacant"
     assert released_detail["current_tenant"] is None
     assert client.get("/api/v1/properties?status=occupied", headers=headers).json()["total"] == 0
+
+
+def test_property_hierarchy_building_floor_apartment_and_filters(
+    client, db_session: Session
+) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+
+    building_a = create_property(client, headers, name="Torre Aurora", type="building", price=None)
+    building_b = create_property(client, headers, name="Torre Brisa", type="building", price=None)
+    assert building_a["parent_id"] is None
+    assert building_a["floor"] is None
+
+    unit_pb = create_property(
+        client,
+        headers,
+        name="Local PB",
+        type="store",
+        parent_id=building_a["id"],
+        floor="PB",
+    )
+    unit_2a = create_property(
+        client,
+        headers,
+        name="Depto 2A",
+        type="apartment",
+        parent_id=building_a["id"],
+        floor=2,
+    )
+    unit_2b = create_property(
+        client,
+        headers,
+        name="Depto 2B",
+        type="apartment",
+        parent_id=building_b["id"],
+        floor="2",
+    )
+    assert unit_pb["parent_id"] == building_a["id"]
+    assert unit_pb["floor"] == "PB"
+    assert unit_2a["parent_id"] == building_a["id"]
+    assert unit_2a["floor"] == "2"
+
+    detail = client.get(f"/api/v1/properties/{unit_2a['id']}", headers=headers).json()
+    assert detail["parent_id"] == building_a["id"]
+    assert detail["floor"] == "2"
+
+    by_building_a = client.get(
+        f"/api/v1/properties?parent_id={building_a['id']}", headers=headers
+    ).json()
+    assert [item["id"] for item in by_building_a["items"]] == [unit_pb["id"], unit_2a["id"]]
+
+    by_building_and_floor = client.get(
+        f"/api/v1/properties?parent_id={building_a['id']}&floor=2",
+        headers=headers,
+    ).json()
+    assert [item["id"] for item in by_building_and_floor["items"]] == [unit_2a["id"]]
+
+    by_floor_only = client.get("/api/v1/properties?floor=2", headers=headers).json()
+    assert [item["id"] for item in by_floor_only["items"]] == [unit_2a["id"], unit_2b["id"]]
+
+    # Validaciones de jerarquía
+    other = create_owner_realm(client, db_session)
+    other_headers = bearer(other["access_token"])
+    foreign_building = create_property(
+        client, other_headers, name="Ajeno", type="building", price=None
+    )
+
+    # 1) parent_id inexistente o de otro realm -> 404
+    for bad_parent in (999999, foreign_building["id"]):
+        resp = client.post(
+            "/api/v1/properties",
+            headers=headers,
+            json=property_payload(name="Inválido", parent_id=bad_parent, floor="1"),
+        )
+        assert resp.status_code == 404
+
+    # 2) parent_id apunta a un apartment (no building) -> 400 INVALID_PROPERTY_PARENT
+    non_building_parent = client.post(
+        "/api/v1/properties",
+        headers=headers,
+        json=property_payload(name="Hijo de Depto", parent_id=unit_2a["id"], floor="3"),
+    )
+    assert non_building_parent.status_code == 400
+    assert non_building_parent.json()["error"]["code"] == "INVALID_PROPERTY_PARENT"
+
+    # 3) Un building no puede tener parent_id -> 400 INVALID_PROPERTY_PARENT
+    nested_building = client.post(
+        "/api/v1/properties",
+        headers=headers,
+        json=property_payload(name="Sub-Edificio", type="building", parent_id=building_a["id"]),
+    )
+    assert nested_building.status_code == 400
+    assert nested_building.json()["error"]["code"] == "INVALID_PROPERTY_PARENT"
+
+    # 4) Auto-referencia en PATCH -> 400 INVALID_PROPERTY_PARENT
+    self_parent = client.patch(
+        f"/api/v1/properties/{building_a['id']}",
+        headers=headers,
+        json={"parent_id": building_a["id"]},
+    )
+    assert self_parent.status_code == 400
+    assert self_parent.json()["error"]["code"] == "INVALID_PROPERTY_PARENT"
+
+    # 5) Cambiar tipo de building con hijas a apartment -> 409 CONFLICT_PROPERTY_HAS_CHILDREN
+    retype_building = client.patch(
+        f"/api/v1/properties/{building_a['id']}",
+        headers=headers,
+        json={"type": "apartment"},
+    )
+    assert retype_building.status_code == 409
+    assert retype_building.json()["error"]["code"] == "CONFLICT_PROPERTY_HAS_CHILDREN"
+
+    # 6) PATCH actualiza y limpia parent_id / floor, y delete de building desvincula hijas
+    moved = client.patch(
+        f"/api/v1/properties/{unit_pb['id']}",
+        headers=headers,
+        json={"parent_id": building_b["id"], "floor": ""},
+    )
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["parent_id"] == building_b["id"]
+    assert moved.json()["floor"] is None
+
+    deleted_b = client.delete(f"/api/v1/properties/{building_b['id']}", headers=headers)
+    assert deleted_b.status_code == 204
+    unlinked = client.get(f"/api/v1/properties/{unit_2b['id']}", headers=headers).json()
+    assert unlinked["parent_id"] is None
+    assert unlinked["floor"] == "2"
