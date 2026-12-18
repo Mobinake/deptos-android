@@ -207,7 +207,12 @@ private fun TemplateCard(
                 Text(text = it, style = MaterialTheme.typography.bodySmall, maxLines = 3)
             }
             if (canWrite) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     TextButton(onClick = onEdit) {
                         Text(stringResource(R.string.templates_edit))
                     }
@@ -294,7 +299,12 @@ private fun TemplateFormDialog(
                     ),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     TemplateKind.entries.forEach { kind ->
                         FilterChip(
                             selected = form.kind == kind,
