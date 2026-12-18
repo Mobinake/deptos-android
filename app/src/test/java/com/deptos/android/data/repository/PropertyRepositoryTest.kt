@@ -20,7 +20,9 @@ import com.deptos.android.domain.model.SyncStatus
 import com.deptos.android.testing.MemorySyncStateStorage
 import com.deptos.android.testing.RecordingSyncTrigger
 import com.deptos.android.testing.bodyText
+import com.deptos.android.testing.deleteCheckJson
 import com.deptos.android.testing.deptosApi
+import com.deptos.android.testing.errorJson
 import com.deptos.android.testing.jsonHeaders
 import com.deptos.android.testing.syncPullJson
 import com.deptos.android.testing.testJson
@@ -616,6 +618,81 @@ class PropertyRepositoryTest {
 
         assertTrue(failing.applyPull(response, tokens.sessionId).isFailure)
         assertNull(syncState.lastSyncAt(SyncEntityType.PROPERTY))
+    }
+
+    @Test
+    fun `deleteCheck consulta dependencias y mapea conteos`() = runBlocking {
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                headers = jsonHeaders(),
+                body = deleteCheckJson(
+                    resource = "property",
+                    id = 11,
+                    name = "Depto Centro",
+                    blocked = true,
+                    reason = "La propiedad está asignada a un inquilino.",
+                    countsJson = "{\"tenant_assignments\":2,\"active_tenants\":1}",
+                ),
+            ),
+        )
+
+        val check = repository.deleteCheck(11).getOrThrow()
+
+        assertEquals("property", check.resource)
+        assertEquals(11, check.id)
+        assertEquals("Depto Centro", check.name)
+        assertTrue(check.blocked)
+        assertEquals("La propiedad está asignada a un inquilino.", check.reason)
+        assertEquals(2, check.counts["tenant_assignments"])
+        assertEquals(1, check.counts["active_tenants"])
+        val request = server.takeRequest()
+        assertEquals("GET", request.method)
+        assertEquals("/api/v1/properties/11/delete-check", request.target)
+    }
+
+    @Test
+    fun `deleteCheck propaga el error del servidor`() = runBlocking {
+        server.enqueue(
+            MockResponse(code = 404, headers = jsonHeaders(), body = errorJson("NOT_FOUND", "Propiedad no encontrada.")),
+        )
+
+        val result = repository.deleteCheck(99)
+
+        assertTrue(result.isFailure)
+    }
+
+    @Test
+    fun `duplicateWarning detecta nombre repetido y create lo propaga`() = runBlocking {
+        val first = repository.create(
+            PropertyDraft(name = "Casa 1", type = PropertyKind.APARTMENT),
+        ).getOrThrow()
+        assertNull(first.duplicateWarning)
+
+        val second = repository.create(
+            PropertyDraft(name = " casa 1 ", type = PropertyKind.OFFICE),
+        ).getOrThrow()
+
+        val warning = second.duplicateWarning
+        assertNotNull(warning)
+        assertEquals(listOf("name"), warning?.fields)
+        assertEquals(first.name, warning?.matches?.single()?.name)
+        assertTrue(warning?.message.orEmpty().contains("Casa 1"))
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun `duplicateWarning al editar excluye la propia propiedad`() = runBlocking {
+        val created = repository.create(
+            PropertyDraft(name = "Casa 1", type = PropertyKind.APARTMENT),
+        ).getOrThrow()
+
+        val updated = repository.update(
+            created.localId,
+            PropertyDraft(name = "Casa 1", type = PropertyKind.OFFICE),
+        ).getOrThrow()
+
+        assertNull(updated.duplicateWarning)
     }
 }
 

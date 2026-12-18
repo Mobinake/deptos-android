@@ -4,6 +4,7 @@ import com.deptos.android.data.remote.dto.ChangePasswordRequestDto
 import com.deptos.android.data.remote.dto.ContractNearRenewalDto
 import com.deptos.android.data.remote.dto.DashboardActivityDto
 import com.deptos.android.data.remote.dto.DashboardSummaryDto
+import com.deptos.android.data.remote.dto.DeleteCheckDto
 import com.deptos.android.data.remote.dto.LeaseDto
 import com.deptos.android.data.remote.dto.LeaseWriteDto
 import com.deptos.android.data.remote.dto.LoginRequestDto
@@ -43,6 +44,7 @@ import com.deptos.android.data.remote.dto.SmtpTestRequestDto
 import com.deptos.android.data.remote.dto.SmtpTestResponseDto
 import com.deptos.android.data.remote.dto.TemplateCreateDto
 import com.deptos.android.data.remote.dto.TemplateDto
+import com.deptos.android.data.remote.dto.WhatsappRemindersDto
 import kotlinx.serialization.json.JsonElement
 import okhttp3.MultipartBody
 import okhttp3.RequestBody
@@ -356,4 +358,20 @@ interface DeptosApi {
         @Path("id") userId: Int,
         @Body body: MemberResetDto,
     )
+
+    @GET("api/v1/properties/{id}/delete-check")
+    suspend fun propertyDeleteCheck(@Path("id") id: Int): DeleteCheckDto
+
+    @GET("api/v1/leases/{id}/delete-check")
+    suspend fun leaseDeleteCheck(@Path("id") id: Int): DeleteCheckDto
+
+    @GET("api/v1/tenants/{id}/delete-check")
+    suspend fun tenantDeleteCheck(@Path("id") id: Int): DeleteCheckDto
+
+    @GET("api/v1/reminders/whatsapp")
+    suspend fun whatsappReminders(
+        @Query("unpaid_days") unpaidDays: Int = 0,
+        @Query("contract_days") contractDays: Int = 30,
+        @Query("document_days") documentDays: Int = 30,
+    ): WhatsappRemindersDto
 }

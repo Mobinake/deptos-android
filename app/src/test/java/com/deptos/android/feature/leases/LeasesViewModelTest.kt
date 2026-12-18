@@ -2,7 +2,9 @@ package com.deptos.android.feature.leases
 
 import androidx.lifecycle.SavedStateHandle
 import app.cash.turbine.test
+import com.deptos.android.core.network.ApiFailure
 import com.deptos.android.core.session.SessionState
+import com.deptos.android.domain.model.DeleteCheck
 import com.deptos.android.domain.model.LeaseTimeRange
 import com.deptos.android.domain.model.SyncStatus
 import com.deptos.android.testing.FakeAuthGateway
@@ -11,6 +13,7 @@ import com.deptos.android.testing.collaboratorUser
 import com.deptos.android.testing.ownerUser
 import com.deptos.android.testing.sampleLease
 import com.deptos.android.testing.testJson
+import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -370,5 +373,81 @@ class LeasesViewModelTest {
         assertFalse(viewModel.uiState.value.formVisible)
         assertFalse(viewModel.uiState.value.deleting)
         assertNull(viewModel.uiState.value.editingLocalId)
+    }
+
+    @Test
+    fun `delete-check bloqueado muestra dependencias e impide confirmar`() = runTest {
+        val lease = sampleLease(localId = "l1", serverId = 7)
+        val repository = FakeLeaseRepository(listOf(lease))
+        repository.deleteCheckResult = Result.success(
+            DeleteCheck(
+                resource = "lease",
+                id = 7,
+                name = lease.name,
+                blocked = true,
+                reason = "La plantilla de contrato está asignada a un inquilino.",
+                counts = mapOf("tenants_total" to 2, "active_tenants" to 1, "terminated_tenants" to 1),
+            ),
+        )
+        val viewModel = viewModel(repository)
+
+        viewModel.openEditForm(lease)
+        viewModel.requestDelete("l1")
+
+        val state = viewModel.uiState.value
+        assertEquals(listOf(7), repository.deleteCheckCalls)
+        assertTrue(state.deleteCheckVisible)
+        assertFalse(state.deleteCheckLoading)
+        assertTrue(state.deleteCheck?.blocked == true)
+        assertEquals(2, state.deleteCheck?.counts?.get("tenants_total"))
+
+        viewModel.confirmDelete()
+
+        assertTrue(repository.deleted.isEmpty())
+        assertTrue(viewModel.uiState.value.deleteCheckVisible)
+    }
+
+    @Test
+    fun `delete-check permitido confirma y elimina la plantilla`() = runTest {
+        val lease = sampleLease(localId = "l1", serverId = 7)
+        val repository = FakeLeaseRepository(listOf(lease))
+        repository.deleteCheckResult = Result.success(
+            DeleteCheck(
+                resource = "lease",
+                id = 7,
+                name = lease.name,
+                blocked = false,
+                counts = mapOf("tenants_total" to 0, "active_tenants" to 0, "terminated_tenants" to 0),
+            ),
+        )
+        val viewModel = viewModel(repository)
+
+        viewModel.openEditForm(lease)
+        viewModel.requestDelete("l1")
+        viewModel.confirmDelete()
+
+        assertEquals(listOf("l1"), repository.deleted)
+        assertFalse(viewModel.uiState.value.deleteCheckVisible)
+        assertTrue(viewModel.uiState.value.deleted)
+    }
+
+    @Test
+    fun `delete-check offline informa el error y no bloquea la eliminacion local`() = runTest {
+        val lease = sampleLease(localId = "l1", serverId = 7)
+        val repository = FakeLeaseRepository(listOf(lease))
+        repository.deleteCheckResult = Result.failure(ApiFailure.Network(IOException("sin red")))
+        val viewModel = viewModel(repository)
+
+        viewModel.openEditForm(lease)
+        viewModel.requestDelete("l1")
+
+        val state = viewModel.uiState.value
+        assertTrue(state.deleteCheckVisible)
+        assertNull(state.deleteCheck)
+        assertTrue(state.deleteCheckError is ApiFailure.Network)
+
+        viewModel.confirmDelete()
+
+        assertEquals(listOf("l1"), repository.deleted)
     }
 }

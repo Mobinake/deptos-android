@@ -102,6 +102,7 @@ data class TenantDto(
     @SerialName("deposit_balance") val depositBalance: String = "0",
     @SerialName("created_at") val createdAt: String = "",
     @SerialName("updated_at") val updatedAt: String = "",
+    @SerialName("duplicate_warning") val duplicateWarning: DuplicateWarningDto? = null,
 )
 
 @Serializable

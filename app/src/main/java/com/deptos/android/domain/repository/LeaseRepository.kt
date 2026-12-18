@@ -1,6 +1,7 @@
 package com.deptos.android.domain.repository
 
 import com.deptos.android.data.remote.dto.SyncPullResponseDto
+import com.deptos.android.domain.model.DeleteCheck
 import com.deptos.android.domain.model.Lease
 import com.deptos.android.domain.model.LeaseDraft
 import kotlinx.coroutines.flow.Flow
@@ -30,4 +31,6 @@ interface LeaseRepository {
     ): Result<Unit>
 
     suspend fun findLocalIdByServerId(serverId: Int): String?
+
+    suspend fun deleteCheck(serverId: Int): Result<DeleteCheck>
 }

@@ -8,6 +8,7 @@ import com.deptos.android.core.network.NetworkMonitor
 import com.deptos.android.core.session.AuthGateway
 import com.deptos.android.core.session.SessionState
 import com.deptos.android.data.repository.DefaultTenantRepository
+import com.deptos.android.domain.model.DeleteCheck
 import com.deptos.android.domain.model.Document
 import com.deptos.android.domain.model.EmailKind
 import com.deptos.android.domain.model.EmailSendRequest
@@ -134,6 +135,12 @@ data class TenantsUiState(
     val emailSent: Boolean = false,
     val generatedPdf: File? = null,
     val error: ApiFailure? = null,
+    val deleteCheck: DeleteCheck? = null,
+    val deleteCheckLoading: Boolean = false,
+    val deleteCheckError: ApiFailure? = null,
+    val deleteCheckLocalId: String? = null,
+    val deleteCheckVisible: Boolean = false,
+    val duplicateWarning: String? = null,
 ) {
     val hasActiveFilters: Boolean get() = query.isNotBlank() || statusFilter != null
 
@@ -408,6 +415,13 @@ class TenantsViewModel @Inject constructor(
         _uiState.update { it.copy(saving = true, error = null) }
         viewModelScope.launch {
             val draft = current.form.toDraft()
+            if (current.duplicateWarning == null) {
+                val warning = repository.duplicateWarning(current.editingLocalId, draft)
+                if (warning != null) {
+                    _uiState.update { it.copy(saving = false, duplicateWarning = warning.message) }
+                    return@launch
+                }
+            }
             val result = if (current.editingLocalId == null) {
                 repository.create(draft)
             } else {
@@ -511,6 +525,78 @@ class TenantsViewModel @Inject constructor(
                     _uiState.update { it.copy(deleting = false, error = failure as? ApiFailure) }
                 }
         }
+    }
+
+    fun requestDelete(localId: String) {
+        val current = _uiState.value
+        if (!current.canWrite || current.deleting || current.saving || current.renewing) return
+        val serverId = current.detail?.takeIf { it.localId == localId }?.serverId
+            ?: latestTenants.firstOrNull { it.localId == localId }?.serverId
+        _uiState.update {
+            it.copy(
+                deleteCheckVisible = true,
+                deleteCheckLocalId = localId,
+                deleteCheck = null,
+                deleteCheckError = null,
+                deleteCheckLoading = serverId != null,
+                error = null,
+            )
+        }
+        if (serverId == null) return
+        viewModelScope.launch {
+            repository.deleteCheck(serverId)
+                .onSuccess { check ->
+                    _uiState.update { state ->
+                        if (state.deleteCheckLocalId != localId) {
+                            state
+                        } else {
+                            state.copy(deleteCheck = check, deleteCheckLoading = false, deleteCheckError = null)
+                        }
+                    }
+                }
+                .onFailure { failure ->
+                    _uiState.update { state ->
+                        if (state.deleteCheckLocalId != localId) {
+                            state
+                        } else {
+                            state.copy(
+                                deleteCheck = null,
+                                deleteCheckLoading = false,
+                                deleteCheckError = failure as? ApiFailure,
+                            )
+                        }
+                    }
+                }
+        }
+    }
+
+    fun cancelDelete() {
+        if (_uiState.value.deleting) return
+        _uiState.update {
+            it.copy(
+                deleteCheckVisible = false,
+                deleteCheckLocalId = null,
+                deleteCheck = null,
+                deleteCheckError = null,
+                deleteCheckLoading = false,
+            )
+        }
+    }
+
+    fun confirmDelete() {
+        val current = _uiState.value
+        val localId = current.deleteCheckLocalId ?: return
+        if (current.deleteCheck?.blocked == true) return
+        _uiState.update {
+            it.copy(
+                deleteCheckVisible = false,
+                deleteCheckLocalId = null,
+                deleteCheck = null,
+                deleteCheckError = null,
+                deleteCheckLoading = false,
+            )
+        }
+        deleteTenant(localId)
     }
 
     fun retryConflict(localId: String) {
@@ -1055,6 +1141,7 @@ class TenantsViewModel @Inject constructor(
     }
 
     private fun TenantsUiState.clearedErrors(): TenantsUiState = copy(
+        duplicateWarning = null,
         nameError = false,
         leaseError = false,
         datesError = false,

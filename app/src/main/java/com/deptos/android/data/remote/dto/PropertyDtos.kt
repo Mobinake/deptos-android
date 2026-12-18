@@ -30,6 +30,7 @@ data class PropertyDto(
     val status: String = "vacant",
     @SerialName("created_at") val createdAt: String = "",
     @SerialName("updated_at") val updatedAt: String = "",
+    @SerialName("duplicate_warning") val duplicateWarning: DuplicateWarningDto? = null,
 )
 
 @Serializable

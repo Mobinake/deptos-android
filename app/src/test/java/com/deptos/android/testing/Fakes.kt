@@ -28,6 +28,8 @@ import com.deptos.android.domain.model.EmailKind
 import com.deptos.android.domain.model.EmailLog
 import com.deptos.android.domain.model.EmailSendRequest
 import com.deptos.android.domain.model.EmailStatus
+import com.deptos.android.domain.model.DeleteCheck
+import com.deptos.android.domain.model.DuplicateWarning
 import com.deptos.android.domain.model.Template
 import com.deptos.android.domain.model.TemplateDraft
 import com.deptos.android.domain.model.TemplateKind
@@ -117,6 +119,9 @@ import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import com.deptos.android.domain.model.ReminderThresholds
+import com.deptos.android.domain.model.WhatsappReminders
+import com.deptos.android.domain.repository.ReminderRepository
 import retrofit2.HttpException
 
 /** Datos de prueba generados: nunca credenciales literales. */
@@ -712,6 +717,20 @@ class FakePropertyRepository(initial: List<Property> = emptyList()) : PropertyRe
 
     override suspend fun findLocalIdByServerId(serverId: Int): String? =
         items.value.firstOrNull { it.serverId == serverId }?.localId
+
+    val deleteCheckCalls = mutableListOf<Int>()
+    var deleteCheckResult: Result<DeleteCheck>? = null
+    var duplicateWarningResult: DuplicateWarning? = null
+
+    override suspend fun deleteCheck(serverId: Int): Result<DeleteCheck> {
+        deleteCheckCalls += serverId
+        return deleteCheckResult ?: Result.success(
+            DeleteCheck(resource = "property", id = serverId, name = "", blocked = false),
+        )
+    }
+
+    override suspend fun duplicateWarning(localId: String?, draft: PropertyDraft): DuplicateWarning? =
+        duplicateWarningResult
 }
 
 class FakeLeaseRepository(initial: List<Lease> = emptyList()) : LeaseRepository {
@@ -826,6 +845,16 @@ class FakeLeaseRepository(initial: List<Lease> = emptyList()) : LeaseRepository 
 
     override suspend fun findLocalIdByServerId(serverId: Int): String? =
         items.value.firstOrNull { it.serverId == serverId }?.localId
+
+    val deleteCheckCalls = mutableListOf<Int>()
+    var deleteCheckResult: Result<DeleteCheck>? = null
+
+    override suspend fun deleteCheck(serverId: Int): Result<DeleteCheck> {
+        deleteCheckCalls += serverId
+        return deleteCheckResult ?: Result.success(
+            DeleteCheck(resource = "lease", id = serverId, name = "", blocked = false),
+        )
+    }
 }
 
 fun sampleTenant(
@@ -1172,6 +1201,20 @@ class FakeTenantRepository(initial: List<Tenant> = emptyList()) : TenantReposito
         findGate?.await()
         return items.value.firstOrNull { it.serverId == serverId }?.localId
     }
+
+    val deleteCheckCalls = mutableListOf<Int>()
+    var deleteCheckResult: Result<DeleteCheck>? = null
+    var duplicateWarningResult: DuplicateWarning? = null
+
+    override suspend fun deleteCheck(serverId: Int): Result<DeleteCheck> {
+        deleteCheckCalls += serverId
+        return deleteCheckResult ?: Result.success(
+            DeleteCheck(resource = "tenant", id = serverId, name = "", blocked = false),
+        )
+    }
+
+    override suspend fun duplicateWarning(localId: String?, draft: TenantDraft): DuplicateWarning? =
+        duplicateWarningResult
 }
 
 class FakeSearchRepository(
@@ -2020,5 +2063,28 @@ class FakePdfRepository : PdfRepository {
     ): Result<File> {
         summaries += organization to tenant
         return result ?: Result.success(File("/tmp/deptos-pdfs/resumen-contrato.pdf"))
+    }
+}
+
+class FakeReminderRepository : ReminderRepository {
+    val requests = mutableListOf<ReminderThresholds>()
+    private val queued = ArrayDeque<Result<WhatsappReminders>>()
+    var defaultResult: Result<WhatsappReminders> = Result.success(
+        WhatsappReminders(
+            thresholds = ReminderThresholds(),
+            generatedAt = "2026-12-18T14:00:00Z",
+            items = emptyList(),
+        ),
+    )
+    var gate: CompletableDeferred<Unit>? = null
+
+    fun enqueue(result: Result<WhatsappReminders>) {
+        queued.addLast(result)
+    }
+
+    override suspend fun fetch(thresholds: ReminderThresholds): Result<WhatsappReminders> {
+        requests += thresholds
+        gate?.await()
+        return queued.removeFirstOrNull() ?: defaultResult
     }
 }

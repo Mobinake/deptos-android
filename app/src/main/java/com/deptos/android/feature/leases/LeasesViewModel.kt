@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.deptos.android.core.network.ApiFailure
 import com.deptos.android.core.session.AuthGateway
 import com.deptos.android.core.session.SessionState
+import com.deptos.android.domain.model.DeleteCheck
 import com.deptos.android.domain.model.Lease
 import com.deptos.android.domain.model.Permissions
 import com.deptos.android.domain.repository.LeaseRepository
@@ -64,6 +65,11 @@ data class LeasesUiState(
     val saved: Boolean = false,
     val deleted: Boolean = false,
     val error: ApiFailure? = null,
+    val deleteCheck: DeleteCheck? = null,
+    val deleteCheckLoading: Boolean = false,
+    val deleteCheckError: ApiFailure? = null,
+    val deleteCheckLocalId: String? = null,
+    val deleteCheckVisible: Boolean = false,
 ) {
     val activeOnly: Boolean get() = activeFilter == LeaseStatusFilter.ACTIVE
 
@@ -302,6 +308,78 @@ class LeasesViewModel @Inject constructor(
                     _uiState.update { it.copy(deleting = false, error = failure as? ApiFailure) }
                 }
         }
+    }
+
+    fun requestDelete(localId: String) {
+        val current = _uiState.value
+        if (!current.canWrite || current.deleting || current.saving) return
+        val serverId = current.detailLease?.takeIf { it.localId == localId }?.serverId
+            ?: latestLeases.firstOrNull { it.localId == localId }?.serverId
+        _uiState.update {
+            it.copy(
+                deleteCheckVisible = true,
+                deleteCheckLocalId = localId,
+                deleteCheck = null,
+                deleteCheckError = null,
+                deleteCheckLoading = serverId != null,
+                error = null,
+            )
+        }
+        if (serverId == null) return
+        viewModelScope.launch {
+            repository.deleteCheck(serverId)
+                .onSuccess { check ->
+                    _uiState.update { state ->
+                        if (state.deleteCheckLocalId != localId) {
+                            state
+                        } else {
+                            state.copy(deleteCheck = check, deleteCheckLoading = false, deleteCheckError = null)
+                        }
+                    }
+                }
+                .onFailure { failure ->
+                    _uiState.update { state ->
+                        if (state.deleteCheckLocalId != localId) {
+                            state
+                        } else {
+                            state.copy(
+                                deleteCheck = null,
+                                deleteCheckLoading = false,
+                                deleteCheckError = failure as? ApiFailure,
+                            )
+                        }
+                    }
+                }
+        }
+    }
+
+    fun cancelDelete() {
+        if (_uiState.value.deleting) return
+        _uiState.update {
+            it.copy(
+                deleteCheckVisible = false,
+                deleteCheckLocalId = null,
+                deleteCheck = null,
+                deleteCheckError = null,
+                deleteCheckLoading = false,
+            )
+        }
+    }
+
+    fun confirmDelete() {
+        val current = _uiState.value
+        val localId = current.deleteCheckLocalId ?: return
+        if (current.deleteCheck?.blocked == true) return
+        _uiState.update {
+            it.copy(
+                deleteCheckVisible = false,
+                deleteCheckLocalId = null,
+                deleteCheck = null,
+                deleteCheckError = null,
+                deleteCheckLoading = false,
+            )
+        }
+        deleteLease(localId)
     }
 
     fun retryConflict(localId: String) {
