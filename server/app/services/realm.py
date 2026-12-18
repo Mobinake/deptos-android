@@ -10,8 +10,17 @@ from app.core.security import hash_password
 from app.models.realm import Realm
 from app.models.refresh_token import RefreshToken
 from app.models.user import RealmRole, User
-from app.schemas.realm import MemberCreateIn, MemberOut, RealmOut, RealmPatchIn, SmtpConfigOut
+from app.schemas.realm import (
+    MemberCreateIn,
+    MemberOut,
+    MemberPasswordIn,
+    MemberPatchIn,
+    RealmOut,
+    RealmPatchIn,
+    SmtpConfigOut,
+)
 from app.services.auth import normalize_email
+from app.services.querying import lock_realm
 
 _NESTED_FIELDS = ("company_info", "addresses", "contacts", "bank_info")
 
@@ -98,19 +107,89 @@ def _member_out(user: User, role: RealmRole) -> MemberOut:
         firstname=user.firstname,
         lastname=user.lastname,
         role=role.value,
+        is_active=user.is_active,
     )
 
 
-def list_members(db: Session, realm: Realm) -> list[MemberOut]:
+def list_members(db: Session, realm: Realm, *, include_inactive: bool = False) -> list[MemberOut]:
     owner = db.get(User, realm.owner_id)
     members: list[MemberOut] = []
     if owner is not None:
         members.append(_member_out(owner, RealmRole.OWNER))
     if realm.collaborator_id is not None:
         collaborator = db.get(User, realm.collaborator_id)
-        if collaborator is not None and collaborator.is_active:
+        if collaborator is not None and (include_inactive or collaborator.is_active):
             members.append(_member_out(collaborator, RealmRole.COLLABORATOR))
     return members
+
+
+def _get_collaborator(db: Session, realm: Realm, user_id: int) -> User:
+    if realm.collaborator_id is None or realm.collaborator_id != user_id:
+        raise NotFoundError("Colaborador no encontrado en la organización.")
+    user = db.get(User, user_id)
+    if user is None:
+        raise NotFoundError("Colaborador no encontrado en la organización.")
+    return user
+
+
+def update_member(
+    db: Session,
+    realm: Realm,
+    user_id: int,
+    payload: MemberPatchIn,
+) -> MemberOut:
+    lock_realm(db, realm.id)
+    user = _get_collaborator(db, realm, user_id)
+    data = payload.model_dump(exclude_unset=True)
+    if "email" in data:
+        email = normalize_email(data["email"])
+        existing = db.scalar(select(User).where(User.email == email))
+        if existing is not None and existing.id != user.id:
+            raise ConflictError(
+                "El email pertenece a otro usuario.",
+                code="EMAIL_IN_USE",
+            )
+        data["email"] = email
+    for field, value in data.items():
+        setattr(user, field, value)
+    db.commit()
+    db.refresh(user)
+    return _member_out(user, RealmRole.COLLABORATOR)
+
+
+def deactivate_member(db: Session, realm: Realm, user_id: int) -> MemberOut:
+    lock_realm(db, realm.id)
+    user = _get_collaborator(db, realm, user_id)
+    if user.is_active:
+        user.is_active = False
+        _revoke_user_tokens(db, user)
+        db.commit()
+        db.refresh(user)
+    return _member_out(user, RealmRole.COLLABORATOR)
+
+
+def activate_member(db: Session, realm: Realm, user_id: int) -> MemberOut:
+    lock_realm(db, realm.id)
+    user = _get_collaborator(db, realm, user_id)
+    if not user.is_active:
+        user.is_active = True
+        db.commit()
+        db.refresh(user)
+    return _member_out(user, RealmRole.COLLABORATOR)
+
+
+def reset_member_password(
+    db: Session,
+    realm: Realm,
+    user_id: int,
+    payload: MemberPasswordIn,
+) -> None:
+    lock_realm(db, realm.id)
+    user = _get_collaborator(db, realm, user_id)
+    user.hashed_password = hash_password(payload.password)
+    user.must_change_password = False
+    _revoke_user_tokens(db, user)
+    db.commit()
 
 
 def _revoke_user_tokens(db: Session, user: User) -> None:
@@ -163,12 +242,7 @@ def add_collaborator(db: Session, realm: Realm, payload: MemberCreateIn) -> Memb
 
 
 def remove_collaborator(db: Session, realm: Realm, user_id: int) -> None:
-    if realm.collaborator_id is None or realm.collaborator_id != user_id:
-        raise NotFoundError("Colaborador no encontrado en la organización.")
-    user = db.get(User, user_id)
-    if user is None:
-        raise NotFoundError("Colaborador no encontrado en la organización.")
-
+    user = _get_collaborator(db, realm, user_id)
     realm.collaborator_id = None
     user.is_active = False
     _revoke_user_tokens(db, user)

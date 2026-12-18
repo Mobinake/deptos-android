@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.schemas.validators import clean_email
 
@@ -168,6 +168,7 @@ class MemberOut(BaseModel):
     firstname: str
     lastname: str
     role: str
+    is_active: bool = True
 
 
 class MemberCreateIn(BaseModel):
@@ -182,3 +183,45 @@ class MemberCreateIn(BaseModel):
     @classmethod
     def _email(cls, value: str) -> str:
         return clean_email(value)
+
+
+class MemberPatchIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, populate_by_name=True)
+
+    firstname: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=120,
+        validation_alias=AliasChoices("firstname", "name"),
+    )
+    lastname: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=120,
+        validation_alias=AliasChoices("lastname", "last_name"),
+    )
+    email: str | None = Field(default=None, max_length=254)
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, value: str | None) -> str | None:
+        return clean_email(value) if value is not None else None
+
+    @model_validator(mode="after")
+    def _require_any_field(self) -> "MemberPatchIn":
+        if not self.model_fields_set:
+            raise ValueError("Debe indicar al menos un campo para actualizar.")
+        for field in ("firstname", "lastname", "email"):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"{field} no puede ser nulo.")
+        return self
+
+
+class MemberPasswordIn(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    password: str = Field(
+        min_length=8,
+        max_length=128,
+        validation_alias=AliasChoices("password", "new_password"),
+    )
