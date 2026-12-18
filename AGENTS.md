@@ -5,14 +5,14 @@ Este repositorio sigue el ciclo **`dev -> main` con ramas cortas hacia `dev`**:
 ## 1. Ramas y protección de `main`
 - **`main` es producción**: nunca commitear ni pushear directo a `main`, nunca ejecutar `git checkout main` ni `gh pr merge` sobre `main` (los releases `dev -> main` los decide y mergea el usuario).
 - **`dev` es integración**: toda tarea o issue nuevo se desarrolla en una rama corta creada desde `dev` actualizada (`feat/...`, `fix/...`, `docs/...`, `chore/...`).
-- **Merge de la rama corta a `dev`**: el agente abre el PR hacia `dev` con checks verdes (incluido **GitGuardian**), sin conflictos (`MERGEABLE`) y gates locales en verde (`ruff check .` + `pytest` en `server/`; `assembleDebug` + `testDebugUnitTest` en `app/` cuando exista). Todos los merges (tanto ramas cortas a `dev` como releases `dev -> main`) los realiza el usuario desde GitHub y luego se borra la rama corta.
+- **Merge de la rama corta a `dev`**: el agente abre el PR hacia `dev` con gates locales en verde (`ruff check .` + `pytest` en `server/`; `assembleDebug` + `testDebugUnitTest` en `app/` cuando aplique), checks externos en verde (**GitGuardian**) y sin conflictos (`MERGEABLE`). El CI automático de GitHub Actions (`ci.yml`) corre únicamente en PRs hacia `main` (`dev -> main`) para ahorrar minutos. Todos los merges (tanto ramas cortas a `dev` como releases `dev -> main`) los realiza el usuario desde GitHub y luego se borra la rama corta.
 - **Releases a producción**: se integran mediante Pull Request `dev -> main` (`--base main --head dev`) con `Closes #N` por cada issue incluido en el lote. El usuario elige el momento y acepta el merge.
 - **Antes de arrancar el bloque siguiente**: `git checkout dev && git pull --ff-only` y confirmar que el bloque anterior está mergeado y que `dev` sigue verde. Si `dev` no está mergeado, no se abre la rama del bloque siguiente.
 
 ## 2. Issues, Commits y PRs
 - Todo cambio lógico lleva un **issue abierto en GitHub antes del primer commit**.
 - Usar **Conventional Commits en español** (`tipo(alcance): descripción (#N)`) incluyendo `Closes #N` en el footer cuando aplique.
-- **Cierre de issues**: `Closes #N` sigue siendo obligatorio en el cuerpo del PR, pero GitHub **no** cierra issues al mergear a `dev` porque solo aplica las palabras clave contra el branch por defecto. El workflow [`close-issues-on-dev.yml`](.github/workflows/close-issues-on-dev.yml) cierra los issues referenciados cuando un PR se mergea a `dev` y deja un comentario con el número de PR. Si el workflow no corrió (PR viejo o fallo del runner), el agente cierra el issue a mano con `gh issue close N -c "..."` y lo reporta.
+- **Cierre de issues**: `Closes #N` es obligatorio en el cuerpo del PR hacia `dev` y en el PR `dev -> main`. GitHub cierra automáticamente los issues referenciados al mergear `dev -> main` (rama por defecto); si necesitás cerrar un issue antes al integrarse en `dev`, cerralo manualmente con `gh issue close N -c "..."`.
 - Formato obligatorio de body en PRs (en español):
   - `## Qué`
   - `## Por qué`
