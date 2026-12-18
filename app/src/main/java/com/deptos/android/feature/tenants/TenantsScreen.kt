@@ -1784,6 +1784,7 @@ private fun TenantFormScreen(
                     enabled = enabled,
                     keyboardType = KeyboardType.Decimal,
                     imeAction = ImeAction.Next,
+                    helperText = stringResource(R.string.tenant_vat_ratio_helper),
                     error = if (state.vatRatioError) stringResource(R.string.tenant_error_vat) else null,
                     modifier = Modifier.bringIntoViewRequester(errorScroller.requester(KEY_TENANT_VAT_RATIO)),
                 ) { onFormChange(form.copy(vatRatio = it)) }
@@ -1794,6 +1795,7 @@ private fun TenantFormScreen(
                 enabled = enabled,
                 keyboardType = KeyboardType.Decimal,
                 imeAction = ImeAction.Next,
+                helperText = stringResource(R.string.tenant_discount_helper),
                 error = if (state.discountError) stringResource(R.string.tenant_error_discount) else null,
                 modifier = Modifier.bringIntoViewRequester(errorScroller.requester(KEY_TENANT_DISCOUNT)),
             ) { onFormChange(form.copy(discount = it)) }
@@ -1803,6 +1805,7 @@ private fun TenantFormScreen(
                 enabled = enabled,
                 keyboardType = KeyboardType.Decimal,
                 imeAction = ImeAction.Done,
+                helperText = stringResource(R.string.tenant_expected_deposit_helper),
                 error = if (state.expectedDepositError) {
                     stringResource(R.string.tenant_error_deposit)
                 } else {
@@ -2065,6 +2068,7 @@ private fun TenantFormScreen(
                                     enabled = enabled,
                                     keyboardType = KeyboardType.Decimal,
                                     imeAction = ImeAction.Next,
+                                    helperText = stringResource(R.string.tenant_expense_amount_helper),
                                     error = if (amountError) {
                                         stringResource(R.string.tenant_error_property_rent)
                                     } else {
@@ -2378,12 +2382,13 @@ private fun DetailRow(
 }
 
 @Composable
-private fun TenantField(
+internal fun TenantField(
     value: String,
     label: String,
     enabled: Boolean,
     keyboardType: KeyboardType = KeyboardType.Text,
     imeAction: ImeAction = ImeAction.Next,
+    helperText: String? = null,
     error: String? = null,
     modifier: Modifier = Modifier,
     onChange: (String) -> Unit,
@@ -2396,7 +2401,7 @@ private fun TenantField(
         enabled = enabled,
         singleLine = true,
         isError = error != null,
-        supportingText = error?.let { { Text(it) } },
+        supportingText = (error ?: helperText)?.let { { Text(it) } },
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),
         keyboardActions = KeyboardActions(
             onNext = { focusManager.moveFocus(FocusDirection.Next) },

@@ -250,8 +250,11 @@
     <string name="tenant_lease_none">Elegí un plan</string>
     <string name="tenant_is_vat">Aplica IVA</string>
     <string name="tenant_vat_ratio">Alícuota IVA</string>
+    <string name="tenant_vat_ratio_helper">Porcentaje de IVA de 0 a 100 (ej. 10)</string>
     <string name="tenant_discount">Descuento</string>
+    <string name="tenant_discount_helper">Monto fijo que se descuenta del alquiler mensual</string>
     <string name="tenant_expected_deposit">Depósito esperado</string>
+    <string name="tenant_expected_deposit_helper">Monto de garantía acordado al firmar (puede diferir del recibido)</string>
     <string name="tenant_deposit_balance">Saldo de depósito</string>
     <string name="tenant_renewal_count">Renovaciones</string>
     <string name="tenant_last_renewed">Última renovación</string>
@@ -287,6 +290,7 @@
     <string name="tenant_expense_remove">Quitar</string>
     <string name="tenant_expense_title">Concepto</string>
     <string name="tenant_expense_amount">Importe</string>
+    <string name="tenant_expense_amount_helper">Monto mensual de la expensa adicional</string>
     <string name="tenant_expense_begin_date">Desde</string>
     <string name="tenant_expense_end_date">Hasta</string>
     <string name="tenant_properties_empty">Sin propiedades asignadas.</string>

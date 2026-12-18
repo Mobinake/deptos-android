@@ -236,8 +236,11 @@
     <string name="tenant_lease_none">Escolha um plano</string>
     <string name="tenant_is_vat">Aplica IVA</string>
     <string name="tenant_vat_ratio">Alíquota de IVA</string>
+    <string name="tenant_vat_ratio_helper">Percentual de IVA de 0 a 100 (ex.: 10)</string>
     <string name="tenant_discount">Desconto</string>
+    <string name="tenant_discount_helper">Valor fixo descontado do aluguel mensal</string>
     <string name="tenant_expected_deposit">Depósito esperado</string>
+    <string name="tenant_expected_deposit_helper">Valor da caução acordado na assinatura (pode diferir do recebido)</string>
     <string name="tenant_deposit_balance">Saldo do depósito</string>
     <string name="tenant_renewal_count">Renovações</string>
     <string name="tenant_last_renewed">Última renovação</string>
@@ -273,6 +276,7 @@
     <string name="tenant_expense_remove">Remover</string>
     <string name="tenant_expense_title">Descrição</string>
     <string name="tenant_expense_amount">Valor</string>
+    <string name="tenant_expense_amount_helper">Valor mensal da despesa adicional</string>
     <string name="tenant_expense_begin_date">De</string>
     <string name="tenant_expense_end_date">Até</string>
     <string name="tenant_properties_empty">Nenhum imóvel atribuído.</string>
