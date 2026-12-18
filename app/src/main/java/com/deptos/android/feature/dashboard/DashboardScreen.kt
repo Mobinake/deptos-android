@@ -170,7 +170,7 @@ fun DashboardScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (summary != null) {
-                    item(key = "summary") { SummaryCard(summary) }
+                    item(key = "summary") { SummaryCard(summary, state.currencySymbol) }
                 } else if (!state.summaryLoading) {
                     item(key = "summary-empty") {
                         Text(
@@ -217,7 +217,7 @@ fun DashboardScreen(
                         SectionTitle(stringResource(R.string.dashboard_debtors_title))
                     }
                     items(debtors, key = { "debtor-${it.tenantId}" }) { debtor ->
-                        DebtorCard(debtor)
+                        DebtorCard(debtor, state.currencySymbol)
                     }
                 }
             }
@@ -235,7 +235,7 @@ private fun SectionTitle(text: String) {
 }
 
 @Composable
-private fun SummaryCard(summary: DashboardSummary) {
+private fun SummaryCard(summary: DashboardSummary, currencySymbol: String) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(12.dp),
@@ -256,10 +256,10 @@ private fun SummaryCard(summary: DashboardSummary) {
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(top = 8.dp),
             )
-            Text(stringResource(R.string.dashboard_month_expected, money(summary.month.expected)))
-            Text(stringResource(R.string.dashboard_month_collected, money(summary.month.collected)))
+            Text(stringResource(R.string.dashboard_month_expected, money(summary.month.expected, currencySymbol)))
+            Text(stringResource(R.string.dashboard_month_collected, money(summary.month.collected, currencySymbol)))
             Text(
-                stringResource(R.string.dashboard_month_pending, money(summary.month.pending)),
+                stringResource(R.string.dashboard_month_pending, money(summary.month.pending, currencySymbol)),
                 color = MaterialTheme.colorScheme.primary,
             )
         }
@@ -302,7 +302,7 @@ private fun todoStatusLabel(todo: DashboardTodo): String = stringResource(
 )
 
 @Composable
-private fun DebtorCard(debtor: TopDebtor) {
+private fun DebtorCard(debtor: TopDebtor, currencySymbol: String) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(12.dp),
@@ -312,7 +312,7 @@ private fun DebtorCard(debtor: TopDebtor) {
             Text(
                 text = stringResource(
                     R.string.dashboard_debt_tenant,
-                    money(debtor.totalDebt),
+                    money(debtor.totalDebt, currencySymbol),
                     debtor.monthsOwed,
                 ),
                 color = MaterialTheme.colorScheme.error,
@@ -474,4 +474,8 @@ private fun ContractCard(
     }
 }
 
-private fun money(raw: String): String = MoneyFormat.format(MoneyFormat.parse(raw))
+internal fun formatDashboardMoney(raw: String, currencySymbol: String): String =
+    MoneyFormat.format(MoneyFormat.parse(raw), currencySymbol)
+
+private fun money(raw: String, currencySymbol: String): String =
+    formatDashboardMoney(raw, currencySymbol)

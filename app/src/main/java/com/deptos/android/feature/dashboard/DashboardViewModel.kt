@@ -8,8 +8,10 @@ import com.deptos.android.core.session.SessionState
 import com.deptos.android.domain.model.ContractNearRenewal
 import com.deptos.android.domain.model.DashboardSummary
 import com.deptos.android.domain.model.DashboardTodo
+import com.deptos.android.domain.model.Organization
 import com.deptos.android.domain.model.Permissions
 import com.deptos.android.domain.repository.DashboardRepository
+import com.deptos.android.domain.repository.RealmRepository
 import com.deptos.android.domain.repository.SearchRepository
 import com.deptos.android.domain.repository.TenantRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -33,6 +35,7 @@ data class DashboardUiState(
     val summaryLoading: Boolean = true,
     val todos: List<DashboardTodo> = emptyList(),
     val pendingOps: Int = 0,
+    val currencySymbol: String = Organization.DEFAULT_CURRENCY_SYMBOL,
     val refreshing: Boolean = false,
     val canWrite: Boolean = false,
     val pendingRenew: ContractNearRenewal? = null,
@@ -50,6 +53,7 @@ class DashboardViewModel @Inject constructor(
     private val searchRepository: SearchRepository,
     private val tenantRepository: TenantRepository,
     private val dashboardRepository: DashboardRepository,
+    private val realmRepository: RealmRepository,
     private val auth: AuthGateway,
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(DashboardUiState(canWrite = canWrite(auth.state.value)))
@@ -76,6 +80,13 @@ class DashboardViewModel @Inject constructor(
         viewModelScope.launch {
             dashboardRepository.observePendingOps().collect { count ->
                 _uiState.update { it.copy(pendingOps = count) }
+            }
+        }
+        viewModelScope.launch {
+            realmRepository.observe().collect { org ->
+                val symbol = org?.currencySymbol?.takeIf { it.isNotBlank() }
+                    ?: Organization.DEFAULT_CURRENCY_SYMBOL
+                _uiState.update { it.copy(currencySymbol = symbol) }
             }
         }
         viewModelScope.launch {
