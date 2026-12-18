@@ -694,11 +694,9 @@ class DefaultTenantRepository @Inject constructor(
             if (byName.isNotEmpty()) add("name")
             if (byTaxId.isNotEmpty()) add("tax_id")
         }
-        val detail = if (fields == listOf("name")) "nombre" else "nombre o documento"
         return DuplicateWarning(
             fields = fields,
             matches = matches.map { DuplicateMatch(id = it.serverId ?: 0, name = it.name, taxId = it.taxId) },
-            message = "Ya existe un inquilino activo con el mismo $detail: ${matches.first().name}.",
         )
     }
 

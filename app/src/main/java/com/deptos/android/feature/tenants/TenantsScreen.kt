@@ -82,6 +82,7 @@ import com.deptos.android.ui.ContactAction
 import com.deptos.android.ui.ContactActionsRow
 import com.deptos.android.ui.DatePickerField
 import com.deptos.android.ui.DeleteCheckDialog
+import com.deptos.android.ui.DuplicateResourceKind
 import com.deptos.android.ui.DuplicateWarningBanner
 import com.deptos.android.ui.FormErrorScroller
 import com.deptos.android.feature.emails.SendEmailDialog
@@ -1568,7 +1569,10 @@ private fun TenantFormScreen(
             )
         }
         state.duplicateWarning?.let { warning ->
-            DuplicateWarningBanner(message = warning)
+            DuplicateWarningBanner(
+                warning = warning,
+                resourceKind = DuplicateResourceKind.TENANT,
+            )
         }
         CollapsibleSection(
             title = stringResource(R.string.tenant_section_personal),
