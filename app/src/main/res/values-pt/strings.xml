@@ -41,10 +41,6 @@
     <string name="nav_dashboard">Painel</string>
     <string name="nav_search">Buscar</string>
     <string name="nav_open_menu">Abrir menu</string>
-    <string name="placeholder_properties_title">Imóveis</string>
-    <string name="placeholder_properties_body">A lista offline-first de imóveis chega no bloco #8.</string>
-    <string name="placeholder_leases_title">Contratos</string>
-    <string name="placeholder_leases_body">Os modelos de contrato chegam no bloco #8.</string>
     <string name="placeholder_forbidden">Você não tem permissão para ver esta seção.</string>
     <string name="onboarding_title">Dados da organização</string>
     <string name="onboarding_subtitle">Preencha os dados fiscais, o endereço e o banco para emitir avisos e recibos.</string>

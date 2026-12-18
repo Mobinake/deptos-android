@@ -46,10 +46,6 @@
     <string name="nav_search">Buscar</string>
     <string name="nav_open_menu">Abrir menú</string>
 
-    <string name="placeholder_properties_title">Propiedades</string>
-    <string name="placeholder_properties_body">El listado offline-first de propiedades llega en el bloque #8.</string>
-    <string name="placeholder_leases_title">Contratos</string>
-    <string name="placeholder_leases_body">Las plantillas de contrato llegan en el bloque #8.</string>
     <string name="placeholder_forbidden">No tenés permiso para ver esta sección.</string>
 
     <string name="onboarding_title">Datos de la organización</string>
