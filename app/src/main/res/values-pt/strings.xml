@@ -236,7 +236,7 @@
     <string name="tenant_begin_date">Data de início</string>
     <string name="tenant_end_date">Data de término</string>
     <string name="tenant_termination_date">Data de encerramento</string>
-    <string name="tenant_lease">Modelo</string>
+    <string name="tenant_lease">Plano de contrato</string>
     <string name="tenant_lease_none">Escolha um plano</string>
     <string name="tenant_is_vat">Aplica IVA</string>
     <string name="tenant_vat_ratio">Alíquota de IVA</string>
@@ -309,7 +309,7 @@
     <string name="search_hint">Buscar imóveis, modelos ou inquilinos</string>
     <string name="search_submit">Buscar</string>
     <string name="search_section_properties">Imóveis (%1$d)</string>
-    <string name="search_section_leases">Modelos (%1$d)</string>
+    <string name="search_section_leases">Planos de contrato (%1$d)</string>
     <string name="search_section_tenants">Inquilinos (%1$d)</string>
     <string name="search_empty">Sem resultados para sua busca.</string>
     <string name="search_retry">Tentar novamente</string>
@@ -475,7 +475,7 @@
     <string name="onboarding_optional_show">Preencher dados fiscais e bancários mais tarde</string>
     <string name="onboarding_optional_hide">Ocultar dados fiscais e bancários</string>
     <string name="onboarding_done_title">Organização pronta</string>
-    <string name="onboarding_done_body">Você já pode começar a trabalhar. Os dados fiscais, societários e bancários podem ser preenchidos ou editados quando quiser em Configurações → Organização.</string>
+    <string name="onboarding_done_body">Você já pode começar a trabalhar. Os dados fiscais, societários e bancários podem ser preenchidos ou editados quando quiser em Ajustes → Organização.</string>
     <string name="onboarding_continue">Continuar</string>
     <string name="text_show">Mostrar</string>
     <string name="text_hide">Ocultar</string>
@@ -560,7 +560,7 @@
     <string name="search_clear_query">Limpar busca</string>
     <string name="search_filter_all">Tudo</string>
     <string name="search_filter_properties">Imóveis</string>
-    <string name="search_filter_leases">Modelos</string>
+    <string name="search_filter_leases">Planos de contrato</string>
     <string name="search_filter_tenants">Inquilinos</string>
     <string name="search_local_hint">Enquanto você digita, filtra no dispositivo; envie a busca para consultar o servidor.</string>
     <string name="search_remote_loading">Buscando no servidor…</string>

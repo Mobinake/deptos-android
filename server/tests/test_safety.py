@@ -360,6 +360,8 @@ def test_lease_duplicate_warning_is_non_blocking_and_case_insensitive(
     assert warning["fields"] == ["name"]
     assert [match["id"] for match in warning["matches"]] == [first["id"]]
     assert "mismo nombre" in warning["message"]
+    assert "un plan de contrato" in warning["message"]
+    assert "una plantilla de contrato" not in warning["message"]
 
     other_lease = _create_lease(client, headers, name="Contrato Anual")
     assert other_lease["duplicate_warning"] is None
@@ -369,7 +371,10 @@ def test_lease_duplicate_warning_is_non_blocking_and_case_insensitive(
         json={"name": "CONTRATO MENSUAL 12M"},
     )
     assert patched.status_code == 200, patched.text
-    assert {match["id"] for match in patched.json()["duplicate_warning"]["matches"]} == {
+    patched_warning = patched.json()["duplicate_warning"]
+    assert "un plan de contrato" in patched_warning["message"]
+    assert "una plantilla de contrato" not in patched_warning["message"]
+    assert {match["id"] for match in patched_warning["matches"]} == {
         first["id"],
         duplicate["id"],
     }

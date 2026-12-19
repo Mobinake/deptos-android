@@ -21,6 +21,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import com.deptos.android.R
 import java.time.Instant
 import java.time.LocalDate
@@ -75,9 +79,15 @@ fun DatePickerField(
     onChange: (String) -> Unit,
 ) {
     var pickerVisible by rememberSaveable { mutableStateOf(false) }
+    val formattedValue = formatDisplayDate(value)
+    val pickerDescription = if (formattedValue.isBlank()) {
+        label
+    } else {
+        "$label: $formattedValue"
+    }
     Box(modifier = modifier.fillMaxWidth()) {
         OutlinedTextField(
-            value = formatDisplayDate(value),
+            value = formattedValue,
             onValueChange = {},
             readOnly = true,
             enabled = enabled,
@@ -91,7 +101,11 @@ fun DatePickerField(
         Box(
             modifier = Modifier
                 .matchParentSize()
-                .clickable(enabled = enabled) { pickerVisible = true },
+                .semantics {
+                    role = Role.Button
+                    contentDescription = pickerDescription
+                }
+                .clickable(enabled = enabled, role = Role.Button) { pickerVisible = true },
         )
     }
     if (pickerVisible) {

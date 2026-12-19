@@ -1,9 +1,15 @@
 package com.deptos.android.ui
 
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import java.time.LocalDate
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
@@ -70,5 +76,36 @@ class DatePickerFieldTest {
         }
 
         composeRule.onNodeWithText("18/12/2026").assertIsDisplayed()
+    }
+
+    @Test
+    fun `DatePickerField expone rol boton con etiqueta y fecha y abre el dialogo al pulsar`() {
+        composeRule.setContent {
+            DatePickerField(
+                value = "2026-12-18",
+                label = "Vencimiento",
+                onChange = {},
+            )
+        }
+
+        val node = composeRule.onNodeWithContentDescription("Vencimiento: 18/12/2026")
+        node.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+        node.performClick()
+
+        composeRule.onNodeWithText("Aceptar").assertIsDisplayed()
+    }
+
+    @Test
+    fun `DatePickerField sin fecha expone solo la etiqueta como contentDescription`() {
+        composeRule.setContent {
+            DatePickerField(
+                value = "",
+                label = "Vencimiento",
+                onChange = {},
+            )
+        }
+
+        composeRule.onNodeWithContentDescription("Vencimiento")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
     }
 }
