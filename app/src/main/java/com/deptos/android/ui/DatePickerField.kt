@@ -21,18 +21,38 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import com.deptos.android.R
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
 private val ISO_DATE_PATTERN = Regex("^\\d{4}-\\d{2}-\\d{2}$")
 private val DISPLAY_DATE_FORMATTER = DateTimeFormatter.ofPattern("dd/MM/yyyy")
+private val DISPLAY_DATE_TIME_FORMATTER = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm")
 
 fun formatDisplayDate(raw: String): String {
     val parsed = parseIsoDateValue(raw) ?: return raw
     return parsed.format(DISPLAY_DATE_FORMATTER)
+}
+
+fun formatDisplayDateTime(
+    isoTimestamp: String,
+    zoneId: ZoneId = ZoneId.systemDefault(),
+): String {
+    val trimmed = isoTimestamp.trim()
+    if (trimmed.isEmpty()) return isoTimestamp
+    val zoned = runCatching { OffsetDateTime.parse(trimmed).toInstant().atZone(zoneId) }.getOrNull()
+        ?: runCatching { LocalDateTime.parse(trimmed).atZone(zoneId) }.getOrNull()
+        ?: return isoTimestamp
+    return zoned.format(DISPLAY_DATE_TIME_FORMATTER)
 }
 
 fun parseIsoDateValue(raw: String): LocalDate? {
@@ -59,9 +79,15 @@ fun DatePickerField(
     onChange: (String) -> Unit,
 ) {
     var pickerVisible by rememberSaveable { mutableStateOf(false) }
+    val formattedValue = formatDisplayDate(value)
+    val pickerDescription = if (formattedValue.isBlank()) {
+        label
+    } else {
+        "$label: $formattedValue"
+    }
     Box(modifier = modifier.fillMaxWidth()) {
         OutlinedTextField(
-            value = formatDisplayDate(value),
+            value = formattedValue,
             onValueChange = {},
             readOnly = true,
             enabled = enabled,
@@ -75,7 +101,11 @@ fun DatePickerField(
         Box(
             modifier = Modifier
                 .matchParentSize()
-                .clickable(enabled = enabled) { pickerVisible = true },
+                .semantics {
+                    role = Role.Button
+                    contentDescription = pickerDescription
+                }
+                .clickable(enabled = enabled, role = Role.Button) { pickerVisible = true },
         )
     }
     if (pickerVisible) {

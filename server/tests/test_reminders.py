@@ -325,3 +325,55 @@ def test_whatsapp_reminders_validation_rbac_and_realm_isolation(client, db_sessi
     assert client.get(
         "/api/v1/reminders/whatsapp", headers=other_headers
     ).json()["items"] == []
+
+
+def test_whatsapp_reminders_message_formats_dates_as_dd_mm_yyyy(client) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+    lease = _setup_base(client, headers)
+    prop = _create_property(client, headers, "Depto Formato Fecha")
+    today = _today()
+    begin = _first_of_month(today, -1)
+    end = today + timedelta(days=15)
+    expired_doc_date = today - timedelta(days=3)
+    expiring_doc_date = today + timedelta(days=10)
+
+    tenant = _create_tenant(
+        client,
+        headers,
+        lease["id"],
+        prop["id"],
+        name="Carlos Fecha",
+        begin_date=begin,
+        end_date=end,
+    )
+    _create_document(
+        client,
+        headers,
+        tenant["id"],
+        name="DNI vencido",
+        expiry_date=expired_doc_date,
+    )
+    _create_document(
+        client,
+        headers,
+        tenant["id"],
+        name="Seguro vigente",
+        expiry_date=expiring_doc_date,
+    )
+
+    response = client.get("/api/v1/reminders/whatsapp", headers=headers)
+    assert response.status_code == 200, response.text
+    item = response.json()["items"][0]
+    message = item["message"]
+
+    assert item["contract"]["end_date"] == end.isoformat()
+    assert item["documents"][0]["expiry_date"] == expired_doc_date.isoformat()
+    assert item["documents"][1]["expiry_date"] == expiring_doc_date.isoformat()
+
+    assert end.strftime("%d/%m/%Y") in message
+    assert end.isoformat() not in message
+    assert expired_doc_date.strftime("%d/%m/%Y") in message
+    assert expired_doc_date.isoformat() not in message
+    assert expiring_doc_date.strftime("%d/%m/%Y") in message
+    assert expiring_doc_date.isoformat() not in message

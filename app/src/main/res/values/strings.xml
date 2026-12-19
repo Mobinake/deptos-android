@@ -250,7 +250,7 @@
     <string name="tenant_begin_date">Fecha de inicio</string>
     <string name="tenant_end_date">Fecha de fin</string>
     <string name="tenant_termination_date">Fecha de terminación</string>
-    <string name="tenant_lease">Plantilla</string>
+    <string name="tenant_lease">Plan de contrato</string>
     <string name="tenant_lease_none">Elegí un plan</string>
     <string name="tenant_is_vat">Aplica IVA</string>
     <string name="tenant_vat_ratio">Alícuota IVA</string>
@@ -324,7 +324,7 @@
     <string name="search_hint">Buscar propiedades, plantillas o inquilinos</string>
     <string name="search_submit">Buscar</string>
     <string name="search_section_properties">Propiedades (%1$d)</string>
-    <string name="search_section_leases">Plantillas (%1$d)</string>
+    <string name="search_section_leases">Planes de contrato (%1$d)</string>
     <string name="search_section_tenants">Inquilinos (%1$d)</string>
     <string name="search_empty">Sin resultados para tu búsqueda.</string>
     <string name="search_retry">Reintentar</string>
@@ -495,7 +495,7 @@
     <string name="onboarding_optional_show">Completar datos fiscales y bancarios más tarde</string>
     <string name="onboarding_optional_hide">Ocultar datos fiscales y bancarios</string>
     <string name="onboarding_done_title">Organización lista</string>
-    <string name="onboarding_done_body">Ya podés empezar a trabajar. Los datos fiscales, societarios y bancarios se pueden completar o editar cuando quieras desde Configuración → Organización.</string>
+    <string name="onboarding_done_body">Ya podés empezar a trabajar. Los datos fiscales, societarios y bancarios se pueden completar o editar cuando quieras desde Ajustes → Organización.</string>
     <string name="onboarding_continue">Continuar</string>
 
     <string name="text_show">Mostrar</string>
@@ -585,7 +585,7 @@
     <string name="search_clear_query">Limpiar búsqueda</string>
     <string name="search_filter_all">Todo</string>
     <string name="search_filter_properties">Propiedades</string>
-    <string name="search_filter_leases">Plantillas</string>
+    <string name="search_filter_leases">Planes de contrato</string>
     <string name="search_filter_tenants">Inquilinos</string>
     <string name="search_local_hint">Mientras escribís se filtra en el dispositivo; enviá la búsqueda para consultar el servidor.</string>
     <string name="search_remote_loading">Buscando en el servidor…</string>
@@ -846,6 +846,7 @@
     <string name="duplicate_warning_title">Posible duplicado</string>
     <string name="duplicate_warning_save_anyway">Guardar igual</string>
     <string name="duplicate_warning_property_name">Ya existe una propiedad con el mismo nombre: %1$s.</string>
+    <string name="duplicate_warning_lease_name">Ya existe un plan de contrato con el mismo nombre: %1$s.</string>
     <string name="duplicate_warning_tenant_name">Ya existe un inquilino activo con el mismo nombre: %1$s.</string>
     <string name="duplicate_warning_tenant_tax_id">Ya existe un inquilino activo con el mismo documento: %1$s.</string>
     <string name="duplicate_warning_tenant_name_and_tax_id">Ya existe un inquilino activo con el mismo nombre o documento: %1$s.</string>

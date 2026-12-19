@@ -15,6 +15,8 @@ import com.deptos.android.data.remote.dto.LeaseDto
 import com.deptos.android.data.remote.dto.SyncPullRequestDto
 import com.deptos.android.data.remote.dto.SyncPullResponseDto
 import com.deptos.android.domain.model.DeleteCheck
+import com.deptos.android.domain.model.DuplicateMatch
+import com.deptos.android.domain.model.DuplicateWarning
 import com.deptos.android.domain.model.Lease
 import com.deptos.android.domain.model.LeaseDraft
 import com.deptos.android.domain.model.SyncEntityType
@@ -67,7 +69,8 @@ class DefaultLeaseRepository @Inject constructor(
             )
         }
         syncTrigger.requestSync()
-        entity.toDomain()
+        val created = entity.toDomain()
+        created.copy(duplicateWarning = duplicateWarning(created.localId, draft))
     }
 
     override suspend fun update(localId: String, draft: LeaseDraft): Result<Lease> = localCall {
@@ -122,7 +125,8 @@ class DefaultLeaseRepository @Inject constructor(
             changed
         }
         syncTrigger.requestSync()
-        updated.toDomain()
+        val domain = updated.toDomain()
+        domain.copy(duplicateWarning = duplicateWarning(localId, draft))
     }
 
     override suspend fun delete(localId: String): Result<Unit> = localCall {
@@ -237,6 +241,19 @@ class DefaultLeaseRepository @Inject constructor(
 
     override suspend fun deleteCheck(serverId: Int): Result<DeleteCheck> = localCall {
         api.leaseDeleteCheck(serverId).toDomain()
+    }
+
+    override suspend fun duplicateWarning(localId: String?, draft: LeaseDraft): DuplicateWarning? {
+        val name = draft.name.trim()
+        if (name.isEmpty()) return null
+        val matches = dao.all().filter { lease ->
+            lease.localId != localId && lease.name.trim().equals(name, ignoreCase = true)
+        }
+        if (matches.isEmpty()) return null
+        return DuplicateWarning(
+            fields = listOf("name"),
+            matches = matches.map { DuplicateMatch(id = it.serverId ?: 0, name = it.name) },
+        )
     }
 
     private suspend fun applyLeasePull(

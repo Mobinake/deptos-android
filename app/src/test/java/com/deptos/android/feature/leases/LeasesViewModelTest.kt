@@ -5,6 +5,8 @@ import app.cash.turbine.test
 import com.deptos.android.core.network.ApiFailure
 import com.deptos.android.core.session.SessionState
 import com.deptos.android.domain.model.DeleteCheck
+import com.deptos.android.domain.model.DuplicateMatch
+import com.deptos.android.domain.model.DuplicateWarning
 import com.deptos.android.domain.model.LeaseTimeRange
 import com.deptos.android.domain.model.SyncStatus
 import com.deptos.android.testing.FakeAuthGateway
@@ -449,5 +451,62 @@ class LeasesViewModelTest {
         viewModel.confirmDelete()
 
         assertEquals(listOf("l1"), repository.deleted)
+    }
+
+    @Test
+    fun `aviso de duplicado en alta pide confirmacion y luego guarda`() = runTest {
+        val repository = FakeLeaseRepository()
+        repository.duplicateWarningResult = DuplicateWarning(
+            fields = listOf("name"),
+            matches = listOf(DuplicateMatch(id = 3, name = "Mensual 12")),
+            message = "Ya existe un plan de contrato con el mismo nombre: Mensual 12.",
+        )
+        val viewModel = viewModel(repository)
+
+        viewModel.openCreateForm()
+        viewModel.onFormChange(LeaseForm(name = "Mensual 12", numberOfTerms = "12"))
+        viewModel.submit()
+
+        assertTrue(repository.created.isEmpty())
+        assertFalse(viewModel.uiState.value.saving)
+        assertTrue(viewModel.uiState.value.formVisible)
+        assertEquals(
+            repository.duplicateWarningResult,
+            viewModel.uiState.value.duplicateWarning,
+        )
+
+        viewModel.submit()
+
+        assertEquals(1, repository.created.size)
+        assertNull(viewModel.uiState.value.duplicateWarning)
+        assertFalse(viewModel.uiState.value.formVisible)
+        assertTrue(viewModel.uiState.value.saved)
+    }
+
+    @Test
+    fun `editar plan con nombre cambiado limpia el aviso de duplicado`() = runTest {
+        val lease = sampleLease(localId = "l1", serverId = 5, name = "Mensual 12")
+        val repository = FakeLeaseRepository(listOf(lease))
+        repository.duplicateWarningResult = DuplicateWarning(
+            fields = listOf("name"),
+            matches = listOf(DuplicateMatch(id = 3, name = "Mensual 12")),
+            message = "Ya existe un plan de contrato con el mismo nombre: Mensual 12.",
+        )
+        val viewModel = viewModel(repository)
+
+        viewModel.openEditForm(lease)
+        viewModel.submit()
+        assertEquals(
+            repository.duplicateWarningResult,
+            viewModel.uiState.value.duplicateWarning,
+        )
+        assertTrue(repository.updated.isEmpty())
+
+        viewModel.onFormChange(LeaseForm(name = "Mensual 24", numberOfTerms = "24"))
+        assertNull(viewModel.uiState.value.duplicateWarning)
+        repository.duplicateWarningResult = null
+
+        viewModel.submit()
+        assertEquals(1, repository.updated.size)
     }
 }

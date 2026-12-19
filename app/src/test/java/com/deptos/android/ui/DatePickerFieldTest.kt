@@ -1,10 +1,17 @@
 package com.deptos.android.ui
 
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import java.time.LocalDate
+import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
@@ -49,6 +56,16 @@ class DatePickerFieldTest {
     }
 
     @Test
+    fun `formatDisplayDateTime convierte ISO-8601 a DD-MM-YYYY HH-mm y respeta valores invalidos`() {
+        val utc = ZoneId.of("UTC")
+        assertEquals("19/12/2026 15:30", formatDisplayDateTime("2026-12-19T15:30:00Z", utc))
+        assertEquals("19/12/2026 15:30", formatDisplayDateTime("2026-12-19T15:30:00.123456Z", utc))
+        assertEquals("19/12/2026 15:30", formatDisplayDateTime("2026-12-19T12:30:00-03:00", utc))
+        assertEquals("", formatDisplayDateTime("", utc))
+        assertEquals("fecha-invalida", formatDisplayDateTime("fecha-invalida", utc))
+    }
+
+    @Test
     fun `DatePickerField muestra fecha en DD-MM-YYYY manteniendo valor ISO interno`() {
         composeRule.setContent {
             DatePickerField(
@@ -59,5 +76,36 @@ class DatePickerFieldTest {
         }
 
         composeRule.onNodeWithText("18/12/2026").assertIsDisplayed()
+    }
+
+    @Test
+    fun `DatePickerField expone rol boton con etiqueta y fecha y abre el dialogo al pulsar`() {
+        composeRule.setContent {
+            DatePickerField(
+                value = "2026-12-18",
+                label = "Vencimiento",
+                onChange = {},
+            )
+        }
+
+        val node = composeRule.onNodeWithContentDescription("Vencimiento: 18/12/2026")
+        node.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+        node.performClick()
+
+        composeRule.onNodeWithText("Aceptar").assertIsDisplayed()
+    }
+
+    @Test
+    fun `DatePickerField sin fecha expone solo la etiqueta como contentDescription`() {
+        composeRule.setContent {
+            DatePickerField(
+                value = "",
+                label = "Vencimiento",
+                onChange = {},
+            )
+        }
+
+        composeRule.onNodeWithContentDescription("Vencimiento")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
     }
 }

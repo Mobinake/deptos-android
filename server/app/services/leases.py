@@ -124,7 +124,7 @@ def create_lease(
             realm.id,
             lease.name,
             exclude_id=lease.id,
-            label="una plantilla de contrato",
+            label="un plan de contrato",
         )
         body = (
             to_lease_out(lease)
@@ -177,7 +177,7 @@ def update_lease(
         realm.id,
         lease.name,
         exclude_id=lease.id,
-        label="una plantilla de contrato",
+        label="un plan de contrato",
     )
     return to_lease_out(lease).model_copy(update={"duplicate_warning": warning})
 

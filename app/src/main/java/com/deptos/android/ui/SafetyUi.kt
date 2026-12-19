@@ -32,6 +32,7 @@ import com.deptos.android.domain.model.DuplicateWarning
 enum class DuplicateResourceKind {
     PROPERTY,
     TENANT,
+    LEASE,
 }
 
 @Composable
@@ -74,6 +75,13 @@ internal fun duplicateWarningMessage(
                     stringResource(R.string.duplicate_warning_tenant_tax_id, display)
                 else ->
                     stringResource(R.string.duplicate_warning_tenant_name, display)
+            }
+        }
+        DuplicateResourceKind.LEASE -> {
+            if (matchName.isNotEmpty()) {
+                stringResource(R.string.duplicate_warning_lease_name, matchName)
+            } else {
+                warning.message.takeIf { it.isNotBlank() } ?: stringResource(R.string.duplicate_warning_generic)
             }
         }
     }
