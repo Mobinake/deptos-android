@@ -51,6 +51,8 @@ internal fun PropertyEntity.toDomain(): Property = Property(
     country = country,
     price = price,
     status = status,
+    parentId = parentId,
+    floor = floor,
     syncStatus = SyncStatus.fromWire(syncStatus),
     createdAt = createdAt,
     updatedAt = updatedAt,
@@ -74,6 +76,8 @@ internal fun PropertyDraft.toEntity(localId: String, now: String, syncStatus: Sy
         country = country.cleanOrNull(),
         price = price.cleanOrNull(),
         status = Property.STATUS_VACANT,
+        parentId = if (type == PropertyKind.BUILDING) null else parentId,
+        floor = floor.cleanOrNull(),
         syncStatus = syncStatus.wire,
         createdAt = now,
         updatedAt = now,
@@ -93,6 +97,8 @@ internal fun PropertyDraft.applyTo(existing: PropertyEntity): PropertyEntity = e
     state = state.cleanOrNull(),
     country = country.cleanOrNull(),
     price = price.cleanOrNull(),
+    parentId = if (type == PropertyKind.BUILDING) null else parentId,
+    floor = floor.cleanOrNull(),
 )
 
 internal fun PropertyDraft.toPatchJson(existing: PropertyEntity): JsonObject {
@@ -112,6 +118,8 @@ internal fun PropertyDraft.toPatchJson(existing: PropertyEntity): JsonObject {
         putDiff("state", current.state, next.state)
         putDiff("country", current.country, next.country)
         putDiff("price", current.price, next.price)
+        putDiff("parent_id", current.parentId, next.parentId)
+        putDiff("floor", current.floor, next.floor)
     }
 }
 
@@ -142,6 +150,8 @@ internal fun PropertyDraft.toWriteDto(): PropertyWriteDto = PropertyWriteDto(
     state = state.cleanOrNull(),
     country = country.cleanOrNull(),
     price = price.cleanOrNull(),
+    parentId = if (type == PropertyKind.BUILDING) null else parentId,
+    floor = floor.cleanOrNull(),
 )
 
 internal fun PropertyEntity.toWriteDto(): PropertyWriteDto = PropertyWriteDto(
@@ -158,6 +168,8 @@ internal fun PropertyEntity.toWriteDto(): PropertyWriteDto = PropertyWriteDto(
     state = state,
     country = country,
     price = price,
+    parentId = parentId,
+    floor = floor,
 )
 
 internal fun PropertyEntity.toServerDto(): PropertyDto = PropertyDto(
@@ -176,6 +188,8 @@ internal fun PropertyEntity.toServerDto(): PropertyDto = PropertyDto(
     country = country,
     price = price,
     status = status,
+    parentId = parentId,
+    floor = floor,
     createdAt = createdAt,
     updatedAt = updatedAt,
 )
@@ -197,6 +211,8 @@ internal fun PropertyDto.toEntity(localId: String, syncStatus: SyncStatus): Prop
     country = country,
     price = price,
     status = status,
+    parentId = parentId,
+    floor = floor,
     syncStatus = syncStatus.wire,
     createdAt = createdAt,
     updatedAt = updatedAt,

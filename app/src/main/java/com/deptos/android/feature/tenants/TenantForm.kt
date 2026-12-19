@@ -224,7 +224,10 @@ fun TenantForm.propertyRentErrorIndices(): Set<Int> = properties.mapIndexedNotNu
     if (property.hasRentError()) index else null
 }.toSet()
 
-fun TenantContactForm.hasNameError(): Boolean = name.isBlank()
+fun TenantContactForm.isCompletelyBlank(): Boolean =
+    name.isBlank() && email.isBlank() && phone1.isBlank() && phone2.isBlank()
+
+fun TenantContactForm.hasNameError(): Boolean = !isCompletelyBlank() && name.isBlank()
 
 fun TenantPropertyForm.hasIdError(): Boolean = propertyId.trim().toIntOrNull()?.let { it > 0 } != true
 

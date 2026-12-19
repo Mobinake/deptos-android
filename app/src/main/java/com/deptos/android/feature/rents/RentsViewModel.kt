@@ -15,6 +15,8 @@ import com.deptos.android.domain.model.Organization
 import com.deptos.android.domain.model.PaymentMethod
 import com.deptos.android.domain.model.PaymentType
 import com.deptos.android.domain.model.Permissions
+import com.deptos.android.domain.model.Property
+import com.deptos.android.domain.model.PropertyKind
 import com.deptos.android.domain.model.RentAdjustmentDraft
 import com.deptos.android.domain.model.RentAdjustmentsDraft
 import com.deptos.android.domain.model.RentDetail
@@ -26,6 +28,7 @@ import com.deptos.android.domain.model.RentSummary
 import com.deptos.android.domain.model.Tenant
 import com.deptos.android.domain.repository.PdfRepository
 import com.deptos.android.domain.repository.PaymentMethodRepository
+import com.deptos.android.domain.repository.PropertyRepository
 import com.deptos.android.domain.repository.RealmRepository
 import com.deptos.android.domain.repository.RentRepository
 import com.deptos.android.domain.repository.TenantRepository
@@ -86,7 +89,10 @@ data class RentsUiState(
     val refreshing: Boolean = false,
     val year: Int = YearMonth.now().year,
     val month: Int = YearMonth.now().monthValue,
+    val query: String = "",
     val statusFilter: RentStatus? = null,
+    val buildingFilterId: Int? = null,
+    val buildings: List<Property> = emptyList(),
     val tenantIdFilter: Int? = null,
     val rents: List<RentSummary> = emptyList(),
     val totals: RentMonthTotals = RentMonthTotals.fromItems(emptyList()),
@@ -124,6 +130,9 @@ data class RentsUiState(
     val adjustmentsSaved: Boolean = false,
     val error: ApiFailure? = null,
 ) {
+    val hasActiveFilters: Boolean
+        get() = query.isNotBlank() || buildingFilterId != null || statusFilter != null
+
     val adjustmentPreview: RentAdjustmentPreview?
         get() {
             val currentDetail = detail ?: return null
@@ -159,6 +168,7 @@ class RentsViewModel @Inject constructor(
     private val realmRepository: RealmRepository,
     private val pdfRepository: PdfRepository,
     private val tenantRepository: TenantRepository,
+    private val propertyRepository: PropertyRepository,
     private val paymentMethodRepository: PaymentMethodRepository,
     private val rentFilterStorage: RentFilterStorage,
     private val networkMonitor: NetworkMonitor,
@@ -168,6 +178,9 @@ class RentsViewModel @Inject constructor(
     private var listJob: Job? = null
     private var detailJob: Job? = null
     private var periodInitializedByUser = false
+    private var rawRents: List<RentSummary> = emptyList()
+    private var tenantsByServerId: Map<Int, Tenant> = emptyMap()
+    private var propertiesByServerId: Map<Int, Property> = emptyMap()
 
     private val restoredYear = savedStateHandle.get<Int>(YEAR_KEY)
     private val restoredMonth = savedStateHandle.get<Int>(MONTH_KEY)
@@ -193,7 +206,9 @@ class RentsViewModel @Inject constructor(
         RentsUiState(
             year = initialYearMonth.year,
             month = initialYearMonth.monthValue,
+            query = savedStateHandle[QUERY_KEY] ?: "",
             statusFilter = savedStateHandle.get<String>(STATUS_KEY)?.let(RentStatus::fromWire),
+            buildingFilterId = savedStateHandle[BUILDING_FILTER_KEY],
             tenantIdFilter = restoredTenantFilter,
             canWrite = canWrite(auth.state.value),
             isOnline = networkMonitor.currentOnline(),
@@ -254,6 +269,20 @@ class RentsViewModel @Inject constructor(
             paymentMethodRepository.refresh(includeInactive = false)
         }
         viewModelScope.launch {
+            tenantRepository.observeTenants("", null).collect { tenants ->
+                tenantsByServerId = tenants.mapNotNull { t -> t.serverId?.let { it to t } }.toMap()
+                recomputeFilteredRents(loading = null)
+            }
+        }
+        viewModelScope.launch {
+            propertyRepository.observeProperties("", null).collect { properties ->
+                propertiesByServerId = properties.mapNotNull { p -> p.serverId?.let { it to p } }.toMap()
+                val buildings = properties.filter { it.type == PropertyKind.BUILDING && it.serverId != null }
+                _uiState.update { it.copy(buildings = buildings) }
+                recomputeFilteredRents(loading = null)
+            }
+        }
+        viewModelScope.launch {
             if (restoredYear == null || restoredMonth == null) {
                 val stored = rentFilterStorage.read()
                 if (stored != null && !periodInitializedByUser) {
@@ -296,6 +325,32 @@ class RentsViewModel @Inject constructor(
     fun nextMonth() {
         val current = YearMonth.of(_uiState.value.year, _uiState.value.month).plusMonths(1)
         selectPeriod(current.year, current.monthValue)
+    }
+
+    fun onQueryChange(value: String) {
+        savedStateHandle[QUERY_KEY] = value
+        _uiState.update { it.copy(query = value) }
+        recomputeFilteredRents(loading = null)
+    }
+
+    fun onBuildingFilterChange(buildingServerId: Int?) {
+        savedStateHandle[BUILDING_FILTER_KEY] = buildingServerId
+        _uiState.update { it.copy(buildingFilterId = buildingServerId) }
+        recomputeFilteredRents(loading = null)
+    }
+
+    fun clearFilters() {
+        savedStateHandle[QUERY_KEY] = ""
+        savedStateHandle[BUILDING_FILTER_KEY] = null
+        val statusChanged = _uiState.value.statusFilter != null
+        savedStateHandle[STATUS_KEY] = null
+        _uiState.update { it.copy(query = "", buildingFilterId = null, statusFilter = null, error = null) }
+        if (statusChanged) {
+            observeRents()
+            refresh()
+        } else {
+            recomputeFilteredRents(loading = null)
+        }
     }
 
     fun onStatusFilterChange(status: RentStatus?) {
@@ -953,14 +1008,45 @@ class RentsViewModel @Inject constructor(
                 repository.observeMonthlyRents(state.year, state.month, state.statusFilter)
             }
             flow.collect { rents ->
-                _uiState.update {
-                    it.copy(
-                        rents = rents,
-                        totals = RentMonthTotals.fromItems(rents),
-                        loading = false,
-                    )
-                }
+                rawRents = rents
+                recomputeFilteredRents(loading = false)
             }
+        }
+    }
+
+    private fun recomputeFilteredRents(loading: Boolean?) {
+        val buildingsById = propertiesByServerId.values
+            .filter { it.type == PropertyKind.BUILDING && it.serverId != null }
+            .associateBy { it.serverId!! }
+        _uiState.update { state ->
+            val enriched = rawRents.map { rent ->
+                val assigned = tenantsByServerId[rent.tenantId]
+                    ?.properties
+                    ?.mapNotNull { propertiesByServerId[it.propertyId] }
+                    .orEmpty()
+                val names = assigned.map { prop ->
+                    val buildingName = prop.parentId?.let { buildingsById[it]?.name }
+                    if (buildingName != null) "$buildingName · ${prop.name}" else prop.name
+                }
+                val bIds = assigned.mapNotNull { prop ->
+                    prop.parentId ?: prop.serverId.takeIf { prop.type == PropertyKind.BUILDING }
+                }.toSet()
+                rent.copy(propertyNames = names, buildingIds = bIds)
+            }
+            val needle = state.query.trim()
+            val buildingId = state.buildingFilterId
+            val filtered = enriched.filter { rent ->
+                val matchesBuilding = buildingId == null || buildingId in rent.buildingIds
+                val matchesQuery = needle.isEmpty() ||
+                    rent.tenantName.contains(needle, ignoreCase = true) ||
+                    rent.propertyNames.any { it.contains(needle, ignoreCase = true) }
+                matchesBuilding && matchesQuery
+            }
+            state.copy(
+                rents = filtered,
+                totals = RentMonthTotals.fromItems(filtered),
+                loading = loading ?: state.loading,
+            )
         }
     }
 
@@ -1055,7 +1141,9 @@ class RentsViewModel @Inject constructor(
     companion object {
         const val YEAR_KEY = "rents_year"
         const val MONTH_KEY = "rents_month"
+        const val QUERY_KEY = "rents_query"
         const val STATUS_KEY = "rents_status"
+        const val BUILDING_FILTER_KEY = "rents_building_filter"
         const val TENANT_FILTER_KEY = "rents_tenant_filter"
         const val SELECTED_TENANT_ID_KEY = "rents_selected_tenant_id"
         const val SELECTED_TERM_KEY = "rents_selected_term"

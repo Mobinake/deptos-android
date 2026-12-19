@@ -573,4 +573,78 @@ class PropertiesViewModelTest {
         viewModel.submit()
         assertEquals(1, repository.updated.size)
     }
+
+    @Test
+    fun `filtra por edificio y piso y valida longitud de floor`() = runTest {
+        val buildingA = sampleProperty(localId = "b1", serverId = 10, name = "Torre A", type = PropertyKind.BUILDING)
+        val buildingB = sampleProperty(localId = "b2", serverId = 20, name = "Torre B", type = PropertyKind.BUILDING)
+        val unitA1 = sampleProperty(localId = "u1", serverId = 101, name = "Depto 1A").copy(parentId = 10, floor = "1")
+        val unitA2 = sampleProperty(localId = "u2", serverId = 102, name = "Depto 2A").copy(parentId = 10, floor = "2")
+        val unitB1 = sampleProperty(localId = "u3", serverId = 201, name = "Depto 1B").copy(parentId = 20, floor = "1")
+        val repository = FakePropertyRepository(listOf(buildingA, buildingB, unitA1, unitA2, unitB1))
+        val viewModel = viewModel(repository)
+
+        assertEquals(2, viewModel.uiState.value.buildings.size)
+        assertEquals(listOf("1", "2"), viewModel.uiState.value.availableFloors)
+
+        viewModel.onBuildingFilterChange(10)
+        assertEquals(listOf("u1", "u2"), viewModel.uiState.value.properties.map { it.localId })
+        assertTrue(viewModel.uiState.value.hasActiveFilters)
+
+        viewModel.onFloorFilterChange("2")
+        assertEquals(listOf("u2"), viewModel.uiState.value.properties.map { it.localId })
+
+        viewModel.clearFilters()
+        assertFalse(viewModel.uiState.value.hasActiveFilters)
+        assertEquals(5, viewModel.uiState.value.properties.size)
+
+        viewModel.openCreateForm()
+        viewModel.onFormChange(
+            PropertyForm(name = "Depto largo", floor = "x".repeat(41))
+                .withParentBuilding(buildingA.copy(street1 = "Av. España")),
+        )
+        assertEquals(10, viewModel.uiState.value.form.parentId)
+        assertEquals("Av. España", viewModel.uiState.value.form.street1)
+
+        viewModel.submit()
+        assertTrue(viewModel.uiState.value.floorError)
+        assertTrue(repository.created.isEmpty())
+    }
+
+    @Test
+    fun `openDuplicateForm abre formulario nuevo prellenado sin editingLocalId ni nombre`() = runTest {
+        val original = sampleProperty(localId = "p1", serverId = 5, name = "Depto 1A").copy(
+            parentId = 10,
+            floor = "1",
+            surface = "55.00",
+            price = "1800000.00",
+            street1 = "Av. España 123",
+            city = "Asunción",
+            country = "Paraguay",
+        )
+        val repository = FakePropertyRepository(listOf(original))
+        val viewModel = viewModel(repository)
+
+        viewModel.openDetail("p1")
+        viewModel.openDuplicateForm(original)
+
+        val state = viewModel.uiState.value
+        assertTrue(state.formVisible)
+        assertNull(state.editingLocalId)
+        assertNull(state.detailLocalId)
+        assertEquals("", state.form.name)
+        assertEquals(10, state.form.parentId)
+        assertEquals("1", state.form.floor)
+        assertEquals("55.00", state.form.surface)
+        assertEquals("1800000.00", state.form.price)
+        assertEquals("Av. España 123", state.form.street1)
+        assertEquals("Asunción", state.form.city)
+
+        viewModel.onFormChange(state.form.copy(name = "Depto 1B"))
+        viewModel.submit()
+        assertEquals(1, repository.created.size)
+        assertTrue(repository.updated.isEmpty())
+        assertEquals("Depto 1B", repository.created.single().name)
+        assertEquals(10, repository.created.single().parentId)
+    }
 }

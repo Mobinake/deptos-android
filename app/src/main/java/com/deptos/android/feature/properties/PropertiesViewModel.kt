@@ -53,9 +53,13 @@ enum class PropertySortOrder {
 data class PropertiesUiState(
     val loading: Boolean = true,
     val properties: List<Property> = emptyList(),
+    val buildings: List<Property> = emptyList(),
+    val availableFloors: List<String> = emptyList(),
     val query: String = "",
     val kindFilter: PropertyKind? = null,
     val statusFilter: PropertyStatusFilter = PropertyStatusFilter.ALL,
+    val buildingFilterId: Int? = null,
+    val floorFilter: String = "",
     val sortOrder: PropertySortOrder = PropertySortOrder.NAME_ASC,
     val hasAnyData: Boolean = false,
     val canWrite: Boolean = false,
@@ -64,6 +68,7 @@ data class PropertiesUiState(
     val form: PropertyForm = PropertyForm(),
     val saving: Boolean = false,
     val nameError: Boolean = false,
+    val floorError: Boolean = false,
     val surfaceError: Boolean = false,
     val priceError: Boolean = false,
     val detailLocalId: String? = null,
@@ -81,7 +86,11 @@ data class PropertiesUiState(
     val duplicateWarning: DuplicateWarning? = null,
 ) {
     val hasActiveFilters: Boolean
-        get() = query.isNotBlank() || kindFilter != null || statusFilter != PropertyStatusFilter.ALL
+        get() = query.isNotBlank() ||
+            kindFilter != null ||
+            statusFilter != PropertyStatusFilter.ALL ||
+            buildingFilterId != null ||
+            floorFilter.isNotBlank()
 }
 
 @HiltViewModel
@@ -96,12 +105,15 @@ class PropertiesViewModel @Inject constructor(
     private var allJob: Job? = null
     private var detailJob: Job? = null
     private var latestProperties: List<Property> = emptyList()
+    private var allProperties: List<Property> = emptyList()
 
     private val _uiState = MutableStateFlow(
         PropertiesUiState(
             query = savedStateHandle[QUERY_KEY] ?: "",
             kindFilter = savedStateHandle.get<String>(KIND_KEY)?.let(PropertyKind::fromWire),
             statusFilter = PropertyStatusFilter.fromName(savedStateHandle[STATUS_KEY]),
+            buildingFilterId = savedStateHandle[BUILDING_FILTER_KEY],
+            floorFilter = savedStateHandle[FLOOR_FILTER_KEY] ?: "",
             sortOrder = PropertySortOrder.fromName(savedStateHandle[SORT_KEY]),
             canWrite = canWrite(),
             formVisible = savedStateHandle.get<Boolean>(FORM_VISIBLE_KEY) == true,
@@ -140,20 +152,37 @@ class PropertiesViewModel @Inject constructor(
     fun onStatusFilterChange(filter: PropertyStatusFilter) {
         savedStateHandle[STATUS_KEY] = filter.name
         _uiState.update { state ->
-            state.copy(
-                statusFilter = filter,
-                properties = applyStatusAndSort(latestProperties, filter, state.sortOrder),
+            val updated = state.copy(statusFilter = filter)
+            updated.copy(properties = applyFiltersAndSort(latestProperties, updated))
+        }
+    }
+
+    fun onBuildingFilterChange(buildingServerId: Int?) {
+        savedStateHandle[BUILDING_FILTER_KEY] = buildingServerId
+        savedStateHandle[FLOOR_FILTER_KEY] = ""
+        _uiState.update { state ->
+            val updated = state.copy(
+                buildingFilterId = buildingServerId,
+                floorFilter = "",
+                availableFloors = computeAvailableFloors(allProperties, buildingServerId),
             )
+            updated.copy(properties = applyFiltersAndSort(latestProperties, updated))
+        }
+    }
+
+    fun onFloorFilterChange(floor: String) {
+        savedStateHandle[FLOOR_FILTER_KEY] = floor
+        _uiState.update { state ->
+            val updated = state.copy(floorFilter = floor)
+            updated.copy(properties = applyFiltersAndSort(latestProperties, updated))
         }
     }
 
     fun onSortOrderChange(order: PropertySortOrder) {
         savedStateHandle[SORT_KEY] = order.name
         _uiState.update { state ->
-            state.copy(
-                sortOrder = order,
-                properties = applyStatusAndSort(latestProperties, state.statusFilter, order),
-            )
+            val updated = state.copy(sortOrder = order)
+            updated.copy(properties = applyFiltersAndSort(latestProperties, updated))
         }
     }
 
@@ -161,8 +190,17 @@ class PropertiesViewModel @Inject constructor(
         savedStateHandle[QUERY_KEY] = ""
         savedStateHandle[KIND_KEY] = null
         savedStateHandle[STATUS_KEY] = PropertyStatusFilter.ALL.name
+        savedStateHandle[BUILDING_FILTER_KEY] = null
+        savedStateHandle[FLOOR_FILTER_KEY] = ""
         _uiState.update {
-            it.copy(query = "", kindFilter = null, statusFilter = PropertyStatusFilter.ALL)
+            it.copy(
+                query = "",
+                kindFilter = null,
+                statusFilter = PropertyStatusFilter.ALL,
+                buildingFilterId = null,
+                floorFilter = "",
+                availableFloors = computeAvailableFloors(allProperties, null),
+            )
         }
         observeList()
     }
@@ -184,6 +222,7 @@ class PropertiesViewModel @Inject constructor(
                 detailLocalId = null,
                 detail = null,
                 nameError = false,
+                floorError = false,
                 surfaceError = false,
                 priceError = false,
                 error = null,
@@ -209,6 +248,33 @@ class PropertiesViewModel @Inject constructor(
                 detailLocalId = null,
                 detail = null,
                 nameError = false,
+                floorError = false,
+                surfaceError = false,
+                priceError = false,
+                error = null,
+                duplicateWarning = null,
+            )
+        }
+    }
+
+    fun openDuplicateForm(property: Property) {
+        val current = _uiState.value
+        if (!current.canWrite || current.saving || current.deleting) return
+        val form = property.toDuplicateForm()
+        savedStateHandle[FORM_KEY] = json.encodeToString(form)
+        savedStateHandle[FORM_VISIBLE_KEY] = true
+        savedStateHandle[EDITING_KEY] = null
+        savedStateHandle[DETAIL_KEY] = null
+        detailJob?.cancel()
+        _uiState.update {
+            it.copy(
+                form = form,
+                formVisible = true,
+                editingLocalId = null,
+                detailLocalId = null,
+                detail = null,
+                nameError = false,
+                floorError = false,
                 surfaceError = false,
                 priceError = false,
                 error = null,
@@ -229,6 +295,7 @@ class PropertiesViewModel @Inject constructor(
                 editingLocalId = null,
                 form = PropertyForm(),
                 nameError = false,
+                floorError = false,
                 surfaceError = false,
                 priceError = false,
                 error = null,
@@ -245,6 +312,7 @@ class PropertiesViewModel @Inject constructor(
             it.copy(
                 form = form,
                 nameError = false,
+                floorError = false,
                 surfaceError = false,
                 priceError = false,
                 error = null,
@@ -261,6 +329,7 @@ class PropertiesViewModel @Inject constructor(
             _uiState.update {
                 it.copy(
                     nameError = validation.nameError,
+                    floorError = validation.floorError,
                     surfaceError = validation.surfaceError,
                     priceError = validation.priceError,
                 )
@@ -470,7 +539,7 @@ class PropertiesViewModel @Inject constructor(
                 latestProperties = properties
                 _uiState.update { current ->
                     current.copy(
-                        properties = applyStatusAndSort(properties, current.statusFilter, current.sortOrder),
+                        properties = applyFiltersAndSort(properties, current),
                         loading = false,
                     )
                 }
@@ -482,7 +551,15 @@ class PropertiesViewModel @Inject constructor(
         allJob?.cancel()
         allJob = viewModelScope.launch {
             repository.observeProperties("", null).collect { properties ->
-                _uiState.update { it.copy(hasAnyData = properties.isNotEmpty()) }
+                allProperties = properties
+                val buildings = properties.filter { it.type == PropertyKind.BUILDING }
+                _uiState.update { state ->
+                    state.copy(
+                        hasAnyData = properties.isNotEmpty(),
+                        buildings = buildings,
+                        availableFloors = computeAvailableFloors(properties, state.buildingFilterId),
+                    )
+                }
             }
         }
     }
@@ -522,6 +599,7 @@ class PropertiesViewModel @Inject constructor(
 
     private fun validate(form: PropertyForm): Validation = Validation(
         nameError = form.name.isBlank(),
+        floorError = form.floor.trim().length > MAX_FLOOR_LENGTH,
         surfaceError = form.surface.isNotBlank() && !DECIMAL_REGEX.matches(form.surface.trim()),
         priceError = form.price.isNotBlank() && !DECIMAL_REGEX.matches(form.price.trim()),
     )
@@ -531,15 +609,18 @@ class PropertiesViewModel @Inject constructor(
         return user.hasPermission(Permissions.PROPERTY_WRITE)
     }
 
-    private fun applyStatusAndSort(
+    private fun applyFiltersAndSort(
         properties: List<Property>,
-        statusFilter: PropertyStatusFilter,
-        sortOrder: PropertySortOrder,
+        state: PropertiesUiState,
     ): List<Property> {
+        val buildingId = state.buildingFilterId
+        val floor = state.floorFilter.trim()
         val filtered = properties.filter { property ->
-            statusFilter.status == null || property.status == statusFilter.status
+            (state.statusFilter.status == null || property.status == state.statusFilter.status) &&
+                (buildingId == null || property.parentId == buildingId) &&
+                (floor.isEmpty() || property.floor.orEmpty().trim().equals(floor, ignoreCase = true))
         }
-        return when (sortOrder) {
+        return when (state.sortOrder) {
             PropertySortOrder.NAME_ASC -> filtered.sortedWith(compareBy(::normalizedName).thenBy { it.localId })
             PropertySortOrder.NAME_DESC -> filtered.sortedWith(
                 compareByDescending<Property>(::normalizedName).thenBy { it.localId },
@@ -575,18 +656,32 @@ class PropertiesViewModel @Inject constructor(
         }
     }
 
+    private fun computeAvailableFloors(
+        properties: List<Property>,
+        buildingFilterId: Int?,
+    ): List<String> = properties
+        .asSequence()
+        .filter { buildingFilterId == null || it.parentId == buildingFilterId }
+        .mapNotNull { it.floor?.trim()?.takeIf { floor -> floor.isNotEmpty() } }
+        .distinct()
+        .sortedWith(String.CASE_INSENSITIVE_ORDER)
+        .toList()
+
     private data class Validation(
         val nameError: Boolean,
+        val floorError: Boolean,
         val surfaceError: Boolean,
         val priceError: Boolean,
     ) {
-        val valid: Boolean get() = !nameError && !surfaceError && !priceError
+        val valid: Boolean get() = !nameError && !floorError && !surfaceError && !priceError
     }
 
     private companion object {
         const val QUERY_KEY = "properties_query"
         const val KIND_KEY = "properties_kind"
         const val STATUS_KEY = "properties_status"
+        const val BUILDING_FILTER_KEY = "properties_building_filter"
+        const val FLOOR_FILTER_KEY = "properties_floor_filter"
         const val SORT_KEY = "properties_sort"
         const val FORM_KEY = "property_form"
         const val FORM_VISIBLE_KEY = "property_form_visible"
@@ -594,6 +689,7 @@ class PropertiesViewModel @Inject constructor(
         const val DETAIL_KEY = "property_detail_local_id"
         const val OPEN_LOCAL_ID_KEY = "openLocalId"
         const val OPEN_SERVER_ID_KEY = "openServerId"
+        const val MAX_FLOOR_LENGTH = 40
         val DECIMAL_REGEX = Regex("^\\d+(\\.\\d{1,2})?$")
     }
 }

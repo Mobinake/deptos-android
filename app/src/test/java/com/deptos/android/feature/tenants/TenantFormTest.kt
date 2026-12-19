@@ -68,13 +68,14 @@ class TenantFormTest {
     }
 
     @Test
-    fun `indices de contactos marcan solo los nombres vacios`() {
+    fun `indices de contactos marcan solo filas con datos y nombre vacio`() {
         val form = TenantForm(
             contacts = listOf(
                 TenantContactForm(name = "Ana"),
-                TenantContactForm(name = "   "),
+                TenantContactForm(name = "   ", phone1 = "0981"),
                 TenantContactForm(name = "Luis"),
-                TenantContactForm(name = ""),
+                TenantContactForm(name = "", email = "sin-nombre@example.com"),
+                TenantContactForm(name = "   "),
             ),
         )
 

@@ -39,6 +39,7 @@ object DatabaseModule {
                 DatabaseMigrations.MIGRATION_6_7,
                 DatabaseMigrations.MIGRATION_7_8,
                 DatabaseMigrations.MIGRATION_8_9,
+                DatabaseMigrations.MIGRATION_9_10,
             )
             .build()
 
