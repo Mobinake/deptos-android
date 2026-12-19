@@ -86,6 +86,8 @@ data class Property(
     val country: String? = null,
     val price: String? = null,
     val status: String = STATUS_VACANT,
+    val parentId: Int? = null,
+    val floor: String? = null,
     val syncStatus: SyncStatus = SyncStatus.SYNCED,
     val createdAt: String = "",
     val updatedAt: String = "",
@@ -111,6 +113,8 @@ data class PropertyDraft(
     val state: String? = null,
     val country: String? = null,
     val price: String? = null,
+    val parentId: Int? = null,
+    val floor: String? = null,
 )
 
 data class Lease(

@@ -22,9 +22,14 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -103,6 +108,7 @@ fun PropertiesScreen(viewModel: PropertiesViewModel = hiltViewModel()) {
                 state = state,
                 onBack = viewModel::closeDetail,
                 onEdit = viewModel::openEditForm,
+                onDuplicate = viewModel::openDuplicateForm,
                 onRequestDelete = viewModel::requestDelete,
                 onConfirmDelete = viewModel::confirmDelete,
                 onCancelDelete = viewModel::cancelDelete,
@@ -116,6 +122,8 @@ fun PropertiesScreen(viewModel: PropertiesViewModel = hiltViewModel()) {
             onQueryChange = viewModel::onQueryChange,
             onKindChange = viewModel::onKindFilterChange,
             onStatusChange = viewModel::onStatusFilterChange,
+            onBuildingChange = viewModel::onBuildingFilterChange,
+            onFloorChange = viewModel::onFloorFilterChange,
             onSortChange = viewModel::onSortOrderChange,
             onClearFilters = viewModel::clearFilters,
             onCreate = viewModel::openCreateForm,
@@ -134,6 +142,8 @@ private fun PropertyListScreen(
     onQueryChange: (String) -> Unit,
     onKindChange: (PropertyKind?) -> Unit,
     onStatusChange: (PropertyStatusFilter) -> Unit,
+    onBuildingChange: (Int?) -> Unit,
+    onFloorChange: (String) -> Unit,
     onSortChange: (PropertySortOrder) -> Unit,
     onClearFilters: () -> Unit,
     onCreate: () -> Unit,
@@ -202,6 +212,50 @@ private fun PropertyListScreen(
                 )
             }
         }
+        val filterBuildings = remember(state.buildings) { state.buildings.filter { it.serverId != null } }
+        if (filterBuildings.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(
+                    selected = state.buildingFilterId == null,
+                    onClick = { onBuildingChange(null) },
+                    label = { Text(stringResource(R.string.properties_building_all)) },
+                )
+                filterBuildings.forEach { building ->
+                    val buildingId = building.serverId ?: return@forEach
+                    FilterChip(
+                        selected = state.buildingFilterId == buildingId,
+                        onClick = { onBuildingChange(buildingId) },
+                        label = { Text(building.name) },
+                    )
+                }
+            }
+        }
+        if (state.availableFloors.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(
+                    selected = state.floorFilter.isBlank(),
+                    onClick = { onFloorChange("") },
+                    label = { Text(stringResource(R.string.properties_floor_all)) },
+                )
+                state.availableFloors.forEach { floor ->
+                    FilterChip(
+                        selected = state.floorFilter.equals(floor, ignoreCase = true),
+                        onClick = { onFloorChange(floor) },
+                        label = { Text(stringResource(R.string.property_floor_short, floor)) },
+                    )
+                }
+            }
+        }
         if (state.canWrite) {
             Button(onClick = onCreate, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.property_new))
@@ -247,6 +301,9 @@ private fun PropertyListScreen(
                 }
             }
         } else {
+            val buildingNames = remember(state.buildings) {
+                state.buildings.mapNotNull { b -> b.serverId?.let { it to b.name } }.toMap()
+            }
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 24.dp),
@@ -255,6 +312,7 @@ private fun PropertyListScreen(
                 items(state.properties, key = { it.localId }) { property ->
                     PropertyCard(
                         property = property,
+                        buildingName = property.parentId?.let(buildingNames::get),
                         currencySymbol = state.currencySymbol,
                         canWrite = state.canWrite,
                         onClick = { onOpen(property.localId) },
@@ -270,6 +328,7 @@ private fun PropertyListScreen(
 @Composable
 private fun PropertyCard(
     property: Property,
+    buildingName: String?,
     currencySymbol: String,
     canWrite: Boolean,
     onClick: () -> Unit,
@@ -282,8 +341,13 @@ private fun PropertyCard(
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(text = property.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            val floorLabel = property.floor?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                stringResource(R.string.property_floor_short, it)
+            }
             val subtitle = listOfNotNull(
                 property.type.label(),
+                buildingName,
+                floorLabel,
                 property.city?.trim()?.takeIf { it.isNotEmpty() },
             ).joinToString(" · ")
             Text(
@@ -347,6 +411,7 @@ private enum class PropertyFormSection(val titleRes: Int, val defaultExpanded: B
 }
 
 private const val KEY_PROPERTY_NAME = "property_name"
+private const val KEY_PROPERTY_FLOOR = "property_floor"
 private const val KEY_PROPERTY_SURFACE = "property_surface"
 private const val KEY_PROPERTY_PRICE = "property_price"
 
@@ -382,11 +447,17 @@ private fun PropertyFormScreen(
     BackHandler(enabled = true) {
         if (!state.saving) requestBack()
     }
-    val firstError = form.firstErrorField(state.nameError, state.surfaceError, state.priceError)
+    val firstError = form.firstErrorField(
+        nameError = state.nameError,
+        floorError = state.floorError,
+        surfaceError = state.surfaceError,
+        priceError = state.priceError,
+    )
     LaunchedEffect(firstError) {
         val field = firstError ?: return@LaunchedEffect
         val target = when (field) {
             PropertyFormField.NAME -> PropertyFormSection.GENERAL to KEY_PROPERTY_NAME
+            PropertyFormField.FLOOR -> PropertyFormSection.GENERAL to KEY_PROPERTY_FLOOR
             PropertyFormField.SURFACE -> PropertyFormSection.DETAILS to KEY_PROPERTY_SURFACE
             PropertyFormField.PRICE -> PropertyFormSection.DETAILS to KEY_PROPERTY_PRICE
         }
@@ -423,7 +494,7 @@ private fun PropertyFormScreen(
             title = stringResource(R.string.property_section_general),
             expanded = sectionExpanded(PropertyFormSection.GENERAL),
             onToggle = { toggleSection(PropertyFormSection.GENERAL) },
-            hasError = state.nameError,
+            hasError = state.nameError || state.floorError,
         ) {
             PropertyField(
                 value = form.name,
@@ -447,11 +518,41 @@ private fun PropertyFormScreen(
                 PropertyKind.entries.forEach { kind ->
                     FilterChip(
                         selected = form.kind == kind.wire,
-                        onClick = { onFormChange(form.copy(kind = kind.wire)) },
+                        onClick = {
+                            onFormChange(
+                                if (kind == PropertyKind.BUILDING) {
+                                    form.copy(kind = kind.wire, parentId = null)
+                                } else {
+                                    form.copy(kind = kind.wire)
+                                },
+                            )
+                        },
                         label = { Text(kind.label()) },
                         enabled = enabled,
                     )
                 }
+            }
+            if (form.kind != PropertyKind.BUILDING.wire) {
+                val parentCandidates = remember(state.buildings) {
+                    state.buildings.filter { it.serverId != null }
+                }
+                if (parentCandidates.isNotEmpty()) {
+                    ParentBuildingDropdown(
+                        buildings = parentCandidates,
+                        selectedParentId = form.parentId,
+                        enabled = enabled,
+                        onSelect = { building -> onFormChange(form.withParentBuilding(building)) },
+                    )
+                }
+                PropertyField(
+                    value = form.floor,
+                    label = stringResource(R.string.property_floor),
+                    enabled = enabled,
+                    imeAction = ImeAction.Next,
+                    error = if (state.floorError) stringResource(R.string.property_error_floor) else null,
+                    modifier = Modifier.bringIntoViewRequester(errorScroller.requester(KEY_PROPERTY_FLOOR)),
+                    onChange = { onFormChange(form.copy(floor = it)) },
+                )
             }
             PropertyField(
                 value = form.description,
@@ -615,6 +716,7 @@ private fun PropertyDetailScreen(
     state: PropertiesUiState,
     onBack: () -> Unit,
     onEdit: (Property) -> Unit,
+    onDuplicate: (Property) -> Unit,
     onRequestDelete: (String) -> Unit,
     onConfirmDelete: () -> Unit,
     onCancelDelete: () -> Unit,
@@ -662,6 +764,11 @@ private fun PropertyDetailScreen(
         } else {
             Text(text = property.name, style = MaterialTheme.typography.headlineSmall)
             DetailRow(stringResource(R.string.property_kind), property.type.label())
+            val parentBuildingName = property.parentId?.let { parentId ->
+                state.buildings.firstOrNull { it.serverId == parentId }?.name
+            }
+            DetailRow(stringResource(R.string.property_parent_building), parentBuildingName.orEmpty())
+            DetailRow(stringResource(R.string.property_floor), property.floor.orEmpty())
             DetailRow(stringResource(R.string.property_description), property.description.orEmpty())
             DetailRow(stringResource(R.string.property_surface), property.surface.orEmpty())
             DetailRow(
@@ -706,9 +813,20 @@ private fun PropertyDetailScreen(
                 },
             )
             if (state.canWrite) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Button(onClick = { onEdit(property) }) {
                         Text(stringResource(R.string.property_edit))
+                    }
+                    OutlinedButton(
+                        onClick = { onDuplicate(property) },
+                        enabled = !state.deleting,
+                    ) {
+                        Text(stringResource(R.string.property_duplicate))
                     }
                     TextButton(
                         onClick = { onRequestDelete(property.localId) },
@@ -786,4 +904,55 @@ private fun PropertyField(
         ),
         modifier = modifier.fillMaxWidth(),
     )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ParentBuildingDropdown(
+    buildings: List<Property>,
+    selectedParentId: Int?,
+    enabled: Boolean,
+    onSelect: (Property?) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val selectedName = buildings.firstOrNull { it.serverId == selectedParentId }?.name
+        ?: stringResource(R.string.property_parent_building_none)
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = { if (enabled) expanded = it },
+    ) {
+        OutlinedTextField(
+            value = selectedName,
+            onValueChange = {},
+            readOnly = true,
+            enabled = enabled,
+            singleLine = true,
+            label = { Text(stringResource(R.string.property_parent_building)) },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+            modifier = Modifier
+                .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+                .fillMaxWidth(),
+        )
+        ExposedDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+        ) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.property_parent_building_none)) },
+                onClick = {
+                    expanded = false
+                    onSelect(null)
+                },
+            )
+            buildings.forEach { building ->
+                DropdownMenuItem(
+                    text = { Text(building.name) },
+                    onClick = {
+                        expanded = false
+                        onSelect(building)
+                    },
+                )
+            }
+        }
+    }
 }

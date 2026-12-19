@@ -64,6 +64,8 @@ data class RentSummary(
     val payment: BigDecimal,
     val remaining: BigDecimal,
     val status: RentStatus,
+    val propertyNames: List<String> = emptyList(),
+    val buildingIds: Set<Int> = emptySet(),
     val createdAt: String = "",
     val updatedAt: String = "",
 )

@@ -119,6 +119,7 @@
     <string name="properties_empty">Não há imóveis para mostrar.</string>
     <string name="property_new">Novo imóvel</string>
     <string name="property_edit">Editar imóvel</string>
+    <string name="property_duplicate">Duplicar</string>
     <string name="property_detail">Detalhes do imóvel</string>
     <string name="property_back">Voltar</string>
     <string name="property_save">Salvar</string>
@@ -147,6 +148,13 @@
     <string name="property_error_name">Informe um nome.</string>
     <string name="property_error_surface">Área inválida (decimal com até 2 casas decimais).</string>
     <string name="property_error_price">Preço inválido (decimal com até 2 casas decimais).</string>
+    <string name="property_parent_building">Edifício</string>
+    <string name="property_parent_building_none">Sem edifício (independente)</string>
+    <string name="property_floor">Andar</string>
+    <string name="property_floor_short">Andar %1$s</string>
+    <string name="property_error_floor">O andar não pode exceder 40 caracteres.</string>
+    <string name="properties_building_all">Todos os edifícios</string>
+    <string name="properties_floor_all">Todos os andares</string>
     <string name="kind_apartment">Apartamento</string>
     <string name="kind_building">Edifício</string>
     <string name="kind_room">Quarto</string>
@@ -263,6 +271,7 @@
     <string name="tenant_property_add">Adicionar imóvel</string>
     <string name="tenant_property_remove">Remover</string>
     <string name="tenant_property_select">Imóvel</string>
+    <string name="tenant_property_filter_search">Filtrar imóveis</string>
     <string name="tenant_property_unavailable">Ainda não há imóveis cadastrados.</string>
     <string name="tenant_property_rent">Aluguel</string>
     <string name="tenant_property_entry_date">Data de entrada</string>
@@ -393,6 +402,7 @@
     <string name="tenant_settlement_period_range">%1$s → %2$s</string>
     <string name="tenant_settlement_close">Aceitar</string>
     <string name="rents_filter_all">Todos</string>
+    <string name="rents_search">Buscar por inquilino ou imóvel</string>
     <string name="rent_status_paid">Pago</string>
     <string name="rent_status_partially_paid">Pagamento parcial</string>
     <string name="rent_status_unpaid">Não pago</string>

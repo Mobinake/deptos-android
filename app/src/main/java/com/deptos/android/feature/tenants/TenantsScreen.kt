@@ -207,6 +207,7 @@ fun TenantsScreen(
             state = state,
             onQueryChange = viewModel::onQueryChange,
             onStatusChange = viewModel::onStatusFilterChange,
+            onBuildingChange = viewModel::onBuildingFilterChange,
             onSortChange = viewModel::onSortOrderChange,
             onClearFilters = viewModel::clearFilters,
             onCreate = viewModel::openCreateForm,
@@ -224,6 +225,7 @@ private fun TenantListScreen(
     state: TenantsUiState,
     onQueryChange: (String) -> Unit,
     onStatusChange: (TenantStatus?) -> Unit,
+    onBuildingChange: (Int?) -> Unit,
     onSortChange: (TenantSortOrder) -> Unit,
     onClearFilters: () -> Unit,
     onCreate: () -> Unit,
@@ -278,6 +280,28 @@ private fun TenantListScreen(
                 )
             }
         }
+        if (state.buildings.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(
+                    selected = state.buildingFilterId == null,
+                    onClick = { onBuildingChange(null) },
+                    label = { Text(stringResource(R.string.properties_building_all)) },
+                )
+                state.buildings.forEach { building ->
+                    val buildingId = building.serverId ?: return@forEach
+                    FilterChip(
+                        selected = state.buildingFilterId == buildingId,
+                        onClick = { onBuildingChange(buildingId) },
+                        label = { Text(building.name) },
+                    )
+                }
+            }
+        }
         if (state.canWrite) {
             Button(onClick = onCreate, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.tenant_new))
@@ -323,14 +347,19 @@ private fun TenantListScreen(
                 }
             }
         } else {
+            val propertyNamesById = remember(state.properties) {
+                state.properties.mapNotNull { prop -> prop.serverId?.let { it to prop.name } }.toMap()
+            }
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 items(state.tenants, key = { it.localId }) { tenant ->
+                    val assignedNames = tenant.properties.mapNotNull { propertyNamesById[it.propertyId] }
                     TenantCard(
                         tenant = tenant,
+                        propertyNames = assignedNames,
                         canWrite = state.canWrite,
                         onClick = { onOpen(tenant.localId) },
                         onRetry = { onRetry(tenant.localId) },
@@ -354,6 +383,7 @@ private fun tenantSortLabel(order: TenantSortOrder): String = stringResource(
 @Composable
 private fun TenantCard(
     tenant: Tenant,
+    propertyNames: List<String>,
     canWrite: Boolean,
     onClick: () -> Unit,
     onRetry: () -> Unit,
@@ -365,6 +395,13 @@ private fun TenantCard(
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(text = tenant.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            if (propertyNames.isNotEmpty()) {
+                Text(
+                    text = propertyNames.joinToString(", "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
             Text(
                 text = buildString {
                     append(tenant.status.label())
@@ -1489,24 +1526,67 @@ private fun TenantFormScreen(
     val propertyOptions = state.properties.filter { it.serverId != null }
     val occupiedLabel = stringResource(R.string.property_status_occupied)
     val vacantLabel = stringResource(R.string.property_status_vacant)
+    val buildingNamesById = remember(state.buildings) {
+        state.buildings.mapNotNull { b -> b.serverId?.let { it to b.name } }.toMap()
+    }
+    var propertyBuildingFilterId by rememberSaveable(state.editingLocalId) { mutableStateOf<Int?>(null) }
+    var propertySearchQuery by rememberSaveable(state.editingLocalId) { mutableStateOf("") }
     val leaseDropdownOptions = leaseOptions.map { lease ->
         TenantDropdownOption(
             id = lease.serverId.toString(),
             label = lease.name,
         )
     }
-    val propertyDropdownOptions = propertyOptions.map { property ->
+    val sortedPropertyOptions = remember(propertyOptions, buildingNamesById) {
+        propertyOptions.sortedWith(
+            compareBy<Property>(
+                { it.parentId?.let(buildingNamesById::get).orEmpty().lowercase() },
+                { it.floor.orEmpty().lowercase() },
+                { it.name.lowercase() },
+            ),
+        )
+    }
+    val propertyDropdownOptions = sortedPropertyOptions.map { property ->
+        val buildingLabel = property.parentId?.let(buildingNamesById::get)
+        val floorLabel = property.floor?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            stringResource(R.string.property_floor_short, it)
+        }
+        val statusLabel = if (property.status == Property.STATUS_OCCUPIED) occupiedLabel else vacantLabel
         TenantDropdownOption(
             id = property.serverId.toString(),
             label = property.name,
-            supporting = if (property.status == Property.STATUS_OCCUPIED) occupiedLabel else vacantLabel,
+            supporting = listOfNotNull(buildingLabel, floorLabel, statusLabel).joinToString(" · "),
         )
+    }
+    val filteredPropertyOptions = remember(
+        sortedPropertyOptions,
+        propertyDropdownOptions,
+        propertyBuildingFilterId,
+        propertySearchQuery,
+        buildingNamesById,
+    ) {
+        val needle = propertySearchQuery.trim()
+        sortedPropertyOptions.zip(propertyDropdownOptions)
+            .filter { (prop, option) ->
+                val matchesBuilding = propertyBuildingFilterId == null ||
+                    prop.parentId == propertyBuildingFilterId ||
+                    prop.serverId == propertyBuildingFilterId
+                val matchesQuery = needle.isEmpty() ||
+                    option.label.contains(needle, ignoreCase = true) ||
+                    option.supporting.orEmpty().contains(needle, ignoreCase = true) ||
+                    prop.parentId?.let(buildingNamesById::get).orEmpty().contains(needle, ignoreCase = true)
+                matchesBuilding && matchesQuery
+            }
+            .map { it.second }
     }
     val initialForm = remember(state.editingLocalId) { state.form }
     var showDiscardDialog by rememberSaveable { mutableStateOf(false) }
     val hasChanges = form != initialForm
     val defaultMask = TenantFormSection.entries.fold(0) { mask, section ->
-        if (section.defaultExpanded) mask or (1 shl section.ordinal) else mask
+        // why: al crear un inquilino nuevo el contacto principal debe estar visible sin expandir manualmente — #99
+        val expanded = section.defaultExpanded ||
+            (state.editingLocalId == null && section == TenantFormSection.CONTACTS)
+        if (expanded) mask or (1 shl section.ordinal) else mask
     }
     var expandedMask by rememberSaveable(state.editingLocalId) { mutableStateOf(defaultMask) }
     val errorScroller = remember { FormErrorScroller() }
@@ -1927,6 +2007,38 @@ private fun TenantFormScreen(
                         }
                     }
                 }
+            } else {
+                if (state.buildings.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FilterChip(
+                            selected = propertyBuildingFilterId == null,
+                            onClick = { propertyBuildingFilterId = null },
+                            label = { Text(stringResource(R.string.properties_building_all)) },
+                        )
+                        state.buildings.forEach { building ->
+                            val buildingId = building.serverId ?: return@forEach
+                            FilterChip(
+                                selected = propertyBuildingFilterId == buildingId,
+                                onClick = { propertyBuildingFilterId = buildingId },
+                                label = { Text(building.name) },
+                            )
+                        }
+                    }
+                }
+                if (propertyOptions.size > 4 || state.buildings.isNotEmpty()) {
+                    OutlinedTextField(
+                        value = propertySearchQuery,
+                        onValueChange = { propertySearchQuery = it },
+                        label = { Text(stringResource(R.string.tenant_property_filter_search)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
             form.properties.forEachIndexed { index, property ->
                 val idError = state.propertiesError && property.hasIdError()
@@ -1940,6 +2052,14 @@ private fun TenantFormScreen(
                 } else {
                     stringResource(R.string.tenant_property_label, property.propertyId.toIntOrNull() ?: 0)
                 }
+                val optionsForRow = remember(filteredPropertyOptions, propertyDropdownOptions, property.propertyId) {
+                    val selectedOption = propertyDropdownOptions.firstOrNull { it.id == property.propertyId }
+                    if (selectedOption != null && filteredPropertyOptions.none { it.id == selectedOption.id }) {
+                        listOf(selectedOption) + filteredPropertyOptions
+                    } else {
+                        filteredPropertyOptions
+                    }
+                }
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier.padding(8.dp),
@@ -1949,7 +2069,7 @@ private fun TenantFormScreen(
                             label = stringResource(R.string.tenant_property_select),
                             selectedId = property.propertyId,
                             selectedFallback = selectedPropertyName,
-                            options = propertyDropdownOptions,
+                            options = optionsForRow,
                             enabled = enabled && propertyOptions.isNotEmpty(),
                             error = if (idError) stringResource(R.string.tenant_error_property_select) else null,
                             modifier = Modifier.bringIntoViewRequester(

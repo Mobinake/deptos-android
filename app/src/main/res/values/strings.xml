@@ -129,6 +129,7 @@
     <string name="properties_empty">No hay propiedades para mostrar.</string>
     <string name="property_new">Nueva propiedad</string>
     <string name="property_edit">Editar propiedad</string>
+    <string name="property_duplicate">Duplicar</string>
     <string name="property_detail">Detalle de propiedad</string>
     <string name="property_back">Volver</string>
     <string name="property_save">Guardar</string>
@@ -157,6 +158,13 @@
     <string name="property_error_name">Ingresá un nombre.</string>
     <string name="property_error_surface">Superficie inválida (decimal con hasta 2 decimales).</string>
     <string name="property_error_price">Precio inválido (decimal con hasta 2 decimales).</string>
+    <string name="property_parent_building">Edificio</string>
+    <string name="property_parent_building_none">Sin edificio (independiente)</string>
+    <string name="property_floor">Piso</string>
+    <string name="property_floor_short">Piso %1$s</string>
+    <string name="property_error_floor">El piso no puede superar los 40 caracteres.</string>
+    <string name="properties_building_all">Todos los edificios</string>
+    <string name="properties_floor_all">Todos los pisos</string>
 
     <string name="kind_apartment">Departamento</string>
     <string name="kind_building">Edificio</string>
@@ -277,6 +285,7 @@
     <string name="tenant_property_add">Agregar propiedad</string>
     <string name="tenant_property_remove">Quitar</string>
     <string name="tenant_property_select">Propiedad</string>
+    <string name="tenant_property_filter_search">Filtrar propiedades</string>
     <string name="tenant_property_unavailable">Todavía no hay propiedades cargadas.</string>
     <string name="tenant_property_rent">Renta</string>
     <string name="tenant_property_entry_date">Fecha de ingreso</string>
@@ -412,6 +421,7 @@
     <string name="tenant_settlement_close">Aceptar</string>
 
     <string name="rents_filter_all">Todos</string>
+    <string name="rents_search">Buscar por inquilino o propiedad</string>
     <string name="rent_status_paid">Pagado</string>
     <string name="rent_status_partially_paid">Pago parcial</string>
     <string name="rent_status_unpaid">Impago</string>
