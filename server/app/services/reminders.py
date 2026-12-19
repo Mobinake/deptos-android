@@ -83,19 +83,19 @@ def _build_message(
     if contract is not None:
         lines.append(
             f"- Contrato: vence en {contract.days_remaining} día(s) "
-            f"({contract.end_date.isoformat()})"
+            f"({contract.end_date.strftime('%d/%m/%Y')})"
         )
     for document in documents:
         if document.expired:
             overdue = abs(document.days_until_expiry)
             lines.append(
                 f"- Documento \"{document.name}\": vencido el "
-                f"{document.expiry_date.isoformat()} (hace {overdue} día(s))"
+                f"{document.expiry_date.strftime('%d/%m/%Y')} (hace {overdue} día(s))"
             )
         else:
             lines.append(
                 f"- Documento \"{document.name}\": vence en "
-                f"{document.days_until_expiry} día(s) ({document.expiry_date.isoformat()})"
+                f"{document.days_until_expiry} día(s) ({document.expiry_date.strftime('%d/%m/%Y')})"
             )
     lines.append("Gracias.")
     return "\n".join(lines)

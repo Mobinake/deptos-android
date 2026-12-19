@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import java.time.LocalDate
+import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
@@ -46,6 +47,16 @@ class DatePickerFieldTest {
         assertEquals("05/01/2026", formatDisplayDate(" 2026-01-05 "))
         assertEquals("", formatDisplayDate(""))
         assertEquals("fecha-invalida", formatDisplayDate("fecha-invalida"))
+    }
+
+    @Test
+    fun `formatDisplayDateTime convierte ISO-8601 a DD-MM-YYYY HH-mm y respeta valores invalidos`() {
+        val utc = ZoneId.of("UTC")
+        assertEquals("19/12/2026 15:30", formatDisplayDateTime("2026-12-19T15:30:00Z", utc))
+        assertEquals("19/12/2026 15:30", formatDisplayDateTime("2026-12-19T15:30:00.123456Z", utc))
+        assertEquals("19/12/2026 15:30", formatDisplayDateTime("2026-12-19T12:30:00-03:00", utc))
+        assertEquals("", formatDisplayDateTime("", utc))
+        assertEquals("fecha-invalida", formatDisplayDateTime("fecha-invalida", utc))
     }
 
     @Test

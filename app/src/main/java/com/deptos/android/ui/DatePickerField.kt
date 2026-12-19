@@ -24,15 +24,31 @@ import androidx.compose.ui.res.stringResource
 import com.deptos.android.R
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
 private val ISO_DATE_PATTERN = Regex("^\\d{4}-\\d{2}-\\d{2}$")
 private val DISPLAY_DATE_FORMATTER = DateTimeFormatter.ofPattern("dd/MM/yyyy")
+private val DISPLAY_DATE_TIME_FORMATTER = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm")
 
 fun formatDisplayDate(raw: String): String {
     val parsed = parseIsoDateValue(raw) ?: return raw
     return parsed.format(DISPLAY_DATE_FORMATTER)
+}
+
+fun formatDisplayDateTime(
+    isoTimestamp: String,
+    zoneId: ZoneId = ZoneId.systemDefault(),
+): String {
+    val trimmed = isoTimestamp.trim()
+    if (trimmed.isEmpty()) return isoTimestamp
+    val zoned = runCatching { OffsetDateTime.parse(trimmed).toInstant().atZone(zoneId) }.getOrNull()
+        ?: runCatching { LocalDateTime.parse(trimmed).atZone(zoneId) }.getOrNull()
+        ?: return isoTimestamp
+    return zoned.format(DISPLAY_DATE_TIME_FORMATTER)
 }
 
 fun parseIsoDateValue(raw: String): LocalDate? {

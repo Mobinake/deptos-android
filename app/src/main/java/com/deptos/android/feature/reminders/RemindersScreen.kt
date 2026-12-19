@@ -43,6 +43,7 @@ import com.deptos.android.domain.model.TenantReminder
 import com.deptos.android.domain.model.UnpaidRentReminder
 import com.deptos.android.ui.LocalAppSnackbar
 import com.deptos.android.ui.formatDisplayDate
+import com.deptos.android.ui.formatDisplayDateTime
 import com.deptos.android.ui.messageText
 import kotlin.math.abs
 import kotlinx.coroutines.launch
@@ -134,7 +135,7 @@ fun RemindersScreen(
         }
         state.generatedAt?.takeIf { it.isNotBlank() }?.let { generatedAt ->
             Text(
-                text = stringResource(R.string.reminders_generated_at, generatedAt),
+                text = stringResource(R.string.reminders_generated_at, formatDisplayDateTime(generatedAt)),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -323,7 +324,7 @@ private fun RentLine(rent: UnpaidRentReminder) {
         text = stringResource(
             R.string.reminders_rent_line,
             periodLabel(rent.periodStart),
-            rent.dueDate,
+            formatDisplayDate(rent.dueDate),
             rent.daysOverdue,
             money(rent.amount),
             statusLabel,
