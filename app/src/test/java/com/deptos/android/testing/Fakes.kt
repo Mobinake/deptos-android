@@ -853,6 +853,7 @@ class FakeLeaseRepository(initial: List<Lease> = emptyList()) : LeaseRepository 
 
     val deleteCheckCalls = mutableListOf<Int>()
     var deleteCheckResult: Result<DeleteCheck>? = null
+    var duplicateWarningResult: DuplicateWarning? = null
 
     override suspend fun deleteCheck(serverId: Int): Result<DeleteCheck> {
         deleteCheckCalls += serverId
@@ -860,6 +861,9 @@ class FakeLeaseRepository(initial: List<Lease> = emptyList()) : LeaseRepository 
             DeleteCheck(resource = "lease", id = serverId, name = "", blocked = false),
         )
     }
+
+    override suspend fun duplicateWarning(localId: String?, draft: LeaseDraft): DuplicateWarning? =
+        duplicateWarningResult
 }
 
 fun sampleTenant(

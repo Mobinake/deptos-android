@@ -7,6 +7,7 @@ import com.deptos.android.core.network.ApiFailure
 import com.deptos.android.core.session.AuthGateway
 import com.deptos.android.core.session.SessionState
 import com.deptos.android.domain.model.DeleteCheck
+import com.deptos.android.domain.model.DuplicateWarning
 import com.deptos.android.domain.model.Lease
 import com.deptos.android.domain.model.Permissions
 import com.deptos.android.domain.repository.LeaseRepository
@@ -70,6 +71,7 @@ data class LeasesUiState(
     val deleteCheckError: ApiFailure? = null,
     val deleteCheckLocalId: String? = null,
     val deleteCheckVisible: Boolean = false,
+    val duplicateWarning: DuplicateWarning? = null,
 ) {
     val activeOnly: Boolean get() = activeFilter == LeaseStatusFilter.ACTIVE
 
@@ -158,6 +160,7 @@ class LeasesViewModel @Inject constructor(
                 nameError = false,
                 termsError = false,
                 error = null,
+                duplicateWarning = null,
             )
         }
     }
@@ -201,6 +204,7 @@ class LeasesViewModel @Inject constructor(
                 nameError = false,
                 termsError = false,
                 error = null,
+                duplicateWarning = null,
             )
         }
     }
@@ -219,6 +223,7 @@ class LeasesViewModel @Inject constructor(
                 nameError = false,
                 termsError = false,
                 error = null,
+                duplicateWarning = null,
             )
         }
     }
@@ -228,7 +233,13 @@ class LeasesViewModel @Inject constructor(
         if (current.saving || current.deleting) return
         savedStateHandle[FORM_KEY] = json.encodeToString(form)
         _uiState.update {
-            it.copy(form = form, nameError = false, termsError = false, error = null)
+            it.copy(
+                form = form,
+                nameError = false,
+                termsError = false,
+                error = null,
+                duplicateWarning = null,
+            )
         }
     }
 
@@ -246,6 +257,13 @@ class LeasesViewModel @Inject constructor(
         _uiState.update { it.copy(saving = true, error = null) }
         viewModelScope.launch {
             val draft = current.form.toDraft()
+            if (current.duplicateWarning == null) {
+                val warning = repository.duplicateWarning(current.editingLocalId, draft)
+                if (warning != null) {
+                    _uiState.update { it.copy(saving = false, duplicateWarning = warning) }
+                    return@launch
+                }
+            }
             val result = if (current.editingLocalId == null) {
                 repository.create(draft)
             } else {
@@ -270,6 +288,7 @@ class LeasesViewModel @Inject constructor(
                             nameError = false,
                             termsError = false,
                             error = null,
+                            duplicateWarning = null,
                         )
                     }
                 }

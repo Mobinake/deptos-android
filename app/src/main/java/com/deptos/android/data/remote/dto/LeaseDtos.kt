@@ -14,6 +14,7 @@ data class LeaseDto(
     @SerialName("auto_renew") val autoRenew: Boolean = false,
     @SerialName("created_at") val createdAt: String = "",
     @SerialName("updated_at") val updatedAt: String = "",
+    @SerialName("duplicate_warning") val duplicateWarning: DuplicateWarningDto? = null,
 )
 
 @Serializable

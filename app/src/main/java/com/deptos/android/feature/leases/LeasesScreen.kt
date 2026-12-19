@@ -59,6 +59,8 @@ import com.deptos.android.domain.model.LeaseTimeRange
 import com.deptos.android.domain.model.SyncStatus
 import com.deptos.android.ui.CollapsibleSection
 import com.deptos.android.ui.DeleteCheckDialog
+import com.deptos.android.ui.DuplicateResourceKind
+import com.deptos.android.ui.DuplicateWarningBanner
 import com.deptos.android.ui.FormErrorScroller
 import com.deptos.android.ui.LabeledCheckboxRow
 import com.deptos.android.ui.LocalAppSnackbar
@@ -483,6 +485,12 @@ private fun LeaseFormScreen(
                 fontWeight = FontWeight.SemiBold,
             )
         }
+        state.duplicateWarning?.let { warning ->
+            DuplicateWarningBanner(
+                warning = warning,
+                resourceKind = DuplicateResourceKind.LEASE,
+            )
+        }
         CollapsibleSection(
             title = stringResource(R.string.lease_section_general),
             expanded = sectionExpanded(LeaseFormSection.GENERAL),
@@ -601,7 +609,11 @@ private fun LeaseFormScreen(
             ) {
                 Text(
                     stringResource(
-                        if (state.saving) R.string.lease_saving else R.string.lease_save,
+                        when {
+                            state.saving -> R.string.lease_saving
+                            state.duplicateWarning != null -> R.string.duplicate_warning_save_anyway
+                            else -> R.string.lease_save
+                        },
                     ),
                 )
             }

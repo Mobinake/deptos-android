@@ -811,6 +811,7 @@
     <string name="duplicate_warning_title">Possível duplicata</string>
     <string name="duplicate_warning_save_anyway">Salvar mesmo assim</string>
     <string name="duplicate_warning_property_name">Já existe um imóvel com o mesmo nome: %1$s.</string>
+    <string name="duplicate_warning_lease_name">Já existe um plano de contrato com o mesmo nome: %1$s.</string>
     <string name="duplicate_warning_tenant_name">Já existe um inquilino ativo com o mesmo nome: %1$s.</string>
     <string name="duplicate_warning_tenant_tax_id">Já existe um inquilino ativo com o mesmo documento: %1$s.</string>
     <string name="duplicate_warning_tenant_name_and_tax_id">Já existe um inquilino ativo com o mesmo nome ou documento: %1$s.</string>

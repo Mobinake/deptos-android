@@ -540,6 +540,39 @@ class LeaseRepositoryTest {
         assertEquals("GET", request.method)
         assertEquals("/api/v1/leases/7/delete-check", request.target)
     }
+
+    @Test
+    fun `duplicateWarning detecta nombre repetido y create lo propaga`() = runBlocking {
+        val first = repository.create(
+            LeaseDraft(name = "Mensual 12", numberOfTerms = 12, timeRange = LeaseTimeRange.MONTHS),
+        ).getOrThrow()
+        assertNull(first.duplicateWarning)
+
+        val second = repository.create(
+            LeaseDraft(name = " mensual 12 ", numberOfTerms = 6, timeRange = LeaseTimeRange.MONTHS),
+        ).getOrThrow()
+
+        val warning = second.duplicateWarning
+        assertNotNull(warning)
+        assertEquals(listOf("name"), warning?.fields)
+        assertEquals(first.name, warning?.matches?.single()?.name)
+        assertEquals("", warning?.message)
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun `duplicateWarning al editar excluye el propio plan`() = runBlocking {
+        val created = repository.create(
+            LeaseDraft(name = "Mensual 12", numberOfTerms = 12, timeRange = LeaseTimeRange.MONTHS),
+        ).getOrThrow()
+
+        val updated = repository.update(
+            created.localId,
+            LeaseDraft(name = "Mensual 12", numberOfTerms = 24, timeRange = LeaseTimeRange.MONTHS),
+        ).getOrThrow()
+
+        assertNull(updated.duplicateWarning)
+    }
 }
 
 private class FailingLeaseSyncOpDao(
