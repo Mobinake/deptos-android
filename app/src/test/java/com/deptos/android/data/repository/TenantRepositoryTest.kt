@@ -486,6 +486,7 @@ class TenantRepositoryTest {
         assertEquals(1, repository.observeTenants("", TenantStatus.TERMINATED).first().size)
         val active = repository.observeTenants("", TenantStatus.ACTIVE).first().single()
         assertEquals(active.localId, repository.observeTenant(active.localId).first()?.localId)
+        assertEquals(listOf(5), active.properties.map { it.propertyId })
     }
 
     @Test

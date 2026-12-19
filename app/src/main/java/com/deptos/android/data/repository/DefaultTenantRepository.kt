@@ -70,7 +70,7 @@ class DefaultTenantRepository @Inject constructor(
     private val onlineMutex = Mutex()
 
     override fun observeTenants(query: String, status: TenantStatus?): Flow<List<Tenant>> =
-        dao.observeFiltered(query.trim(), status?.wire).map { rows -> rows.map { it.toDomainBasic() } }
+        dao.observeFiltered(query.trim(), status?.wire).map { rows -> rows.map { it.toDomain() } }
 
     override fun observeTenant(localId: String): Flow<Tenant?> =
         dao.observeFull(localId).map { it?.toDomain() }
