@@ -1,10 +1,12 @@
 package com.deptos.android.data.remote
 
 import com.deptos.android.data.remote.dto.DeleteCheckDto
+import com.deptos.android.data.remote.dto.LeaseDto
 import com.deptos.android.data.remote.dto.PropertyDto
 import com.deptos.android.data.remote.dto.TenantDto
 import com.deptos.android.testing.deleteCheckJson
 import com.deptos.android.testing.duplicateWarningJson
+import com.deptos.android.testing.leaseJson
 import com.deptos.android.testing.propertyJson
 import com.deptos.android.testing.testJson
 import org.junit.Assert.assertEquals
@@ -80,5 +82,26 @@ class SafetyDtosTest {
         assertEquals(listOf("tax_id"), parsed?.fields)
         assertEquals("800123", parsed?.matches?.single()?.taxId)
         assertTrue(parsed?.message.orEmpty().contains("documento"))
+    }
+
+    @Test
+    fun `lease out incluye duplicate warning opcional`() {
+        val warning = duplicateWarningJson(
+            fieldsJson = "[\"name\"]",
+            matchesJson = "[{\"id\":4,\"name\":\"Mensual 12\"}]",
+            message = "Ya existe un plan de contrato con el mismo nombre: Mensual 12.",
+        )
+        val withWarning = "{\"id\":15,\"name\":\"Mensual 12\",\"number_of_terms\":12," +
+            "\"time_range\":\"months\",\"duplicate_warning\":$warning}"
+        val dto = testJson.decodeFromString<LeaseDto>(withWarning)
+
+        val parsed = dto.duplicateWarning
+        assertEquals(listOf("name"), parsed?.fields)
+        assertEquals(4, parsed?.matches?.single()?.id)
+        assertEquals("Mensual 12", parsed?.matches?.single()?.name)
+        assertEquals("Ya existe un plan de contrato con el mismo nombre: Mensual 12.", parsed?.message)
+
+        val withoutWarning = testJson.decodeFromString<LeaseDto>(leaseJson(id = 16))
+        assertNull(withoutWarning.duplicateWarning)
     }
 }

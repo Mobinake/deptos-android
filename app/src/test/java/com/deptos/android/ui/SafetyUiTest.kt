@@ -68,4 +68,27 @@ class SafetyUiTest {
         language = AppLanguage.PORTUGUESE
         composeRule.onNodeWithText("Já existe um inquilino ativo com o mesmo documento: Ana Pérez.").assertIsDisplayed()
     }
+
+    @Test
+    fun `DuplicateWarningBanner localiza plan de contrato en espanol y portugues`() {
+        var language by mutableStateOf(AppLanguage.SPANISH)
+        val warning = DuplicateWarning(
+            fields = listOf("name"),
+            matches = listOf(DuplicateMatch(id = 3, name = "Mensual 12")),
+        )
+
+        composeRule.setContent {
+            LocalizedContent(language) {
+                DuplicateWarningBanner(
+                    warning = warning,
+                    resourceKind = DuplicateResourceKind.LEASE,
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Ya existe un plan de contrato con el mismo nombre: Mensual 12.").assertIsDisplayed()
+
+        language = AppLanguage.PORTUGUESE
+        composeRule.onNodeWithText("Já existe um plano de contrato com o mesmo nome: Mensual 12.").assertIsDisplayed()
+    }
 }

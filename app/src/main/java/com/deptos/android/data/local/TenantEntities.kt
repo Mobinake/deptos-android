@@ -134,6 +134,7 @@ data class TenantWithChildren(
 
 @Dao
 interface TenantDao {
+    @Transaction
     @Query(
         """
         SELECT * FROM tenants
@@ -146,7 +147,7 @@ interface TenantDao {
         ORDER BY name COLLATE NOCASE ASC
         """,
     )
-    fun observeFiltered(query: String, status: String?): Flow<List<TenantEntity>>
+    fun observeFiltered(query: String, status: String?): Flow<List<TenantWithChildren>>
 
     @Transaction
     @Query("SELECT * FROM tenants WHERE local_id = :localId")

@@ -12,9 +12,27 @@ import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.launch
+
+internal fun bindSessionSync(
+    scope: CoroutineScope,
+    stateFlow: Flow<SessionState>,
+    bootstrap: suspend () -> Unit = {},
+    onLoggedInTransition: () -> Unit,
+): Job = scope.launch {
+    bootstrap()
+    stateFlow
+        .distinctUntilChangedBy { it is SessionState.LoggedIn }
+        .collect { state ->
+            if (state is SessionState.LoggedIn) {
+                onLoggedInTransition()
+            }
+        }
+}
 
 @HiltAndroidApp
 class DeptosApp : Application(), Configuration.Provider {
@@ -35,22 +53,14 @@ class DeptosApp : Application(), Configuration.Provider {
     override fun onCreate() {
         super.onCreate()
         NotificationGate.ensureChannel(this)
-        appScope.launch {
-            auth.bootstrap()
-            val state = auth.state.first { it !is SessionState.Loading }
-            if (state is SessionState.LoggedIn) {
-                syncScheduler.requestSync()
-                syncScheduler.requestPeriodicSync()
-                notificationScheduler.schedulePeriodic()
-            }
-        }
-        appScope.launch {
-            auth.state.collect { state ->
-                if (state is SessionState.LoggedIn) {
-                    syncScheduler.requestPeriodicSync()
-                    notificationScheduler.schedulePeriodic()
-                }
-            }
+        bindSessionSync(
+            scope = appScope,
+            stateFlow = auth.state,
+            bootstrap = { auth.bootstrap() },
+        ) {
+            syncScheduler.requestSync()
+            syncScheduler.requestPeriodicSync()
+            notificationScheduler.schedulePeriodic()
         }
     }
 
