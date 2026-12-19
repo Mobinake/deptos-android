@@ -1060,7 +1060,7 @@ class TenantsViewModel @Inject constructor(
             form.capital.trim().toBigDecimalOrNull()?.let { it >= BigDecimal.ZERO } == true
         val depositOk = form.expectedSecurityDeposit.isBlank() ||
             form.expectedSecurityDeposit.trim().toBigDecimalOrNull()?.let { it >= BigDecimal.ZERO } == true
-        val contactsOk = form.contacts.none { it.name.isBlank() }
+        val contactsOk = form.contacts.none { it.hasNameError() }
         val propertiesOk = form.properties.isNotEmpty() && form.properties.all { property ->
             val id = property.propertyId.trim().toIntOrNull()
             id != null && id > 0

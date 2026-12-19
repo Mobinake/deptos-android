@@ -903,6 +903,42 @@ class TenantsViewModelTest {
     }
 
     @Test
+    fun submit_allowsEmptyPrefilledPrimaryContactRow() = runTest {
+        val repository = FakeTenantRepository()
+        val viewModel = viewModel(repository)
+
+        viewModel.openCreateForm()
+        viewModel.onFormChange(validForm().copy(contacts = listOf(TenantContactForm())))
+        viewModel.submit()
+
+        assertEquals(1, repository.created.size)
+        assertTrue(repository.created.first().contacts.isEmpty())
+        assertFalse(viewModel.uiState.value.contactsError)
+        assertTrue(viewModel.uiState.value.saved)
+    }
+
+    @Test
+    fun submit_rejectsContactRowWithDetailsButBlankName() = runTest {
+        val repository = FakeTenantRepository()
+        val viewModel = viewModel(repository)
+
+        viewModel.openCreateForm()
+        viewModel.onFormChange(
+            validForm().copy(
+                contacts = listOf(
+                    TenantContactForm(),
+                    TenantContactForm(name = "   ", email = "contacto@example.com"),
+                ),
+            ),
+        )
+        viewModel.submit()
+
+        assertTrue(repository.created.isEmpty())
+        assertTrue(viewModel.uiState.value.contactsError)
+        assertEquals(setOf(1), viewModel.uiState.value.form.contactNameErrorIndices())
+    }
+
+    @Test
     fun onBuildingFilterChange_filtersTenantsByAssignedPropertyBuildingAndClearResets() {
         val buildingA = sampleProperty(
             localId = "b-1",
