@@ -12,7 +12,6 @@ from app.models.document import Document
 from app.models.realm import Realm
 from app.models.rent import Rent
 from app.models.tenant import Tenant, TenantContact
-from app.schemas.decimals import decimal_to_string
 from app.schemas.reminder import (
     ContractReminderOut,
     DocumentReminderOut,
@@ -64,6 +63,18 @@ def _pick_phone(contacts: list[TenantContact]) -> str | None:
     return None
 
 
+def _format_amount(value: Decimal | str | None) -> str:
+    if value is None:
+        return "0"
+    amount = quantize(value if isinstance(value, Decimal) else Decimal(str(value)))
+    sign = "-" if amount < ZERO else ""
+    int_str, frac_str = f"{abs(amount):.2f}".split(".")
+    grouped = f"{int(int_str):,}".replace(",", ".")
+    if frac_str == "00":
+        return f"{sign}{grouped}"
+    return f"{sign}{grouped},{frac_str}"
+
+
 def _build_message(
     realm: Realm,
     tenant: Tenant,
@@ -74,8 +85,8 @@ def _build_message(
     symbol = realm.currency_symbol
     lines = [f"Hola {tenant.name}, te contactamos de {realm.name} por estos pendientes:"]
     for item in unpaid_rents:
-        period = item.period_start.strftime("%Y-%m")
-        amount = decimal_to_string(item.amount) or "0.00"
+        period = item.period_start.strftime("%m/%Y")
+        amount = _format_amount(item.amount)
         lines.append(
             f"- Alquiler {period}: vencido hace {item.days_overdue} día(s), "
             f"saldo {symbol} {amount}"

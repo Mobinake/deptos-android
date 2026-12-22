@@ -7,10 +7,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -21,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -170,11 +173,19 @@ fun SignupContent(
             enabled = state.signupOpen && !state.submitting,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text(
-                stringResource(
-                    if (state.submitting) R.string.signup_in_progress else R.string.signup_submit,
-                ),
-            )
+            if (state.submitting) {
+                val loadingDescription = stringResource(R.string.loading_content_description)
+                CircularProgressIndicator(
+                    modifier = Modifier
+                        .padding(end = 12.dp)
+                        .size(18.dp)
+                        .semantics { contentDescription = loadingDescription },
+                    strokeWidth = 2.dp,
+                )
+                Text(stringResource(R.string.signup_in_progress))
+            } else {
+                Text(stringResource(R.string.signup_submit))
+            }
         }
         TextButton(onClick = onBack) {
             Text(stringResource(R.string.signup_back))

@@ -7,12 +7,17 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -33,6 +38,7 @@ import com.deptos.android.R
 import com.deptos.android.domain.model.EmailKind
 import com.deptos.android.domain.model.EmailLog
 import com.deptos.android.domain.model.EmailStatus
+import com.deptos.android.ui.EmptyStateCard
 import com.deptos.android.ui.messageText
 
 @Composable
@@ -54,21 +60,31 @@ fun EmailsScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(
-            text = if (titleTenant != null) {
-                stringResource(R.string.emails_title_tenant, titleTenant)
-            } else {
-                stringResource(R.string.emails_title)
-            },
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.SemiBold,
-        )
-        OutlinedButton(
-            onClick = viewModel::refresh,
-            enabled = !state.refreshing,
+        Row(
             modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(stringResource(R.string.documents_refresh))
+            if (titleTenant != null) {
+                Text(
+                    text = stringResource(R.string.emails_title_tenant, titleTenant),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                Column(modifier = Modifier.weight(1f)) {}
+            }
+            IconButton(
+                onClick = viewModel::refresh,
+                enabled = !state.refreshing,
+                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Refresh,
+                    contentDescription = stringResource(R.string.documents_refresh),
+                )
+            }
         }
         state.error?.let { error ->
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -93,9 +109,9 @@ fun EmailsScreen(
             )
         }
         if (state.emails.isEmpty() && !state.loading) {
-            Text(
-                text = stringResource(R.string.emails_empty),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            EmptyStateCard(
+                title = stringResource(R.string.emails_empty_title),
+                description = stringResource(R.string.emails_empty),
             )
         } else {
             LazyColumn(
@@ -113,7 +129,10 @@ fun EmailsScreen(
 
 @Composable
 private fun EmailCard(log: EmailLog) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
         Column(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),

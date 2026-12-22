@@ -5,14 +5,21 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -37,6 +44,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.deptos.android.R
 import com.deptos.android.domain.model.PaymentMethod
+import com.deptos.android.ui.EmptyStateCard
 import com.deptos.android.ui.LocalAppSnackbar
 import com.deptos.android.ui.messageText
 
@@ -67,17 +75,21 @@ fun PaymentMethodsScreen(viewModel: PaymentMethodsViewModel = hiltViewModel()) {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(
-            text = stringResource(R.string.payment_methods_title),
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.SemiBold,
-        )
-        OutlinedButton(
-            onClick = viewModel::refresh,
-            enabled = !state.refreshing,
+        Row(
             modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(stringResource(R.string.payment_methods_refresh))
+            IconButton(
+                onClick = viewModel::refresh,
+                enabled = !state.refreshing,
+                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Refresh,
+                    contentDescription = stringResource(R.string.payment_methods_refresh),
+                )
+            }
         }
         state.error?.let { error ->
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -94,7 +106,10 @@ fun PaymentMethodsScreen(viewModel: PaymentMethodsViewModel = hiltViewModel()) {
             }
         }
         if (state.canManage) {
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            ) {
                 Column(
                     modifier = Modifier.padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -139,9 +154,10 @@ fun PaymentMethodsScreen(viewModel: PaymentMethodsViewModel = hiltViewModel()) {
                     .semantics { contentDescription = loadingDescription },
             )
         } else if (state.methods.isEmpty()) {
-            Text(
-                text = stringResource(R.string.payment_methods_empty),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            EmptyStateCard(
+                title = stringResource(R.string.payment_methods_empty_title),
+                description = stringResource(R.string.payment_methods_empty),
+                iconRes = R.drawable.ic_payments,
             )
         } else {
             state.methods.forEach { method ->
@@ -164,7 +180,10 @@ internal fun PaymentMethodCard(
     onDelete: () -> Unit,
 ) {
     var confirmDelete by rememberSaveable(method.id) { mutableStateOf(false) }
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
         Column(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -195,7 +214,9 @@ internal fun PaymentMethodCard(
                 OutlinedButton(
                     onClick = onToggle,
                     enabled = enabled,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp),
                 ) {
                     Text(
                         stringResource(
@@ -206,6 +227,7 @@ internal fun PaymentMethodCard(
                 TextButton(
                     onClick = { confirmDelete = true },
                     enabled = enabled,
+                    modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text(
                         text = stringResource(R.string.payment_methods_delete),

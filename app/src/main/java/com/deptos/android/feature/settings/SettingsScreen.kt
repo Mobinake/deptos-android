@@ -14,6 +14,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -31,7 +32,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -110,13 +110,11 @@ fun SettingsContent(
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text(
-            text = stringResource(R.string.settings_title),
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.SemiBold,
+        val cardColors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         )
 
-        Card {
+        Card(modifier = Modifier.fillMaxWidth(), colors = cardColors) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(text = stringResource(R.string.settings_profile), style = MaterialTheme.typography.titleSmall)
                 Text(text = state.user?.fullName.orEmpty(), style = MaterialTheme.typography.bodyLarge)
@@ -135,7 +133,7 @@ fun SettingsContent(
             }
         }
 
-        Card {
+        Card(modifier = Modifier.fillMaxWidth(), colors = cardColors) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(text = stringResource(R.string.settings_language), style = MaterialTheme.typography.titleSmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -159,7 +157,7 @@ fun SettingsContent(
             }
         }
 
-        Card {
+        Card(modifier = Modifier.fillMaxWidth(), colors = cardColors) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     text = stringResource(R.string.settings_organization),
@@ -228,7 +226,7 @@ fun SettingsContent(
         }
 
         if (state.canManageRealm) {
-            Card {
+            Card(modifier = Modifier.fillMaxWidth(), colors = cardColors) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = stringResource(R.string.settings_smtp_title),
@@ -274,7 +272,7 @@ fun SettingsContent(
         }
 
         if (state.canViewDocuments) {
-            Card {
+            Card(modifier = Modifier.fillMaxWidth(), colors = cardColors) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = stringResource(R.string.settings_documents_title),
@@ -295,7 +293,7 @@ fun SettingsContent(
             }
         }
 
-        Card {
+        Card(modifier = Modifier.fillMaxWidth(), colors = cardColors) {
             val focusManager = LocalFocusManager.current
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(text = stringResource(R.string.settings_password), style = MaterialTheme.typography.titleSmall)
@@ -374,7 +372,7 @@ fun SettingsContent(
         }
 
         if (state.serverUrlEditable) {
-            Card {
+            Card(modifier = Modifier.fillMaxWidth(), colors = cardColors) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(text = stringResource(R.string.settings_server), style = MaterialTheme.typography.titleSmall)
                     OutlinedTextField(
@@ -413,7 +411,7 @@ fun SettingsContent(
             }
         }
 
-        Card {
+        Card(modifier = Modifier.fillMaxWidth(), colors = cardColors) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(text = stringResource(R.string.settings_help_title), style = MaterialTheme.typography.titleSmall)
                 Text(

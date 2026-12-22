@@ -4,16 +4,27 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.List
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.outlined.Build
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Person
@@ -33,8 +44,10 @@ import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -42,15 +55,16 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -109,57 +123,67 @@ fun MainShell(user: UserAccount) {
     val initialSection = remember(user) { startSection(user) }
     val coreSections = remember(user) { CORE_SECTIONS.filter { it.isVisibleFor(user) } }
     val currentEntry by navController.currentBackStackEntryAsState()
-    val selected = currentEntry.currentSection()
+    val backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+    val routeMeta = resolveRouteMeta(currentEntry, initialSection = initialSection)
+    val showBackArrow = shouldShowBackArrow(
+        routeMeta = routeMeta,
+        hasPreviousEntry = currentEntry != null && navController.previousBackStackEntry != null,
+    )
+    val selected = routeMeta.drawerSection
     val onHelp = currentEntry?.destination?.hasRoute<HelpRoute>() == true
-    val onReminders = currentEntry?.destination?.hasRoute<RemindersRoute>() == true
-    val titleRes = when {
-        onHelp -> R.string.nav_help
-        onReminders -> R.string.reminders_title
-        else -> selected.labelRes
-    }
     val inSearch = currentEntry?.destination?.hasRoute<SearchRoute>() == true
 
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
             ModalDrawerSheet {
-                Text(
-                    text = user.fullName.ifBlank { user.email },
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(24.dp),
-                )
-                sections.forEachIndexed { index, section ->
-                    val previous = sections.getOrNull(index - 1)
-                    if (previous != null && !previous.isAdministration && section.isAdministration) {
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(bottom = 16.dp),
+                ) {
+                    DrawerHeader(user = user)
+                    HorizontalDivider(modifier = Modifier.padding(bottom = 8.dp))
+                    sections.forEachIndexed { index, section ->
+                        val previous = sections.getOrNull(index - 1)
+                        if (previous != null && !previous.isAdministration && section.isAdministration) {
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                        }
+                        NavigationDrawerItem(
+                            label = { Text(stringResource(section.labelRes)) },
+                            icon = { section.NavIcon() },
+                            selected = !onHelp && section == selected,
+                            onClick = {
+                                scope.launch { drawerState.close() }
+                                navController.navigate(section.route()) {
+                                    popUpTo(navController.graph.startDestinationId) {
+                                        inclusive = false
+                                    }
+                                    launchSingleTop = true
+                                }
+                            },
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                        )
                     }
                     NavigationDrawerItem(
-                        label = { Text(stringResource(section.labelRes)) },
-                        icon = { Icon(section.icon(), contentDescription = null) },
-                        selected = !onHelp && section == selected,
+                        label = { Text(stringResource(R.string.nav_help)) },
+                        icon = {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_help),
+                                contentDescription = null,
+                            )
+                        },
+                        selected = onHelp,
                         onClick = {
                             scope.launch { drawerState.close() }
-                            navController.navigate(section.route()) {
-                                popUpTo(navController.graph.startDestinationId) {
-                                    inclusive = false
-                                }
+                            navController.navigate(HelpRoute) {
                                 launchSingleTop = true
                             }
                         },
                         modifier = Modifier.padding(horizontal = 12.dp),
                     )
                 }
-                NavigationDrawerItem(
-                    label = { Text(stringResource(R.string.nav_help)) },
-                    selected = onHelp,
-                    onClick = {
-                        scope.launch { drawerState.close() }
-                        navController.navigate(HelpRoute) {
-                            launchSingleTop = true
-                        }
-                    },
-                    modifier = Modifier.padding(horizontal = 12.dp),
-                )
             }
         },
     ) {
@@ -167,27 +191,55 @@ fun MainShell(user: UserAccount) {
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
                 TopAppBar(
-                    title = { Text(stringResource(titleRes)) },
+                    title = {
+                        Text(
+                            text = stringResource(routeMeta.titleRes),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    ),
                     navigationIcon = {
-                        IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                            Icon(
-                                Icons.Filled.Menu,
-                                contentDescription = stringResource(R.string.nav_open_menu),
-                            )
+                        if (showBackArrow) {
+                            IconButton(
+                                onClick = {
+                                    if (backDispatcher != null) {
+                                        backDispatcher.onBackPressed()
+                                    } else {
+                                        navController.popBackStack()
+                                    }
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = stringResource(R.string.nav_back),
+                                )
+                            }
+                        } else {
+                            IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                                Icon(
+                                    imageVector = Icons.Filled.Menu,
+                                    contentDescription = stringResource(R.string.nav_open_menu),
+                                )
+                            }
                         }
                     },
                     actions = {
-                        val helpLabel = stringResource(R.string.nav_help)
-                        IconButton(
-                            onClick = {
-                                navController.navigate(HelpRoute) { launchSingleTop = true }
-                            },
-                        ) {
-                            Text(
-                                text = "?",
-                                style = MaterialTheme.typography.titleLarge,
-                                modifier = Modifier.semantics { contentDescription = helpLabel },
-                            )
+                        if (!onHelp) {
+                            val helpLabel = stringResource(R.string.nav_help)
+                            IconButton(
+                                onClick = {
+                                    navController.navigate(HelpRoute) { launchSingleTop = true }
+                                },
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_help),
+                                    contentDescription = helpLabel,
+                                )
+                            }
                         }
                         if (user.hasPermission(Permissions.REALM_VIEW) && !inSearch) {
                             IconButton(
@@ -205,7 +257,7 @@ fun MainShell(user: UserAccount) {
                 )
             },
             bottomBar = {
-                if (selected in CORE_SECTIONS) {
+                if (routeMeta.showBottomBar) {
                     NavigationBar {
                         coreSections.forEach { section ->
                             NavigationBarItem(
@@ -219,7 +271,7 @@ fun MainShell(user: UserAccount) {
                                         restoreState = true
                                     }
                                 },
-                                icon = { Icon(section.icon(), contentDescription = null) },
+                                icon = { section.NavIcon() },
                                 label = { Text(stringResource(section.labelRes)) },
                             )
                         }
@@ -232,6 +284,10 @@ fun MainShell(user: UserAccount) {
                 navController = navController,
                 startDestination = initialSection.route(),
                 modifier = Modifier.padding(innerPadding),
+                enterTransition = { fadeIn(animationSpec = tween(180)) },
+                exitTransition = { fadeOut(animationSpec = tween(150)) },
+                popEnterTransition = { fadeIn(animationSpec = tween(180)) },
+                popExitTransition = { fadeOut(animationSpec = tween(150)) },
             ) {
                 composable<PropertiesRoute> {
                     if (user.hasPermission(Permissions.PROPERTY_VIEW)) {
@@ -341,8 +397,8 @@ fun MainShell(user: UserAccount) {
                                     } else {
                                         SettingsRoute
                                     }
-                                    HelpStep.LEASE_TEMPLATE -> LeasesRoute
-                                    HelpStep.PROPERTY -> PropertiesRoute
+                                    HelpStep.LEASE_TEMPLATE -> LeasesRoute()
+                                    HelpStep.PROPERTY -> PropertiesRoute()
                                     HelpStep.TENANT -> TenantsRoute()
                                     HelpStep.RENTS -> RentsRoute()
                                 }
@@ -499,6 +555,13 @@ fun MainShell(user: UserAccount) {
     }
 }
 
+internal data class RouteMeta(
+    @param:StringRes val titleRes: Int,
+    val isSubRoute: Boolean,
+    val showBottomBar: Boolean,
+    val drawerSection: NavSection,
+)
+
 private val CORE_SECTIONS = listOf(
     NavSection.DASHBOARD,
     NavSection.RENTS,
@@ -506,37 +569,213 @@ private val CORE_SECTIONS = listOf(
     NavSection.PROPERTIES,
 )
 
-private fun NavSection.icon(): ImageVector = when (this) {
-    NavSection.PROPERTIES -> Icons.Outlined.Home
-    NavSection.LEASES -> Icons.AutoMirrored.Outlined.List
-    NavSection.TENANTS -> Icons.Outlined.Person
-    NavSection.RENTS -> Icons.Outlined.CheckCircle
-    NavSection.DASHBOARD -> Icons.Outlined.DateRange
-    NavSection.SEARCH -> Icons.Outlined.Search
-    NavSection.ORGANIZATION -> Icons.Outlined.Build
-    NavSection.ACCESS -> Icons.Outlined.Lock
-    NavSection.SETTINGS -> Icons.Outlined.Settings
+@Composable
+private fun DrawerHeader(user: UserAccount) {
+    val displayName = user.fullName.ifBlank { user.email }
+    val roleLabel = stringResource(
+        if (user.isOwner) R.string.members_owner else R.string.members_collaborator,
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 20.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.size(48.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_building),
+                    contentDescription = null,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = displayName,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (user.fullName.isNotBlank()) {
+                Text(
+                    text = user.email,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Surface(
+                shape = MaterialTheme.shapes.extraSmall,
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            ) {
+                Text(
+                    text = roleLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                )
+            }
+        }
+    }
 }
 
-private fun NavBackStackEntry?.currentSection(): NavSection {
-    val entry = this ?: return NavSection.PROPERTIES
+@Composable
+private fun NavSection.NavIcon() {
+    when (this) {
+        NavSection.DASHBOARD -> Icon(painterResource(R.drawable.ic_dashboard), contentDescription = null)
+        NavSection.RENTS -> Icon(painterResource(R.drawable.ic_payments), contentDescription = null)
+        NavSection.LEASES -> Icon(painterResource(R.drawable.ic_contract), contentDescription = null)
+        NavSection.ORGANIZATION -> Icon(painterResource(R.drawable.ic_building), contentDescription = null)
+        NavSection.PROPERTIES -> Icon(Icons.Outlined.Home, contentDescription = null)
+        NavSection.TENANTS -> Icon(Icons.Outlined.Person, contentDescription = null)
+        NavSection.SEARCH -> Icon(Icons.Outlined.Search, contentDescription = null)
+        NavSection.ACCESS -> Icon(Icons.Outlined.Lock, contentDescription = null)
+        NavSection.SETTINGS -> Icon(Icons.Outlined.Settings, contentDescription = null)
+    }
+}
+
+internal fun shouldShowBackArrow(
+    routeMeta: RouteMeta,
+    hasPreviousEntry: Boolean,
+): Boolean = routeMeta.isSubRoute && hasPreviousEntry
+
+internal fun resolveRouteMeta(
+    entry: NavBackStackEntry?,
+    initialSection: NavSection = NavSection.PROPERTIES,
+): RouteMeta = resolveRouteMeta(entry?.destination, initialSection = initialSection)
+
+internal fun resolveRouteMeta(
+    destination: NavDestination?,
+    initialSection: NavSection = NavSection.PROPERTIES,
+): RouteMeta {
+    if (destination == null) {
+        return RouteMeta(
+            titleRes = initialSection.labelRes,
+            isSubRoute = false,
+            showBottomBar = initialSection in CORE_SECTIONS,
+            drawerSection = initialSection,
+        )
+    }
     return when {
-        entry.destination.hasRoute<PropertiesRoute>() -> NavSection.PROPERTIES
-        entry.destination.hasRoute<LeasesRoute>() -> NavSection.LEASES
-        entry.destination.hasRoute<TenantsRoute>() -> NavSection.TENANTS
-        entry.destination.hasRoute<RentsRoute>() -> NavSection.RENTS
-        entry.destination.hasRoute<DashboardRoute>() -> NavSection.DASHBOARD
-        entry.destination.hasRoute<ActivityRoute>() -> NavSection.DASHBOARD
-        entry.destination.hasRoute<SearchRoute>() -> NavSection.SEARCH
-        entry.destination.hasRoute<OrganizationRoute>() -> NavSection.ORGANIZATION
-        entry.destination.hasRoute<AccessRoute>() -> NavSection.ACCESS
-        entry.destination.hasRoute<DocumentsRoute>() -> NavSection.TENANTS
-        entry.destination.hasRoute<TemplatesRoute>() -> NavSection.SETTINGS
-        entry.destination.hasRoute<EmailsRoute>() -> NavSection.SETTINGS
-        entry.destination.hasRoute<RemindersRoute>() -> NavSection.DASHBOARD
-        entry.destination.hasRoute<PaymentMethodsRoute>() -> NavSection.SETTINGS
-        entry.destination.hasRoute<InvoiceSeriesRoute>() -> NavSection.SETTINGS
-        else -> NavSection.SETTINGS
+        destination.hasRoute<DashboardRoute>() -> RouteMeta(
+            titleRes = NavSection.DASHBOARD.labelRes,
+            isSubRoute = false,
+            showBottomBar = true,
+            drawerSection = NavSection.DASHBOARD,
+        )
+        destination.hasRoute<RentsRoute>() -> RouteMeta(
+            titleRes = NavSection.RENTS.labelRes,
+            isSubRoute = false,
+            showBottomBar = true,
+            drawerSection = NavSection.RENTS,
+        )
+        destination.hasRoute<TenantsRoute>() -> RouteMeta(
+            titleRes = NavSection.TENANTS.labelRes,
+            isSubRoute = false,
+            showBottomBar = true,
+            drawerSection = NavSection.TENANTS,
+        )
+        destination.hasRoute<PropertiesRoute>() -> RouteMeta(
+            titleRes = NavSection.PROPERTIES.labelRes,
+            isSubRoute = false,
+            showBottomBar = true,
+            drawerSection = NavSection.PROPERTIES,
+        )
+        destination.hasRoute<LeasesRoute>() -> RouteMeta(
+            titleRes = NavSection.LEASES.labelRes,
+            isSubRoute = false,
+            showBottomBar = false,
+            drawerSection = NavSection.LEASES,
+        )
+        destination.hasRoute<AccessRoute>() -> RouteMeta(
+            titleRes = NavSection.ACCESS.labelRes,
+            isSubRoute = false,
+            showBottomBar = false,
+            drawerSection = NavSection.ACCESS,
+        )
+        destination.hasRoute<SettingsRoute>() -> RouteMeta(
+            titleRes = NavSection.SETTINGS.labelRes,
+            isSubRoute = false,
+            showBottomBar = false,
+            drawerSection = NavSection.SETTINGS,
+        )
+        destination.hasRoute<ActivityRoute>() -> RouteMeta(
+            titleRes = R.string.activity_title,
+            isSubRoute = true,
+            showBottomBar = false,
+            drawerSection = NavSection.DASHBOARD,
+        )
+        destination.hasRoute<SearchRoute>() -> RouteMeta(
+            titleRes = R.string.nav_search,
+            isSubRoute = true,
+            showBottomBar = false,
+            drawerSection = NavSection.SEARCH,
+        )
+        destination.hasRoute<OrganizationRoute>() -> RouteMeta(
+            titleRes = R.string.nav_organization,
+            isSubRoute = true,
+            showBottomBar = false,
+            drawerSection = NavSection.ORGANIZATION,
+        )
+        destination.hasRoute<DocumentsRoute>() -> RouteMeta(
+            titleRes = R.string.documents_title,
+            isSubRoute = true,
+            showBottomBar = false,
+            drawerSection = NavSection.TENANTS,
+        )
+        destination.hasRoute<TemplatesRoute>() -> RouteMeta(
+            titleRes = R.string.templates_title,
+            isSubRoute = true,
+            showBottomBar = false,
+            drawerSection = NavSection.SETTINGS,
+        )
+        destination.hasRoute<EmailsRoute>() -> RouteMeta(
+            titleRes = R.string.emails_title,
+            isSubRoute = true,
+            showBottomBar = false,
+            drawerSection = NavSection.SETTINGS,
+        )
+        destination.hasRoute<RemindersRoute>() -> RouteMeta(
+            titleRes = R.string.reminders_title,
+            isSubRoute = true,
+            showBottomBar = false,
+            drawerSection = NavSection.DASHBOARD,
+        )
+        destination.hasRoute<PaymentMethodsRoute>() -> RouteMeta(
+            titleRes = R.string.payment_methods_title,
+            isSubRoute = true,
+            showBottomBar = false,
+            drawerSection = NavSection.SETTINGS,
+        )
+        destination.hasRoute<InvoiceSeriesRoute>() -> RouteMeta(
+            titleRes = R.string.invoice_series_title,
+            isSubRoute = true,
+            showBottomBar = false,
+            drawerSection = NavSection.SETTINGS,
+        )
+        destination.hasRoute<HelpRoute>() -> RouteMeta(
+            titleRes = R.string.nav_help,
+            isSubRoute = true,
+            showBottomBar = false,
+            drawerSection = NavSection.SETTINGS,
+        )
+        else -> RouteMeta(
+            titleRes = NavSection.SETTINGS.labelRes,
+            isSubRoute = false,
+            showBottomBar = false,
+            drawerSection = NavSection.SETTINGS,
+        )
     }
 }
 

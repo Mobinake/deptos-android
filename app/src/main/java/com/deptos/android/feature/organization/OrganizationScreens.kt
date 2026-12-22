@@ -3,7 +3,6 @@ package com.deptos.android.feature.organization
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -14,7 +13,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -40,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.deptos.android.R
+import com.deptos.android.ui.LabeledCheckboxRow
 import com.deptos.android.ui.messageText
 
 @Composable
@@ -227,14 +226,12 @@ fun OrganizationFormContent(
             }
             if (optionalExpanded) {
                 SectionTitle(stringResource(R.string.section_general))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(
-                        checked = form.isCompany,
-                        onCheckedChange = { onFormChange(form.copy(isCompany = it)) },
-                        enabled = enabled,
-                    )
-                    Text(stringResource(R.string.org_is_company))
-                }
+                LabeledCheckboxRow(
+                    label = stringResource(R.string.org_is_company),
+                    checked = form.isCompany,
+                    enabled = enabled,
+                    onCheckedChange = { onFormChange(form.copy(isCompany = it)) },
+                )
                 Field(
                     value = form.legalName,
                     label = stringResource(R.string.org_legal_name),
@@ -408,14 +405,12 @@ fun OrganizationFormContent(
                 enabled = enabled,
                 onChange = { onFormChange(form.copy(name = it)) },
             )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(
-                    checked = form.isCompany,
-                    onCheckedChange = { onFormChange(form.copy(isCompany = it)) },
-                    enabled = enabled,
-                )
-                Text(stringResource(R.string.org_is_company))
-            }
+            LabeledCheckboxRow(
+                label = stringResource(R.string.org_is_company),
+                checked = form.isCompany,
+                enabled = enabled,
+                onCheckedChange = { onFormChange(form.copy(isCompany = it)) },
+            )
             Field(
                 value = form.legalName,
                 label = stringResource(R.string.org_legal_name),
