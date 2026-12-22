@@ -953,4 +953,25 @@
     <string name="section_document_identity">Identidad en documentos</string>
     <string name="org_logo_url">URL del logo</string>
     <string name="org_document_footer">Pie de documento</string>
+    <string name="filters_button">Filtros</string>
+    <string name="filters_button_count">Filtros (%1$d)</string>
+    <string name="filters_sheet_title">Filtros y orden</string>
+    <string name="filters_apply">Aplicar</string>
+    <string name="filters_sort_label">Ordenar por</string>
+    <string name="filters_kind_label">Tipo</string>
+    <string name="filters_status_label">Estado</string>
+    <string name="filters_building_label">Edificio</string>
+    <string name="filters_floor_label">Piso</string>
+    <string name="search_clear_content_description">Limpiar búsqueda</string>
+    <string name="properties_empty_title">Sin propiedades</string>
+    <string name="tenants_empty_title">Sin inquilinos</string>
+    <string name="leases_empty_title">Sin planes de contrato</string>
+    <string name="leases_search">Buscar por nombre o descripción</string>
+    <string name="tenant_detail_summary_title">Resumen del contrato</string>
+    <string name="tenant_detail_financial_title">Resumen financiero</string>
+    <string name="tenant_detail_quick_actions_title">Acciones rápidas</string>
+    <string name="property_detail_general_title">Información general</string>
+    <string name="property_detail_location_price_title">Ubicación y tarifa</string>
+    <string name="property_detail_contact_title">Contacto y acceso</string>
+    <string name="property_detail_base_price_label">Precio base</string>
 </resources>

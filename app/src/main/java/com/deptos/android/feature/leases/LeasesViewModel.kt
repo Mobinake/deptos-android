@@ -50,6 +50,7 @@ enum class LeaseSortOrder {
 data class LeasesUiState(
     val loading: Boolean = true,
     val leases: List<Lease> = emptyList(),
+    val query: String = "",
     val activeFilter: LeaseStatusFilter = LeaseStatusFilter.ALL,
     val sortOrder: LeaseSortOrder = LeaseSortOrder.NAME_ASC,
     val hasAnyData: Boolean = false,
@@ -75,7 +76,8 @@ data class LeasesUiState(
 ) {
     val activeOnly: Boolean get() = activeFilter == LeaseStatusFilter.ACTIVE
 
-    val hasActiveFilters: Boolean get() = activeFilter != LeaseStatusFilter.ALL
+    val hasActiveFilters: Boolean
+        get() = query.isNotBlank() || activeFilter != LeaseStatusFilter.ALL
 }
 
 @HiltViewModel
@@ -90,6 +92,7 @@ class LeasesViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(
         LeasesUiState(
+            query = savedStateHandle[QUERY_KEY] ?: "",
             activeFilter = savedStateHandle.get<String>(FILTER_KEY)?.let(LeaseStatusFilter::fromName)
                 ?: if (savedStateHandle.get<Boolean>(ACTIVE_KEY) == true) {
                     LeaseStatusFilter.ACTIVE
@@ -112,6 +115,16 @@ class LeasesViewModel @Inject constructor(
         openRouteLease()
     }
 
+    fun onQueryChange(query: String) {
+        savedStateHandle[QUERY_KEY] = query
+        _uiState.update { state ->
+            state.copy(
+                query = query,
+                leases = applyFilterAndSort(latestLeases, state.activeFilter, state.sortOrder, query),
+            )
+        }
+    }
+
     fun onActiveOnlyChange(value: Boolean) {
         onActiveFilterChange(if (value) LeaseStatusFilter.ACTIVE else LeaseStatusFilter.ALL)
     }
@@ -122,7 +135,7 @@ class LeasesViewModel @Inject constructor(
         _uiState.update { state ->
             state.copy(
                 activeFilter = filter,
-                leases = applyFilterAndSort(latestLeases, filter, state.sortOrder),
+                leases = applyFilterAndSort(latestLeases, filter, state.sortOrder, state.query),
             )
         }
     }
@@ -132,13 +145,22 @@ class LeasesViewModel @Inject constructor(
         _uiState.update { state ->
             state.copy(
                 sortOrder = order,
-                leases = applyFilterAndSort(latestLeases, state.activeFilter, order),
+                leases = applyFilterAndSort(latestLeases, state.activeFilter, order, state.query),
             )
         }
     }
 
     fun clearFilters() {
-        onActiveFilterChange(LeaseStatusFilter.ALL)
+        savedStateHandle[QUERY_KEY] = ""
+        savedStateHandle[FILTER_KEY] = LeaseStatusFilter.ALL.name
+        savedStateHandle[ACTIVE_KEY] = false
+        _uiState.update { state ->
+            state.copy(
+                query = "",
+                activeFilter = LeaseStatusFilter.ALL,
+                leases = applyFilterAndSort(latestLeases, LeaseStatusFilter.ALL, state.sortOrder, ""),
+            )
+        }
     }
 
     fun openCreateForm() {
@@ -439,7 +461,7 @@ class LeasesViewModel @Inject constructor(
                         leases.firstOrNull { it.localId == open.localId } ?: open
                     }
                     current.copy(
-                        leases = applyFilterAndSort(leases, current.activeFilter, current.sortOrder),
+                        leases = applyFilterAndSort(leases, current.activeFilter, current.sortOrder, current.query),
                         detailLease = detail,
                         loading = false,
                         hasAnyData = leases.isNotEmpty(),
@@ -453,13 +475,19 @@ class LeasesViewModel @Inject constructor(
         leases: List<Lease>,
         filter: LeaseStatusFilter,
         sortOrder: LeaseSortOrder,
+        query: String,
     ): List<Lease> {
+        val needle = query.trim().lowercase(Locale.ROOT)
         val filtered = leases.filter { lease ->
-            when (filter) {
+            val matchesStatus = when (filter) {
                 LeaseStatusFilter.ALL -> true
                 LeaseStatusFilter.ACTIVE -> lease.active
                 LeaseStatusFilter.INACTIVE -> !lease.active
             }
+            val matchesQuery = needle.isEmpty() ||
+                lease.name.lowercase(Locale.ROOT).contains(needle) ||
+                lease.description.orEmpty().lowercase(Locale.ROOT).contains(needle)
+            matchesStatus && matchesQuery
         }
         return when (sortOrder) {
             LeaseSortOrder.NAME_ASC -> filtered.sortedWith(
@@ -517,6 +545,7 @@ class LeasesViewModel @Inject constructor(
     }
 
     private companion object {
+        const val QUERY_KEY = "leases_query"
         const val ACTIVE_KEY = "leases_active_only"
         const val FILTER_KEY = "leases_status_filter"
         const val SORT_KEY = "leases_sort"
