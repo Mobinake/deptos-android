@@ -112,4 +112,18 @@ class MainShellRoutingTest {
             assertEquals(expectedSection, meta.drawerSection)
         }
     }
+
+    @Test
+    fun `back arrow only appears for subroutes with a previous back stack entry`() {
+        val searchMeta = resolveRouteMeta(destination<SearchRoute>())
+        val orgMeta = resolveRouteMeta(destination<OrganizationRoute>())
+        val dashboardMeta = resolveRouteMeta(destination<DashboardRoute>())
+
+        assertTrue(shouldShowBackArrow(searchMeta, hasPreviousEntry = true))
+        assertFalse(shouldShowBackArrow(searchMeta, hasPreviousEntry = false))
+        assertTrue(shouldShowBackArrow(orgMeta, hasPreviousEntry = true))
+        assertFalse(shouldShowBackArrow(orgMeta, hasPreviousEntry = false))
+        assertFalse(shouldShowBackArrow(dashboardMeta, hasPreviousEntry = true))
+        assertFalse(shouldShowBackArrow(dashboardMeta, hasPreviousEntry = false))
+    }
 }

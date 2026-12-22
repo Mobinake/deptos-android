@@ -81,15 +81,23 @@ class DashboardScreenTest {
         }
 
         val kpiNode = composeRule.onNodeWithText("Ingresos del mes (2026/10)").assertIsDisplayed()
-        val firstStepsNode = composeRule
-            .onNodeWithText("Primeros pasos · 5 de 5 completados")
+        val firstStepsTitleNode = composeRule
+            .onNodeWithText("Primeros pasos")
+            .assertIsDisplayed()
+        val firstStepsProgressNode = composeRule
+            .onNodeWithText("5 de 5 completados")
             .assertIsDisplayed()
 
         val kpiTop = kpiNode.fetchSemanticsNode().boundsInRoot.top
-        val firstStepsTop = firstStepsNode.fetchSemanticsNode().boundsInRoot.top
+        val firstStepsTitleBounds = firstStepsTitleNode.fetchSemanticsNode().boundsInRoot
+        val firstStepsProgressBounds = firstStepsProgressNode.fetchSemanticsNode().boundsInRoot
         assertTrue(
-            "Expected KPIs ($kpiTop) above completed Primeros pasos ($firstStepsTop)",
-            kpiTop < firstStepsTop,
+            "Expected KPIs ($kpiTop) above completed Primeros pasos (${firstStepsTitleBounds.top})",
+            kpiTop < firstStepsTitleBounds.top,
+        )
+        assertTrue(
+            "Expected Primeros pasos title (${firstStepsTitleBounds.bottom}) stacked above progress (${firstStepsProgressBounds.top})",
+            firstStepsTitleBounds.top < firstStepsProgressBounds.top,
         )
 
         composeRule.onNodeWithText("Mostrar")

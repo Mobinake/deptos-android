@@ -752,14 +752,14 @@ internal fun RentSummaryCard(
                     horizontalAlignment = Alignment.End,
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Text(
-                        text = stringResource(
-                            if (hasCredit) R.string.rents_summary_credit else R.string.rents_summary_remaining,
-                        ),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (hasCredit) extended.success else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                    )
+                    if (!hasCredit) {
+                        Text(
+                            text = stringResource(R.string.rents_summary_remaining),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
                     Text(
                         text = MoneyFormat.format(
                             if (hasCredit) rent.remaining.abs() else rent.remaining,

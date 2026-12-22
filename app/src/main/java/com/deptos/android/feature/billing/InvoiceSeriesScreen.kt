@@ -59,9 +59,15 @@ import com.deptos.android.ui.messageText
 fun InvoiceSeriesScreen(viewModel: InvoiceSeriesViewModel = hiltViewModel()) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbar = LocalAppSnackbar.current
+    val scrollState = rememberScrollState()
     val created = stringResource(R.string.invoice_series_created)
     val updated = stringResource(R.string.invoice_series_updated)
     val deleted = stringResource(R.string.invoice_series_deleted)
+    LaunchedEffect(state.formVisible, state.canManage) {
+        if (state.formVisible && state.canManage) {
+            scrollState.animateScrollTo(0)
+        }
+    }
     LaunchedEffect(state.message) {
         val text = when (state.message) {
             BillingMessage.CREATED -> created
@@ -78,7 +84,7 @@ fun InvoiceSeriesScreen(viewModel: InvoiceSeriesViewModel = hiltViewModel()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .imePadding()
                 .padding(
                     start = 16.dp,

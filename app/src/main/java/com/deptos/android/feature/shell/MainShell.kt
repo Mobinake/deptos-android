@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
@@ -122,7 +123,12 @@ fun MainShell(user: UserAccount) {
     val initialSection = remember(user) { startSection(user) }
     val coreSections = remember(user) { CORE_SECTIONS.filter { it.isVisibleFor(user) } }
     val currentEntry by navController.currentBackStackEntryAsState()
+    val backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
     val routeMeta = resolveRouteMeta(currentEntry, initialSection = initialSection)
+    val showBackArrow = shouldShowBackArrow(
+        routeMeta = routeMeta,
+        hasPreviousEntry = currentEntry != null && navController.previousBackStackEntry != null,
+    )
     val selected = routeMeta.drawerSection
     val onHelp = currentEntry?.destination?.hasRoute<HelpRoute>() == true
     val inSearch = currentEntry?.destination?.hasRoute<SearchRoute>() == true
@@ -197,8 +203,16 @@ fun MainShell(user: UserAccount) {
                         scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
                     ),
                     navigationIcon = {
-                        if (routeMeta.isSubRoute) {
-                            IconButton(onClick = { navController.popBackStack() }) {
+                        if (showBackArrow) {
+                            IconButton(
+                                onClick = {
+                                    if (backDispatcher != null) {
+                                        backDispatcher.onBackPressed()
+                                    } else {
+                                        navController.popBackStack()
+                                    }
+                                },
+                            ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                                     contentDescription = stringResource(R.string.nav_back),
@@ -630,6 +644,11 @@ private fun NavSection.NavIcon() {
         NavSection.SETTINGS -> Icon(Icons.Outlined.Settings, contentDescription = null)
     }
 }
+
+internal fun shouldShowBackArrow(
+    routeMeta: RouteMeta,
+    hasPreviousEntry: Boolean,
+): Boolean = routeMeta.isSubRoute && hasPreviousEntry
 
 internal fun resolveRouteMeta(
     entry: NavBackStackEntry?,

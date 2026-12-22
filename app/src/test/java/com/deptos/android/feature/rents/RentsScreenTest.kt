@@ -125,7 +125,8 @@ class RentsScreenTest {
         composeRule.onAllNodesWithText("Cobrar").assertCountEquals(1)
         composeRule.onNodeWithText("Ver detalle").assertIsDisplayed()
 
-        // Negative remaining rendered cleanly as credit balance without negative sign
+        // Negative remaining rendered cleanly as credit balance once (badge only, no duplicate label)
+        composeRule.onAllNodesWithText("Saldo a favor").assertCountEquals(1)
         composeRule.onNodeWithText("Saldo a favor").assertIsDisplayed()
         composeRule.onNodeWithText("₲ 500.000").assertIsDisplayed()
         composeRule.onAllNodesWithText("-₲ 500.000").assertCountEquals(0)

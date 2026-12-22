@@ -730,39 +730,34 @@ private fun FirstStepsCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (showCompactOneLine) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "${stringResource(R.string.first_steps_title)} · ${
-                            stringResource(
-                                R.string.first_steps_progress,
-                                state.completedCount,
-                                state.totalCount,
-                            )
-                        }",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = extended.success,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
+                        text = stringResource(R.string.first_steps_title),
+                        style = if (showCompactOneLine) {
+                            MaterialTheme.typography.titleSmall
+                        } else {
+                            MaterialTheme.typography.titleMedium
+                        },
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (showCompactOneLine) {
+                            extended.success
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
                     )
-                } else {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.first_steps_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = stringResource(
-                                R.string.first_steps_progress,
-                                state.completedCount,
-                                state.totalCount,
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
+                    Text(
+                        text = stringResource(
+                            R.string.first_steps_progress,
+                            state.completedCount,
+                            state.totalCount,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (showCompactOneLine) {
+                            extended.success
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                    )
                 }
                 TextButton(
                     onClick = onToggle,

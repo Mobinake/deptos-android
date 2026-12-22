@@ -36,6 +36,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -55,6 +56,12 @@ import com.deptos.android.ui.DuplicateWarningBanner
 import com.deptos.android.ui.FormErrorScroller
 import com.deptos.android.ui.LabeledCheckboxRow
 import com.deptos.android.ui.messageText
+import kotlinx.serialization.json.Json
+
+private val TenantFormSaver: Saver<TenantForm, String> = Saver(
+    save = { Json.encodeToString(it) },
+    restore = { raw -> runCatching { Json.decodeFromString<TenantForm>(raw) }.getOrNull() },
+)
 
 private enum class TenantFormSection(val titleRes: Int, val defaultExpanded: Boolean) {
     PERSONAL(R.string.tenant_section_personal, true),
@@ -167,7 +174,7 @@ internal fun TenantFormScreen(
             }
             .map { it.second }
     }
-    val initialForm = remember(state.editingLocalId) { state.form }
+    val initialForm = rememberSaveable(state.editingLocalId, saver = TenantFormSaver) { state.form }
     var showDiscardDialog by rememberSaveable { mutableStateOf(false) }
     val hasChanges = form != initialForm
     val defaultMask = TenantFormSection.entries.fold(0) { mask, section ->
