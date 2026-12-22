@@ -1,29 +1,41 @@
 package com.deptos.android.feature.reminders
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -31,8 +43,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.deptos.android.R
@@ -41,10 +53,13 @@ import com.deptos.android.domain.model.MoneyFormat
 import com.deptos.android.domain.model.ReminderRentStatus
 import com.deptos.android.domain.model.TenantReminder
 import com.deptos.android.domain.model.UnpaidRentReminder
+import com.deptos.android.ui.EmptyStateCard
 import com.deptos.android.ui.LocalAppSnackbar
 import com.deptos.android.ui.formatDisplayDate
 import com.deptos.android.ui.formatDisplayDateTime
 import com.deptos.android.ui.messageText
+import com.deptos.android.ui.theme.DeptosExtendedTheme
+import com.deptos.android.ui.theme.tabular
 import kotlin.math.abs
 import kotlinx.coroutines.launch
 
@@ -58,119 +73,195 @@ fun RemindersScreen(
     val snackbar = LocalAppSnackbar.current
     val scope = rememberCoroutineScope()
     val whatsappUnavailable = stringResource(R.string.whatsapp_unavailable)
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+
+    RemindersContent(
+        state = state,
+        onUnpaidDaysChange = viewModel::updateUnpaidDays,
+        onContractDaysChange = viewModel::updateContractDays,
+        onDocumentDaysChange = viewModel::updateDocumentDays,
+        onApplyThresholds = viewModel::applyThresholds,
+        onRefresh = viewModel::refresh,
+        onOpenWhatsapp = { url ->
+            if (!WhatsAppShare.open(context, url)) {
+                scope.launch { snackbar?.showSnackbar(whatsappUnavailable) }
+            }
+        },
+        onOpenTenant = onOpenTenant,
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun RemindersContent(
+    state: RemindersUiState,
+    onUnpaidDaysChange: (String) -> Unit,
+    onContractDaysChange: (String) -> Unit,
+    onDocumentDaysChange: (String) -> Unit,
+    onApplyThresholds: () -> Unit,
+    onRefresh: () -> Unit,
+    onOpenWhatsapp: (String) -> Unit,
+    onOpenTenant: ((Int) -> Unit)?,
+) {
+    PullToRefreshBox(
+        isRefreshing = state.refreshing,
+        onRefresh = onRefresh,
+        modifier = Modifier.fillMaxSize(),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            DaysField(
-                value = state.unpaidDaysInput,
-                label = stringResource(R.string.reminders_unpaid_days),
-                enabled = !state.refreshing,
-                onChange = viewModel::updateUnpaidDays,
-                modifier = Modifier.weight(1f),
-            )
-            DaysField(
-                value = state.contractDaysInput,
-                label = stringResource(R.string.reminders_contract_days),
-                enabled = !state.refreshing,
-                onChange = viewModel::updateContractDays,
-                modifier = Modifier.weight(1f),
-            )
-            DaysField(
-                value = state.documentDaysInput,
-                label = stringResource(R.string.reminders_document_days),
-                enabled = !state.refreshing,
-                onChange = viewModel::updateDocumentDays,
-                modifier = Modifier.weight(1f),
-            )
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Button(
-                onClick = viewModel::applyThresholds,
-                enabled = !state.refreshing,
-            ) {
-                Text(stringResource(R.string.reminders_apply))
-            }
-            OutlinedButton(
-                onClick = viewModel::refresh,
-                enabled = !state.refreshing,
-            ) {
-                Text(
-                    stringResource(
-                        if (state.refreshing) R.string.reminders_refreshing else R.string.reminders_refresh,
+            item(key = "thresholds") {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                     ),
-                )
-            }
-        }
-        if (state.thresholdsError) {
-            Text(
-                text = stringResource(R.string.reminders_invalid_thresholds),
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-        state.error?.let { error ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = error.messageText(),
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier
-                        .weight(1f)
-                        .semantics { liveRegion = LiveRegionMode.Polite },
-                )
-                TextButton(onClick = viewModel::refresh) {
-                    Text(stringResource(R.string.reminders_error_retry))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.reminders_thresholds_title),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            DaysField(
+                                value = state.unpaidDaysInput,
+                                label = stringResource(R.string.reminders_unpaid_short),
+                                enabled = !state.refreshing,
+                                onChange = onUnpaidDaysChange,
+                                modifier = Modifier.weight(1f),
+                            )
+                            DaysField(
+                                value = state.contractDaysInput,
+                                label = stringResource(R.string.reminders_contract_short),
+                                enabled = !state.refreshing,
+                                onChange = onContractDaysChange,
+                                modifier = Modifier.weight(1f),
+                            )
+                            DaysField(
+                                value = state.documentDaysInput,
+                                label = stringResource(R.string.reminders_document_short),
+                                enabled = !state.refreshing,
+                                onChange = onDocumentDaysChange,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            if (state.thresholdsError) {
+                                Text(
+                                    text = stringResource(R.string.reminders_invalid_thresholds),
+                                    color = MaterialTheme.colorScheme.error,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp),
+                                )
+                            } else {
+                                Spacer(Modifier.weight(1f))
+                            }
+                            Button(
+                                onClick = onApplyThresholds,
+                                enabled = !state.refreshing,
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text(stringResource(R.string.reminders_apply))
+                            }
+                        }
+                    }
                 }
             }
-        }
-        state.generatedAt?.takeIf { it.isNotBlank() }?.let { generatedAt ->
-            Text(
-                text = stringResource(R.string.reminders_generated_at, formatDisplayDateTime(generatedAt)),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        when {
-            state.loading -> {
-                val loadingDescription = stringResource(R.string.loading_content_description)
-                CircularProgressIndicator(
-                    modifier = Modifier
-                        .padding(16.dp)
-                        .semantics { contentDescription = loadingDescription },
-                )
+
+            state.error?.let { error ->
+                item(key = "error") {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = error.messageText(),
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .semantics { liveRegion = LiveRegionMode.Polite },
+                            )
+                            TextButton(
+                                onClick = onRefresh,
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text(stringResource(R.string.reminders_error_retry))
+                            }
+                        }
+                    }
+                }
             }
-            state.isEmpty -> {
-                Text(
-                    text = stringResource(R.string.reminders_empty),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+
+            state.generatedAt?.takeIf { it.isNotBlank() }?.let { generatedAt ->
+                item(key = "generated-at") {
+                    Text(
+                        text = stringResource(
+                            R.string.reminders_generated_at,
+                            formatDisplayDateTime(generatedAt),
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
-            else -> {
-                LazyColumn(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    contentPadding = PaddingValues(bottom = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+
+            when {
+                state.loading -> {
+                    item(key = "loading") {
+                        val loadingDescription = stringResource(R.string.loading_content_description)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(24.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.semantics { contentDescription = loadingDescription },
+                            )
+                        }
+                    }
+                }
+
+                state.isEmpty -> {
+                    item(key = "empty") {
+                        EmptyStateCard(
+                            title = stringResource(R.string.reminders_empty_title),
+                            description = stringResource(R.string.reminders_empty),
+                            iconRes = R.drawable.ic_whatsapp,
+                        )
+                    }
+                }
+
+                else -> {
                     items(state.reminders, key = { it.tenantId }) { reminder ->
                         ReminderCard(
                             reminder = reminder,
-                            onOpenWhatsapp = { url ->
-                                if (!WhatsAppShare.open(context, url)) {
-                                    scope.launch { snackbar?.showSnackbar(whatsappUnavailable) }
-                                }
-                            },
+                            onOpenWhatsapp = onOpenWhatsapp,
                             onOpenTenant = onOpenTenant,
                         )
                     }
@@ -191,7 +282,14 @@ private fun DaysField(
     OutlinedTextField(
         value = value,
         onValueChange = onChange,
-        label = { Text(label) },
+        label = {
+            Text(
+                text = label,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
         singleLine = true,
         enabled = enabled,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -205,28 +303,54 @@ private fun ReminderCard(
     onOpenWhatsapp: (String) -> Unit,
     onOpenTenant: ((Int) -> Unit)?,
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    val extended = DeptosExtendedTheme.colors
+    val hasDebt = (reminder.totalDebt.toBigDecimalOrNull()?.signum() ?: 0) != 0
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ),
+    ) {
         Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(
-                text = reminder.tenantName,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-            )
-            reminder.phone?.takeIf { it.isNotBlank() }?.let { phone ->
-                Text(
-                    text = stringResource(R.string.reminders_phone, phone),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            if (reminder.totalDebt.toBigDecimalOrNull()?.signum() != 0) {
-                Text(
-                    text = stringResource(R.string.reminders_total_debt, money(reminder.totalDebt)),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.error,
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = reminder.tenantName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    reminder.phone?.takeIf { it.isNotBlank() }?.let { phone ->
+                        Text(
+                            text = stringResource(R.string.reminders_phone, phone),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (hasDebt) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(start = 8.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.reminders_total_debt, money(reminder.totalDebt)),
+                            style = MaterialTheme.typography.labelLarge.tabular(),
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
+                }
             }
             if (reminder.unpaidRents.isNotEmpty()) {
                 SectionLabel(stringResource(R.string.reminders_section_rents))
@@ -240,7 +364,7 @@ private fun ReminderCard(
                         formatDisplayDate(contract.endDate),
                         contract.daysRemaining,
                     ),
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.tabular(),
                 )
             }
             if (reminder.documents.isNotEmpty()) {
@@ -263,25 +387,53 @@ private fun ReminderCard(
                     Text(text = line, style = MaterialTheme.typography.bodySmall)
                 }
             }
-            SectionLabel(stringResource(R.string.reminders_message_preview))
             Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(
-                    text = reminder.message,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(8.dp),
-                )
+                Column(
+                    modifier = Modifier.padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_whatsapp),
+                            contentDescription = null,
+                            tint = extended.success,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.reminders_message_preview),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text(
+                        text = reminder.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
             }
             val url = reminder.whatsappUrl
             if (url != null) {
                 Button(
                     onClick = { onOpenWhatsapp(url) },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
                 ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_whatsapp),
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
                     Text(stringResource(R.string.reminders_open_whatsapp))
                 }
             } else {
@@ -294,7 +446,9 @@ private fun ReminderCard(
             if (onOpenTenant != null) {
                 OutlinedButton(
                     onClick = { onOpenTenant(reminder.tenantId) },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
                 ) {
                     Text(stringResource(R.string.reminders_open_tenant))
                 }
@@ -329,7 +483,7 @@ private fun RentLine(rent: UnpaidRentReminder) {
             money(rent.amount),
             statusLabel,
         ),
-        style = MaterialTheme.typography.bodySmall,
+        style = MaterialTheme.typography.bodySmall.tabular(),
     )
 }
 

@@ -1,35 +1,55 @@
 package com.deptos.android.feature.dashboard
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -44,6 +64,9 @@ import com.deptos.android.feature.help.HelpUiState
 import com.deptos.android.feature.help.HelpViewModel
 import com.deptos.android.ui.formatDisplayDate
 import com.deptos.android.ui.messageText
+import com.deptos.android.ui.theme.DeptosExtendedTheme
+import com.deptos.android.ui.theme.tabular
+import java.math.RoundingMode
 
 @Composable
 fun DashboardScreen(
@@ -63,123 +86,221 @@ fun DashboardScreen(
             viewModel.consumeOpenTenant()
         }
     }
+    DashboardContent(
+        state = state,
+        helpState = helpState,
+        onRefresh = viewModel::refresh,
+        onToggleHelpCollapsed = helpViewModel::toggleCollapsed,
+        onOpenHelpStep = onOpenHelpStep,
+        onOpenActivity = onOpenActivity,
+        onOpenReminders = onOpenReminders,
+        onClearError = viewModel::clearError,
+        onRequestRenew = viewModel::requestRenew,
+        onConfirmRenew = viewModel::confirmRenew,
+        onCancelRenew = viewModel::cancelRenew,
+        onOpenContractTenant = viewModel::openTenant,
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun DashboardContent(
+    state: DashboardUiState,
+    helpState: HelpUiState,
+    onRefresh: () -> Unit,
+    onToggleHelpCollapsed: () -> Unit,
+    onOpenHelpStep: (HelpStep) -> Unit,
+    onOpenActivity: () -> Unit,
+    onOpenReminders: (() -> Unit)?,
+    onClearError: () -> Unit,
+    onRequestRenew: (ContractNearRenewal) -> Unit,
+    onConfirmRenew: () -> Unit,
+    onCancelRenew: () -> Unit,
+    onOpenContractTenant: (ContractNearRenewal) -> Unit,
+) {
+    val extended = DeptosExtendedTheme.colors
+    val allStepsCompleted = helpState.totalCount > 0 && helpState.completedCount == helpState.totalCount
+    var completedExpanded by rememberSaveable(allStepsCompleted) { mutableStateOf(false) }
+    val firstStepsCollapsed = if (allStepsCompleted) !completedExpanded else helpState.collapsed
+    val onToggleFirstSteps: () -> Unit = {
+        if (allStepsCompleted) {
+            completedExpanded = !completedExpanded
+        } else {
+            onToggleHelpCollapsed()
+        }
+    }
+
     state.pendingRenew?.let { contract ->
         AlertDialog(
-            onDismissRequest = viewModel::cancelRenew,
+            onDismissRequest = onCancelRenew,
             title = { Text(stringResource(R.string.dashboard_renew)) },
             text = { Text(stringResource(R.string.dashboard_renew_confirm, contract.tenantName)) },
             confirmButton = {
                 TextButton(
-                    onClick = viewModel::confirmRenew,
+                    onClick = onConfirmRenew,
                     enabled = !state.renewing,
+                    modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text(stringResource(R.string.dashboard_renew_confirm_button))
                 }
             },
             dismissButton = {
                 TextButton(
-                    onClick = viewModel::cancelRenew,
+                    onClick = onCancelRenew,
                     enabled = !state.renewing,
+                    modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text(stringResource(R.string.dashboard_cancel))
                 }
             },
         )
     }
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+
+    PullToRefreshBox(
+        isRefreshing = state.refreshing,
+        onRefresh = onRefresh,
+        modifier = Modifier.fillMaxSize(),
     ) {
-        FirstStepsCard(
-            state = helpState,
-            onToggle = helpViewModel::toggleCollapsed,
-            onOpenStep = onOpenHelpStep,
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            OutlinedButton(
-                onClick = onOpenActivity,
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(stringResource(R.string.dashboard_activity_button))
-            }
-            Button(
-                onClick = viewModel::refresh,
-                enabled = !state.refreshing,
-            ) {
-                Text(
-                    stringResource(
-                        if (state.refreshing) R.string.dashboard_refreshing else R.string.dashboard_refresh,
-                    ),
-                )
-            }
-        }
-        if (onOpenReminders != null) {
-            OutlinedButton(
-                onClick = onOpenReminders,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(stringResource(R.string.reminders_open))
-            }
-        }
-        if (state.pendingOps > 0) {
-            Text(
-                text = stringResource(R.string.dashboard_pending_ops, state.pendingOps),
-                color = MaterialTheme.colorScheme.tertiary,
-                style = MaterialTheme.typography.labelLarge,
-            )
-        }
-        state.renewedTenantName?.let {
-            Text(
-                text = stringResource(R.string.dashboard_renewed),
-                color = MaterialTheme.colorScheme.primary,
-            )
-        }
-        state.error?.let { error ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = error.messageText(),
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier
-                        .weight(1f)
-                        .semantics { liveRegion = LiveRegionMode.Polite },
-                )
-                TextButton(onClick = viewModel::clearError) {
-                    Text(stringResource(R.string.dashboard_cancel))
-                }
-            }
-        }
         if (state.loading && state.summary == null) {
             val loadingDescription = stringResource(R.string.loading_content_description)
-            CircularProgressIndicator(
-                modifier = Modifier
-                    .padding(16.dp)
-                    .semantics { contentDescription = loadingDescription },
-            )
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier
+                        .padding(16.dp)
+                        .semantics { contentDescription = loadingDescription },
+                )
+            }
         } else {
             val summary = state.summary
             LazyColumn(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                contentPadding = PaddingValues(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (summary != null) {
-                    item(key = "summary") { SummaryCard(summary, state.currencySymbol) }
-                } else if (!state.summaryLoading) {
-                    item(key = "summary-empty") {
-                        Text(
-                            text = stringResource(R.string.dashboard_summary_empty),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                if (state.pendingOps > 0) {
+                    item(key = "pending-ops") {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = MaterialTheme.shapes.medium,
+                            color = extended.warningContainer,
+                            contentColor = extended.onWarningContainer,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.dashboard_pending_ops, state.pendingOps),
+                                style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            )
+                        }
+                    }
+                }
+                state.renewedTenantName?.let {
+                    item(key = "renewed") {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = MaterialTheme.shapes.medium,
+                            color = extended.successContainer,
+                            contentColor = extended.onSuccessContainer,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.dashboard_renewed),
+                                style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            )
+                        }
+                    }
+                }
+                state.error?.let { error ->
+                    item(key = "error") {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = error.messageText(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .semantics { liveRegion = LiveRegionMode.Polite },
+                                )
+                                TextButton(
+                                    onClick = onClearError,
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                ) {
+                                    Text(stringResource(R.string.dashboard_cancel))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (!allStepsCompleted) {
+                    item(key = "first-steps-top") {
+                        FirstStepsCard(
+                            state = helpState,
+                            collapsed = firstStepsCollapsed,
+                            compactWhenCollapsed = false,
+                            onToggle = onToggleFirstSteps,
+                            onOpenStep = onOpenHelpStep,
                         )
                     }
                 }
+
+                item(key = "quick-actions") {
+                    QuickActionsRow(
+                        onOpenActivity = onOpenActivity,
+                        onOpenReminders = onOpenReminders,
+                    )
+                }
+
+                if (summary != null) {
+                    item(key = "kpi-collection") {
+                        CollectionHeroCard(summary, state.currencySymbol)
+                    }
+                    item(key = "kpi-occupancy") {
+                        OccupancyCard(summary)
+                    }
+                } else if (!state.summaryLoading) {
+                    item(key = "summary-empty") {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = MaterialTheme.shapes.large,
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            ),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.dashboard_summary_empty),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(16.dp),
+                            )
+                        }
+                    }
+                }
+
+                if (allStepsCompleted) {
+                    item(key = "first-steps-completed") {
+                        FirstStepsCard(
+                            state = helpState,
+                            collapsed = firstStepsCollapsed,
+                            compactWhenCollapsed = true,
+                            onToggle = onToggleFirstSteps,
+                            onOpenStep = onOpenHelpStep,
+                        )
+                    }
+                }
+
                 if (state.todos.isNotEmpty()) {
                     item(key = "todos-title") {
                         SectionTitle(stringResource(R.string.dashboard_todos_title))
@@ -188,15 +309,26 @@ fun DashboardScreen(
                         TodoRow(todo)
                     }
                 }
+
                 item(key = "contracts-title") {
                     SectionTitle(stringResource(R.string.dashboard_section_title))
                 }
                 if (state.contracts.isEmpty()) {
                     item(key = "contracts-empty") {
-                        Text(
-                            text = stringResource(R.string.dashboard_empty),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = MaterialTheme.shapes.large,
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            ),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.dashboard_empty),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(16.dp),
+                            )
+                        }
                     }
                 } else {
                     items(
@@ -207,11 +339,12 @@ fun DashboardScreen(
                             contract = contract,
                             canWrite = state.canWrite,
                             renewing = state.renewing,
-                            onRenew = { viewModel.requestRenew(contract) },
-                            onView = { viewModel.openTenant(contract) },
+                            onRenew = { onRequestRenew(contract) },
+                            onView = { onOpenContractTenant(contract) },
                         )
                     }
                 }
+
                 val debtors = summary?.topDebtors.orEmpty()
                 if (debtors.isNotEmpty()) {
                     item(key = "debtors-title") {
@@ -227,41 +360,261 @@ fun DashboardScreen(
 }
 
 @Composable
+private fun QuickActionsRow(
+    onOpenActivity: () -> Unit,
+    onOpenReminders: (() -> Unit)?,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        OutlinedButton(
+            onClick = onOpenActivity,
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_calendar),
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = stringResource(R.string.dashboard_activity_button),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (onOpenReminders != null) {
+            FilledTonalButton(
+                onClick = onOpenReminders,
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_whatsapp),
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.dashboard_reminders_short),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun SectionTitle(text: String) {
     Text(
         text = text,
         style = MaterialTheme.typography.titleMedium,
         fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(top = 4.dp),
     )
 }
 
 @Composable
-private fun SummaryCard(summary: DashboardSummary, currencySymbol: String) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+private fun CollectionHeroCard(summary: DashboardSummary, currencySymbol: String) {
+    val extended = DeptosExtendedTheme.colors
+    val expected = MoneyFormat.parse(summary.month.expected)
+    val collected = MoneyFormat.parse(summary.month.collected)
+    val pending = MoneyFormat.parse(summary.month.pending)
+    val progress = if (expected.signum() > 0) {
+        collected.divide(expected, 4, RoundingMode.HALF_UP).toFloat().coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ),
+    ) {
         Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            SectionTitle(stringResource(R.string.dashboard_summary_properties_title))
-            Text(stringResource(R.string.dashboard_properties_total, summary.properties.total))
-            Text(stringResource(R.string.dashboard_properties_occupied, summary.properties.occupied))
-            Text(stringResource(R.string.dashboard_properties_vacant, summary.properties.vacant))
-            Text(stringResource(R.string.dashboard_occupancy_rate, summary.properties.occupancyRate))
             Text(
                 text = stringResource(
                     R.string.dashboard_summary_month_title,
                     summary.period.year,
                     summary.period.month,
                 ),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(top = 8.dp),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Text(stringResource(R.string.dashboard_month_expected, money(summary.month.expected, currencySymbol)))
-            Text(stringResource(R.string.dashboard_month_collected, money(summary.month.collected, currencySymbol)))
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = stringResource(R.string.dashboard_month_collected_label),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = money(summary.month.collected, currencySymbol),
+                    style = MaterialTheme.typography.headlineMedium.tabular(),
+                    fontWeight = FontWeight.Bold,
+                    color = extended.success,
+                )
+            }
+            LinearProgressIndicator(
+                progress = { progress },
+                color = extended.success,
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(8.dp)
+                    .clip(CircleShape),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.dashboard_month_expected_label),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = money(summary.month.expected, currencySymbol),
+                        style = MaterialTheme.typography.titleSmall.tabular(),
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    horizontalAlignment = Alignment.End,
+                ) {
+                    Text(
+                        text = stringResource(R.string.dashboard_month_pending_label),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = money(summary.month.pending, currencySymbol),
+                        style = MaterialTheme.typography.titleSmall.tabular(),
+                        color = if (pending.signum() > 0) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OccupancyCard(summary: DashboardSummary) {
+    val total = summary.properties.total
+    val occupied = summary.properties.occupied
+    val parsedRate = summary.properties.occupancyRate
+        .replace(',', '.')
+        .trim()
+        .toFloatOrNull()
+    val progress = when {
+        parsedRate != null -> (parsedRate / 100f).coerceIn(0f, 1f)
+        total > 0 -> (occupied.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+        else -> 0f
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             Text(
-                stringResource(R.string.dashboard_month_pending, money(summary.month.pending, currencySymbol)),
-                color = MaterialTheme.colorScheme.primary,
+                text = stringResource(R.string.dashboard_summary_properties_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                MetricTile(
+                    label = stringResource(R.string.dashboard_properties_total_label),
+                    value = total.toString(),
+                    modifier = Modifier.weight(1f),
+                )
+                MetricTile(
+                    label = stringResource(R.string.dashboard_properties_occupied_label),
+                    value = occupied.toString(),
+                    modifier = Modifier.weight(1f),
+                )
+                MetricTile(
+                    label = stringResource(R.string.dashboard_properties_vacant_label),
+                    value = summary.properties.vacant.toString(),
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = stringResource(R.string.dashboard_occupancy_rate, summary.properties.occupancyRate),
+                    style = MaterialTheme.typography.bodyMedium.tabular(),
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                LinearProgressIndicator(
+                    progress = { progress },
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(CircleShape),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MetricTile(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleLarge.tabular(),
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -269,9 +622,16 @@ private fun SummaryCard(summary: DashboardSummary, currencySymbol: String) {
 
 @Composable
 private fun TodoRow(todo: DashboardTodo) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    val extended = DeptosExtendedTheme.colors
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ),
+    ) {
         Row(
-            modifier = Modifier.padding(8.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -282,7 +642,7 @@ private fun TodoRow(todo: DashboardTodo) {
                     text = todoStatusLabel(todo),
                     style = MaterialTheme.typography.labelSmall,
                     color = when {
-                        todo.completed -> MaterialTheme.colorScheme.primary
+                        todo.completed -> extended.success
                         todo.blocked -> MaterialTheme.colorScheme.error
                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                     },
@@ -304,12 +664,22 @@ private fun todoStatusLabel(todo: DashboardTodo): String = stringResource(
 
 @Composable
 private fun DebtorCard(debtor: TopDebtor, currencySymbol: String) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ),
+    ) {
         Column(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Text(debtor.tenantName, style = MaterialTheme.typography.titleMedium)
+            Text(
+                debtor.tenantName,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
             Text(
                 text = stringResource(
                     R.string.dashboard_debt_tenant,
@@ -317,12 +687,14 @@ private fun DebtorCard(debtor: TopDebtor, currencySymbol: String) {
                     debtor.monthsOwed,
                 ),
                 color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodyMedium.tabular(),
+                fontWeight = FontWeight.Medium,
             )
             if (debtor.propertyNames.isNotEmpty()) {
                 Text(
                     stringResource(R.string.dashboard_properties, debtor.propertyNames.joinToString(", ")),
                     style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
@@ -332,12 +704,25 @@ private fun DebtorCard(debtor: TopDebtor, currencySymbol: String) {
 @Composable
 private fun FirstStepsCard(
     state: HelpUiState,
+    collapsed: Boolean,
+    compactWhenCollapsed: Boolean,
     onToggle: () -> Unit,
     onOpenStep: (HelpStep) -> Unit,
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    val extended = DeptosExtendedTheme.colors
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ),
+    ) {
+        val showCompactOneLine = collapsed && compactWhenCollapsed
         Column(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(
+                horizontal = 14.dp,
+                vertical = if (showCompactOneLine) 6.dp else 12.dp,
+            ),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(
@@ -345,26 +730,49 @@ private fun FirstStepsCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                if (showCompactOneLine) {
                     Text(
-                        text = stringResource(R.string.first_steps_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
+                        text = "${stringResource(R.string.first_steps_title)} · ${
+                            stringResource(
+                                R.string.first_steps_progress,
+                                state.completedCount,
+                                state.totalCount,
+                            )
+                        }",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = extended.success,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
-                    Text(
-                        text = stringResource(
-                            R.string.first_steps_progress,
-                            state.completedCount,
-                            state.totalCount,
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
+                } else {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.first_steps_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.first_steps_progress,
+                                state.completedCount,
+                                state.totalCount,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
-                TextButton(onClick = onToggle) {
+                TextButton(
+                    onClick = onToggle,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .widthIn(min = 48.dp),
+                ) {
                     Text(
                         stringResource(
-                            if (state.collapsed) {
+                            if (collapsed) {
                                 R.string.first_steps_expand
                             } else {
                                 R.string.first_steps_collapse
@@ -373,11 +781,18 @@ private fun FirstStepsCard(
                     )
                 }
             }
-            LinearProgressIndicator(
-                progress = { state.progress },
-                modifier = Modifier.fillMaxWidth(),
-            )
-            if (!state.collapsed) {
+            if (!showCompactOneLine) {
+                LinearProgressIndicator(
+                    progress = { state.progress },
+                    color = if (compactWhenCollapsed) extended.success else MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(CircleShape),
+                )
+            }
+            if (!collapsed) {
                 state.steps.forEach { step ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -386,7 +801,7 @@ private fun FirstStepsCard(
                         Text(
                             text = if (step.completed) "✓" else "○",
                             color = if (step.completed) {
-                                MaterialTheme.colorScheme.primary
+                                extended.success
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             },
@@ -397,7 +812,12 @@ private fun FirstStepsCard(
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.weight(1f),
                         )
-                        TextButton(onClick = { onOpenStep(step.step) }) {
+                        TextButton(
+                            onClick = { onOpenStep(step.step) },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .widthIn(min = 48.dp),
+                        ) {
                             Text(
                                 stringResource(
                                     if (step.completed) {
@@ -423,12 +843,22 @@ private fun ContractCard(
     onRenew: () -> Unit,
     onView: () -> Unit,
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ),
+    ) {
         Column(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Text(contract.tenantName, style = MaterialTheme.typography.titleMedium)
+            Text(
+                contract.tenantName,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
             Text(
                 text = if (contract.daysRemaining == 0) {
                     stringResource(R.string.dashboard_days_remaining_today)
@@ -437,28 +867,38 @@ private fun ContractCard(
                 },
                 color = MaterialTheme.colorScheme.primary,
                 style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
             )
             contract.reference?.takeIf { it.isNotBlank() }?.let {
-                Text(stringResource(R.string.dashboard_reference, it), style = MaterialTheme.typography.bodySmall)
+                Text(
+                    stringResource(R.string.dashboard_reference, it),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             Text(
                 stringResource(R.string.dashboard_end_date, formatDisplayDate(contract.endDate)),
                 style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (contract.propertyNames.isNotEmpty()) {
                 Text(
                     stringResource(R.string.dashboard_properties, contract.propertyNames.joinToString(", ")),
                     style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (canWrite && !contract.tenantLocalId.isNullOrBlank()) {
                     Button(
                         onClick = onRenew,
                         enabled = !renewing,
+                        modifier = Modifier.heightIn(min = 48.dp),
                     ) {
                         Text(
                             stringResource(
@@ -467,7 +907,11 @@ private fun ContractCard(
                         )
                     }
                 }
-                OutlinedButton(onClick = onView, enabled = !renewing) {
+                OutlinedButton(
+                    onClick = onView,
+                    enabled = !renewing,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
                     Text(stringResource(R.string.dashboard_view))
                 }
             }

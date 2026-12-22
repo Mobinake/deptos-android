@@ -357,6 +357,13 @@
     <string name="dashboard_month_expected">Esperado: %1$s</string>
     <string name="dashboard_month_collected">Cobrado: %1$s</string>
     <string name="dashboard_month_pending">Pendiente: %1$s</string>
+    <string name="dashboard_month_expected_label">Esperado</string>
+    <string name="dashboard_month_collected_label">Cobrado</string>
+    <string name="dashboard_month_pending_label">Pendiente</string>
+    <string name="dashboard_properties_total_label">Propiedades</string>
+    <string name="dashboard_properties_occupied_label">Ocupadas</string>
+    <string name="dashboard_properties_vacant_label">Libres</string>
+    <string name="dashboard_reminders_short">Recordatorios</string>
     <string name="dashboard_summary_empty">Todavía no hay datos del panel. Refrescá con conexión.</string>
     <string name="dashboard_pending_ops">Cambios pendientes de sincronizar: %1$d</string>
     <string name="dashboard_todos_title">Primeros pasos</string>
@@ -374,6 +381,7 @@
     <string name="activity_refresh">Refrescar</string>
     <string name="activity_refreshing">Actualizando…</string>
     <string name="activity_empty">No hay actividad para el año seleccionado.</string>
+    <string name="activity_empty_title">Sin actividad</string>
     <string name="activity_cancel">Cerrar</string>
     <string name="activity_month_header">Mes</string>
     <string name="activity_total_header">Total</string>
@@ -386,6 +394,8 @@
     <string name="activity_export_settlements">Liquidaciones</string>
     <string name="activity_export_accounting">Contabilidad</string>
     <string name="activity_export_downloading">Descargando…</string>
+    <string name="activity_export_expand">Mostrar opciones de exportación</string>
+    <string name="activity_export_collapse">Ocultar opciones de exportación</string>
 
     <string name="tenant_view_rents">Ver alquileres</string>
     <string name="tenant_terminate">Terminar contrato</string>
@@ -858,12 +868,17 @@
     <string name="reminders_unpaid_days">Impagos (días)</string>
     <string name="reminders_contract_days">Contrato (días)</string>
     <string name="reminders_document_days">Documentos (días)</string>
+    <string name="reminders_thresholds_title">Días de anticipación</string>
+    <string name="reminders_unpaid_short">Impagos</string>
+    <string name="reminders_contract_short">Contrato</string>
+    <string name="reminders_document_short">Documentos</string>
     <string name="reminders_apply">Aplicar</string>
     <string name="reminders_refresh">Actualizar</string>
     <string name="reminders_refreshing">Actualizando…</string>
     <string name="reminders_invalid_thresholds">Ingresá días entre 0 y 3650.</string>
     <string name="reminders_error_retry">Reintentar</string>
     <string name="reminders_empty">No hay recordatorios pendientes con estos umbrales.</string>
+    <string name="reminders_empty_title">Todo al día</string>
     <string name="reminders_generated_at">Generado: %1$s</string>
     <string name="reminders_total_debt">Deuda total: %1$s</string>
     <string name="reminders_phone">Teléfono: %1$s</string>

@@ -1,8 +1,12 @@
 import secrets
 from datetime import date, timedelta
+from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from app.services.reminders import _normalize_phone
+from app.models.realm import Realm
+from app.models.tenant import Tenant
+from app.schemas.reminder import UnpaidRentReminderOut
+from app.services.reminders import _build_message, _format_amount, _normalize_phone
 from tests.helpers import add_collaborator, bearer, create_owner_realm, signup_owner
 
 _TZ = ZoneInfo("America/Asuncion")
@@ -377,3 +381,68 @@ def test_whatsapp_reminders_message_formats_dates_as_dd_mm_yyyy(client) -> None:
     assert expired_doc_date.isoformat() not in message
     assert expiring_doc_date.strftime("%d/%m/%Y") in message
     assert expiring_doc_date.isoformat() not in message
+
+
+def test_format_amount_uses_dot_thousands_and_comma_decimals() -> None:
+    assert _format_amount(Decimal("1470000.00")) == "1.470.000"
+    assert _format_amount("1470000.50") == "1.470.000,50"
+    assert _format_amount(Decimal("0.00")) == "0"
+    assert _format_amount(None) == "0"
+    assert _format_amount(Decimal("-1500.25")) == "-1.500,25"
+
+
+def test_whatsapp_reminders_message_formats_amount_and_period_mm_yyyy(client) -> None:
+    owner = signup_owner(client)
+    headers = bearer(owner["access_token"])
+    lease = _setup_base(client, headers)
+    prop = _create_property(client, headers, "Depto Formato Monto")
+    today = _today()
+    begin = _first_of_month(today, -1)
+    end = today + timedelta(days=45)
+
+    tenant_resp = client.post(
+        "/api/v1/tenants",
+        headers=headers,
+        json={
+            "name": "Lucía Formato",
+            "lease_id": lease["id"],
+            "begin_date": begin.isoformat(),
+            "end_date": end.isoformat(),
+            "contacts": [{"name": "Lucía Formato", "phone1": "+595 981 555000"}],
+            "properties": [{"property_id": prop["id"], "rent": "1470000", "expenses": []}],
+        },
+    )
+    assert tenant_resp.status_code == 201, tenant_resp.text
+
+    response = client.get("/api/v1/reminders/whatsapp", headers=headers)
+    assert response.status_code == 200, response.text
+    item = response.json()["items"][0]
+    message = item["message"]
+    expected_period = begin.strftime("%m/%Y")
+    raw_period = begin.strftime("%Y-%m")
+    currency = owner["realm"]["currency_symbol"] if "realm" in owner else "₲"
+
+    assert f"{currency} 1.470.000" in message
+    assert "1470000.00" not in message
+    assert f"Alquiler {expected_period}:" in message
+    assert f"Alquiler {raw_period}:" not in message
+
+
+def test_build_message_formats_gs_and_october_2026_period() -> None:
+    realm = Realm(name="Torre Central", currency_symbol="₲", timezone="America/Asuncion")
+    tenant = Tenant(name="Ana Pérez")
+    unpaid = [
+        UnpaidRentReminderOut(
+            term=20261001,
+            period_start=date(2026, 10, 1),
+            due_date=date(2026, 10, 5),
+            days_overdue=12,
+            amount=Decimal("1470000.00"),
+            status="unpaid",
+        )
+    ]
+    message = _build_message(realm, tenant, unpaid, None, [])
+    assert "₲ 1.470.000" in message
+    assert "1470000.00" not in message
+    assert "Alquiler 10/2026:" in message
+    assert "Alquiler 2026-10:" not in message
