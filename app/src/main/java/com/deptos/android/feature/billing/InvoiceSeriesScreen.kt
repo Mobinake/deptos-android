@@ -1,20 +1,30 @@
 package com.deptos.android.feature.billing
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -40,6 +50,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.deptos.android.R
 import com.deptos.android.domain.model.ReceiptSeries
+import com.deptos.android.ui.EmptyStateCard
 import com.deptos.android.ui.LocalAppSnackbar
 import com.deptos.android.ui.formatDisplayDate
 import com.deptos.android.ui.messageText
@@ -63,76 +74,93 @@ fun InvoiceSeriesScreen(viewModel: InvoiceSeriesViewModel = hiltViewModel()) {
             viewModel.consumeMessage()
         }
     }
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .imePadding()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Text(
-            text = stringResource(R.string.invoice_series_title),
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .imePadding()
+                .padding(
+                    start = 16.dp,
+                    top = 16.dp,
+                    end = 16.dp,
+                    bottom = if (state.canManage && !state.formVisible) 88.dp else 16.dp,
+                ),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            OutlinedButton(
-                onClick = viewModel::refresh,
-                enabled = !state.refreshing,
-                modifier = Modifier.weight(1f),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(stringResource(R.string.invoice_series_refresh))
-            }
-            if (state.canManage) {
-                Button(
-                    onClick = viewModel::openForm,
-                    enabled = !state.formVisible,
-                    modifier = Modifier.weight(1f),
+                IconButton(
+                    onClick = viewModel::refresh,
+                    enabled = !state.refreshing,
+                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
                 ) {
-                    Text(stringResource(R.string.invoice_series_add))
+                    Icon(
+                        imageVector = Icons.Outlined.Refresh,
+                        contentDescription = stringResource(R.string.invoice_series_refresh),
+                    )
                 }
             }
-        }
-        state.error?.let { error ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = error.messageText(),
-                    color = MaterialTheme.colorScheme.error,
+            state.error?.let { error ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = error.messageText(),
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier
+                            .weight(1f)
+                            .semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                    TextButton(onClick = viewModel::clearError) {
+                        Text(stringResource(R.string.rent_cancel))
+                    }
+                }
+            }
+            if (state.formVisible && state.canManage) {
+                InvoiceSeriesForm(state = state, viewModel = viewModel)
+            }
+            if (state.loading) {
+                val loadingDescription = stringResource(R.string.loading_content_description)
+                CircularProgressIndicator(
                     modifier = Modifier
-                        .weight(1f)
-                        .semantics { liveRegion = LiveRegionMode.Polite },
+                        .padding(16.dp)
+                        .semantics { contentDescription = loadingDescription },
                 )
-                TextButton(onClick = viewModel::clearError) {
-                    Text(stringResource(R.string.rent_cancel))
+            } else if (state.series.isEmpty()) {
+                EmptyStateCard(
+                    title = stringResource(R.string.invoice_series_empty_title),
+                    description = stringResource(R.string.invoice_series_empty),
+                    iconRes = R.drawable.ic_contract,
+                    actionLabel = if (state.canManage && !state.formVisible) {
+                        stringResource(R.string.invoice_series_add)
+                    } else {
+                        null
+                    },
+                    onAction = if (state.canManage && !state.formVisible) viewModel::openForm else null,
+                )
+            } else {
+                state.series.forEach { series ->
+                    InvoiceSeriesCard(
+                        series = series,
+                        enabled = state.canManage && state.busyId != series.id,
+                        onToggle = { viewModel.toggleActive(series) },
+                        onDelete = { viewModel.delete(series) },
+                    )
                 }
             }
         }
-        if (state.formVisible && state.canManage) {
-            InvoiceSeriesForm(state = state, viewModel = viewModel)
-        }
-        if (state.loading) {
-            val loadingDescription = stringResource(R.string.loading_content_description)
-            CircularProgressIndicator(
+        if (state.canManage && !state.formVisible) {
+            FloatingActionButton(
+                onClick = viewModel::openForm,
                 modifier = Modifier
-                    .padding(16.dp)
-                    .semantics { contentDescription = loadingDescription },
-            )
-        } else if (state.series.isEmpty()) {
-            Text(
-                text = stringResource(R.string.invoice_series_empty),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        } else {
-            state.series.forEach { series ->
-                InvoiceSeriesCard(
-                    series = series,
-                    enabled = state.canManage && state.busyId != series.id,
-                    onToggle = { viewModel.toggleActive(series) },
-                    onDelete = { viewModel.delete(series) },
+                    .align(Alignment.BottomEnd)
+                    .padding(16.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Add,
+                    contentDescription = stringResource(R.string.invoice_series_add),
                 )
             }
         }
@@ -145,7 +173,10 @@ private fun InvoiceSeriesForm(
     viewModel: InvoiceSeriesViewModel,
 ) {
     val enabled = !state.saving
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
         Column(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -266,7 +297,10 @@ internal fun InvoiceSeriesCard(
 ) {
     var confirmDelete by rememberSaveable(series.id) { mutableStateOf(false) }
     val displayName = series.name?.takeIf { it.isNotBlank() } ?: series.prefix
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
         Column(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -306,7 +340,9 @@ internal fun InvoiceSeriesCard(
                 OutlinedButton(
                     onClick = onToggle,
                     enabled = enabled,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp),
                 ) {
                     Text(
                         stringResource(
@@ -317,6 +353,7 @@ internal fun InvoiceSeriesCard(
                 TextButton(
                     onClick = { confirmDelete = true },
                     enabled = enabled,
+                    modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text(
                         text = stringResource(R.string.invoice_series_delete),

@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -81,6 +82,7 @@ import com.deptos.android.ui.messageText
 import com.deptos.android.ui.theme.DeptosExtendedTheme
 import com.deptos.android.ui.theme.tabular
 import java.math.BigDecimal
+import kotlin.math.roundToInt
 import java.math.RoundingMode
 import java.util.Locale
 
@@ -431,6 +433,7 @@ internal fun PeriodPickerSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp),
@@ -532,7 +535,7 @@ internal fun RentMonthTotalsCard(
         0f
     }
     val progress = rawRatio.coerceIn(0f, 1f)
-    val progressPercent = (progress * 100f).toInt()
+    val progressPercent = (progress * 100f).roundToInt()
     val progressColor = if (progress >= 1f && totals.grandTotal > BigDecimal.ZERO) {
         extended.success
     } else {

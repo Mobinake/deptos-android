@@ -122,7 +122,7 @@ fun MainShell(user: UserAccount) {
     val initialSection = remember(user) { startSection(user) }
     val coreSections = remember(user) { CORE_SECTIONS.filter { it.isVisibleFor(user) } }
     val currentEntry by navController.currentBackStackEntryAsState()
-    val routeMeta = resolveRouteMeta(currentEntry)
+    val routeMeta = resolveRouteMeta(currentEntry, initialSection = initialSection)
     val selected = routeMeta.drawerSection
     val onHelp = currentEntry?.destination?.hasRoute<HelpRoute>() == true
     val inSearch = currentEntry?.destination?.hasRoute<SearchRoute>() == true
@@ -631,16 +631,21 @@ private fun NavSection.NavIcon() {
     }
 }
 
-internal fun resolveRouteMeta(entry: NavBackStackEntry?): RouteMeta =
-    resolveRouteMeta(entry?.destination)
+internal fun resolveRouteMeta(
+    entry: NavBackStackEntry?,
+    initialSection: NavSection = NavSection.PROPERTIES,
+): RouteMeta = resolveRouteMeta(entry?.destination, initialSection = initialSection)
 
-internal fun resolveRouteMeta(destination: NavDestination?): RouteMeta {
+internal fun resolveRouteMeta(
+    destination: NavDestination?,
+    initialSection: NavSection = NavSection.PROPERTIES,
+): RouteMeta {
     if (destination == null) {
         return RouteMeta(
-            titleRes = NavSection.PROPERTIES.labelRes,
+            titleRes = initialSection.labelRes,
             isSubRoute = false,
-            showBottomBar = true,
-            drawerSection = NavSection.PROPERTIES,
+            showBottomBar = initialSection in CORE_SECTIONS,
+            drawerSection = initialSection,
         )
     }
     return when {

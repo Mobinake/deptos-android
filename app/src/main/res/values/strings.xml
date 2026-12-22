@@ -974,4 +974,12 @@
     <string name="property_detail_location_price_title">Ubicación y tarifa</string>
     <string name="property_detail_contact_title">Contacto y acceso</string>
     <string name="property_detail_base_price_label">Precio base</string>
+    <string name="payment_methods_empty_title">Sin métodos de pago</string>
+    <string name="invoice_series_empty_title">Sin series de recibos</string>
+    <string name="templates_empty_title">Sin plantillas</string>
+    <string name="emails_empty_title">Sin correos enviados</string>
+    <string name="documents_empty_title">Sin documentos</string>
+    <string name="members_empty_title">Sin colaboradores</string>
+    <string name="search_initial_title">Búsqueda local</string>
+    <string name="search_empty_title">Sin resultados</string>
 </resources>

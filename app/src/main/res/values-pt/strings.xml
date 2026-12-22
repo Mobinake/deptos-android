@@ -939,4 +939,12 @@
     <string name="property_detail_location_price_title">Localização e tarifa</string>
     <string name="property_detail_contact_title">Contato e acesso</string>
     <string name="property_detail_base_price_label">Preço base</string>
+    <string name="payment_methods_empty_title">Sem formas de pagamento</string>
+    <string name="invoice_series_empty_title">Sem séries de recibos</string>
+    <string name="templates_empty_title">Sem modelos</string>
+    <string name="emails_empty_title">Sem emails enviados</string>
+    <string name="documents_empty_title">Sem documentos</string>
+    <string name="members_empty_title">Sem colaboradores</string>
+    <string name="search_initial_title">Busca local</string>
+    <string name="search_empty_title">Sem resultados</string>
 </resources>

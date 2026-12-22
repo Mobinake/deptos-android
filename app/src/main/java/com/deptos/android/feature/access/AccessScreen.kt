@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -14,9 +15,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -31,13 +33,13 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.deptos.android.R
 import com.deptos.android.domain.model.RealmRole
+import com.deptos.android.ui.EmptyStateCard
 import com.deptos.android.ui.LocalAppSnackbar
 import com.deptos.android.ui.PasswordField
 import com.deptos.android.ui.messageText
@@ -167,11 +169,6 @@ fun AccessContent(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
-            text = stringResource(R.string.members_title),
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Text(
             text = stringResource(R.string.members_subtitle),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -207,88 +204,95 @@ fun AccessContent(
             state.removingId == null &&
             state.togglingId == null
         state.members.forEach { member ->
-            Column(
+            Card(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = member.fullName,
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
-                        Text(
-                            text = member.email,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = stringResource(
-                                    if (member.role == RealmRole.OWNER) {
-                                        R.string.members_owner
-                                    } else {
-                                        R.string.members_collaborator
-                                    },
-                                ),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
+                                text = member.fullName,
+                                style = MaterialTheme.typography.bodyLarge,
                             )
-                            if (!member.isActive) {
+                            Text(
+                                text = member.email,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(
-                                    text = stringResource(R.string.members_inactive),
+                                    text = stringResource(
+                                        if (member.role == RealmRole.OWNER) {
+                                            R.string.members_owner
+                                        } else {
+                                            R.string.members_collaborator
+                                        },
+                                    ),
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.error,
+                                    color = MaterialTheme.colorScheme.primary,
                                 )
+                                if (!member.isActive) {
+                                    Text(
+                                        text = stringResource(R.string.members_inactive),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (state.canManage && member.role != RealmRole.OWNER) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(
+                                onClick = { onRequestEdit(member.id) },
+                                enabled = actionsEnabled,
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text(stringResource(R.string.members_edit))
+                            }
+                            TextButton(
+                                onClick = { onRequestResetPass(member.id) },
+                                enabled = actionsEnabled,
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text(stringResource(R.string.members_reset_pass))
+                            }
+                            TextButton(
+                                onClick = { onRequestToggle(member.id) },
+                                enabled = actionsEnabled,
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text(
+                                    stringResource(
+                                        if (member.isActive) R.string.members_deactivate else R.string.members_reactivate,
+                                    ),
+                                )
+                            }
+                            TextButton(
+                                onClick = { onRequestRemove(member.id) },
+                                enabled = actionsEnabled,
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text(stringResource(R.string.members_remove))
                             }
                         }
                     }
                 }
-                if (state.canManage && member.role != RealmRole.OWNER) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        TextButton(
-                            onClick = { onRequestEdit(member.id) },
-                            enabled = actionsEnabled,
-                        ) {
-                            Text(stringResource(R.string.members_edit))
-                        }
-                        TextButton(
-                            onClick = { onRequestResetPass(member.id) },
-                            enabled = actionsEnabled,
-                        ) {
-                            Text(stringResource(R.string.members_reset_pass))
-                        }
-                        TextButton(
-                            onClick = { onRequestToggle(member.id) },
-                            enabled = actionsEnabled,
-                        ) {
-                            Text(
-                                stringResource(
-                                    if (member.isActive) R.string.members_deactivate else R.string.members_reactivate,
-                                ),
-                            )
-                        }
-                        TextButton(
-                            onClick = { onRequestRemove(member.id) },
-                            enabled = actionsEnabled,
-                        ) {
-                            Text(stringResource(R.string.members_remove))
-                        }
-                    }
-                }
             }
-            HorizontalDivider()
         }
 
         if (state.members.none { it.role == RealmRole.COLLABORATOR }) {
-            Text(
-                text = stringResource(R.string.members_empty),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            EmptyStateCard(
+                title = stringResource(R.string.members_empty_title),
+                description = stringResource(R.string.members_empty),
             )
         }
 
