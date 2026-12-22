@@ -45,6 +45,7 @@
     <string name="nav_dashboard">Dashboard</string>
     <string name="nav_search">Buscar</string>
     <string name="nav_open_menu">Abrir menú</string>
+    <string name="nav_back">Volver</string>
 
     <string name="placeholder_forbidden">No tenés permiso para ver esta sección.</string>
 
@@ -366,6 +367,7 @@
     <string name="dashboard_debtors_title">Morosos principales</string>
     <string name="dashboard_debt_tenant">Debe %1$s · %2$d meses</string>
 
+    <string name="activity_title">Actividad anual</string>
     <string name="activity_prev_year">Año anterior</string>
     <string name="activity_next_year">Año siguiente</string>
     <string name="activity_year">Año: %1$d</string>

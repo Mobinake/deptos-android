@@ -41,6 +41,7 @@
     <string name="nav_dashboard">Painel</string>
     <string name="nav_search">Buscar</string>
     <string name="nav_open_menu">Abrir menu</string>
+    <string name="nav_back">Voltar</string>
     <string name="placeholder_forbidden">Você não tem permissão para ver esta seção.</string>
     <string name="onboarding_title">Dados da organização</string>
     <string name="onboarding_subtitle">Preencha os dados fiscais, o endereço e o banco para emitir avisos e recibos.</string>
@@ -349,6 +350,7 @@
     <string name="dashboard_todo_optional">Opcional</string>
     <string name="dashboard_debtors_title">Principais devedores</string>
     <string name="dashboard_debt_tenant">Deve %1$s · %2$d meses</string>
+    <string name="activity_title">Atividade anual</string>
     <string name="activity_prev_year">Ano anterior</string>
     <string name="activity_next_year">Ano seguinte</string>
     <string name="activity_year">Ano: %1$d</string>
