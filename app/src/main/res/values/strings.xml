@@ -449,6 +449,11 @@
     <string name="rents_summary_total">Total a cobrar</string>
     <string name="rents_summary_paid">Cobrado</string>
     <string name="rents_summary_remaining">Pendiente</string>
+    <string name="rents_summary_credit">Saldo a favor</string>
+    <string name="rents_collection_percent">%1$d%% cobrado</string>
+    <string name="rents_building_filter_label">Edificios</string>
+    <string name="rents_view_detail">Ver detalle</string>
+    <string name="rents_empty_title">Sin alquileres</string>
     <string name="rents_summary_counts">%1$d períodos · %2$d pagados · %3$d parciales · %4$d impagos · %5$d por vencer</string>
     <string name="rents_empty">No hay alquileres para el período seleccionado.</string>
     <string name="rents_offline_banner">Sin conexión. Mostrando datos locales; registrar pagos requiere internet.</string>
