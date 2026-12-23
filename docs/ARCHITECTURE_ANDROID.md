@@ -1,6 +1,6 @@
 # Arquitectura Android — `deptos-android`
 
-Este documento define las decisiones técnicas, capas, convenciones y políticas offline-first del cliente nativo Android (`app/`, iniciado en Fase 1). Sirve como plano normativo previo a crear el proyecto Gradle.
+Este documento define las decisiones técnicas, capas, convenciones y políticas offline-first del cliente nativo Android (`app/`, iniciado en Fase 1). Refleja la arquitectura implementada del cliente nativo Android (`app/`).
 
 ---
 
@@ -9,7 +9,7 @@ Este documento define las decisiones técnicas, capas, convenciones y políticas
 | Área | Elección estándar | Notas |
 | :--- | :--- | :--- |
 | **Lenguaje** | Kotlin 2.2.x | Null-safety estricto, Coroutines, `Flow` / `StateFlow`, `kotlinx.serialization` |
-| **Build** | Gradle Kotlin DSL + Version Catalog (`gradle/libs.versions.toml`) | `compileSdk` / `targetSdk` moderno (API 35+), `minSdk` 26 (Android 8.0+) |
+| **Build** | Gradle Kotlin DSL + Version Catalog (`gradle/libs.versions.toml`) | `compileSdk` / `targetSdk` `37`, `minSdk` `26` (Android 8.0+) |
 | **UI** | Jetpack Compose + Material 3 (Compose BOM `2026.02.01`+) | Single-Activity, `enableEdgeToEdge()`, manejo explícito de `WindowInsets` (`statusBars`, `navigationBars`, `ime`) |
 | **Navegación** | Navigation Compose type-safe (`@Serializable`) | Sin rutas string mágicas; gestión explícita de *back stack* |
 | **Estado / UDF** | `ViewModel` + `StateFlow<UiState>` + `collectAsStateWithLifecycle()` | `SavedStateHandle` para sobrevivir a rotación y *Process Death* |
@@ -60,35 +60,54 @@ Se adopta la *Guide to App Architecture* oficial:
 
 ---
 
-## 3. Estructura de paquetes propuesta (`com.deptos.android`)
+## 3. Estructura de paquetes actual (`com.deptos.android`)
 
 ```text
 app/src/main/java/com/deptos/android/
 ├── DeptosApp.kt                     # @HiltAndroidApp + Configuration.Provider (WorkManager)
 ├── MainActivity.kt                  # Single-Activity Edge-to-Edge + NavHost raíz
 ├── core/
-│   ├── designsystem/                # Theme Material 3, colores, componentes reutilizables, formato moneda PYG/genérica
-│   ├── network/                     # Retrofit, AuthInterceptor, TokenAuthenticator, NetworkResult
-│   ├── security/                    # KeystoreCryptoManager + EncryptedSessionStore
 │   ├── datastore/                   # Preferences DataStore (año/mes seleccionado, lastSyncAt, baseUrl debug)
-│   ├── sync/                        # SyncWorker, SyncScheduler, ConflictResolver
-│   └── platform/                    # IntentHelpers (WhatsApp wa.me), PdfGenerator (PdfDocument), FileProviderHelper, CsvExporter
+│   ├── export/                      # Exportación de reportes CSV y soporte de archivos
+│   ├── files/                       # Copia y gestión segura de adjuntos en filesDir
+│   ├── i18n/                        # Localización reactiva (Español / Portugués)
+│   ├── network/                     # Retrofit, AuthInterceptor, TokenAuthenticator, NetworkResult
+│   ├── notifications/               # Alertas y recordatorios locales (POST_NOTIFICATIONS)
+│   ├── pdf/                         # PdfGenerator (android.graphics.pdf.PdfDocument)
+│   ├── security/                    # KeystoreCryptoManager + EncryptedSessionStore
+│   ├── session/                     # Estado de sesión y ciclo de vida de autenticación
+│   ├── share/                       # FileProviderHelper e intents (WhatsApp wa.me)
+│   └── sync/                        # SyncWorker, SyncScheduler, ConflictResolver
 ├── data/
 │   ├── local/                       # DeptosDatabase, Entities, DAOs, Migrations
-│   ├── remote/                      # ApiService interfaces, DTOs @Serializable
+│   ├── remote/                      # ApiService interfaces y dto/ (@Serializable)
 │   └── repository/                  # Implementaciones Repository (Auth, Realm, Property, Lease, Tenant, Rent, Document, Dashboard)
+├── di/                              # Módulos de inyección Hilt
 ├── domain/
 │   ├── model/                       # Modelos puros de dominio y enums (RealmRole, PropertyKind, PaymentMethod, RentStatus...)
+│   ├── navigation/                  # Contratos y utilidades de navegación
 │   └── repository/                  # Interfaces de Repository (para tests con fakes)
-└── feature/
-    ├── auth/                        # LoginScreen, SignupScreen (si registro abierto), OnboardingRealmScreen
-    ├── dashboard/                   # Resumen ocupación/cobranzas del mes, actividad anual, checklist inicial, badge sync
-    ├── properties/                  # Listado, búsqueda, alta/edición, detalle de propiedad y ocupación
-    ├── leases/                      # Plantillas de contratos (periodicidad, términos, auto_renew)
-    ├── tenants/                     # Listado, alta/edición, contactos, asignación de propiedades y depósito en garantía
-    ├── rents/                       # Alquileres por mes/año, desglose 7 pasos, registro de pagos, deudas/descuentos, cierre
-    ├── documents/                   # Plantillas, documentos/adjuntos de inquilino, generación PDF y envío SMTP/WhatsApp
-    └── settings/                    # Perfil, datos de organización/banco, colaborador, SMTP opcional, URL debug, logout
+├── feature/
+│   ├── access/                      # Gestión de colaboradores y control de acceso
+│   ├── activity/                    # Actividad anual y exportación CSV
+│   ├── auth/                        # LoginScreen, SignupScreen, OnboardingRealmScreen
+│   ├── billing/                     # Series de recibos y métodos de pago
+│   ├── dashboard/                   # Resumen ocupación/cobranzas del mes, checklist inicial, badge sync
+│   ├── documents/                   # Documentos y adjuntos de inquilino
+│   ├── emails/                      # Envío e historial de correos SMTP
+│   ├── help/                        # Pantalla de ayuda y guía rápida
+│   ├── leases/                      # Plantillas de contratos (periodicidad, términos, auto_renew)
+│   ├── organization/                # Datos de organización, identidad visual y banco
+│   ├── properties/                  # Listado, búsqueda, filtros, jerarquía y alta/edición de propiedades
+│   ├── reminders/                   # Centro de Recordatorios WhatsApp
+│   ├── rents/                       # Alquileres por mes/año: RentsScreen.kt, RentsListContent.kt, RentDetailContent.kt, RentDialogs.kt, RentsViewModel.kt
+│   ├── search/                      # Buscador global (Room + API)
+│   ├── settings/                    # Perfil, idioma, tema, SMTP opcional, URL debug, logout
+│   ├── shell/                       # MainShell.kt, Gate.kt, Routes.kt
+│   ├── templates/                   # Plantillas documentales
+│   └── tenants/                     # Inquilinos: TenantsScreen.kt, TenantListContent.kt, TenantDetailContent.kt, TenantDetailActions.kt, TenantDialogs.kt, TenantForm.kt, TenantFormScreen.kt, TenantUiHelpers.kt, TenantsViewModel.kt
+└── ui/
+    └── theme/                       # Theme.kt, DesignSystemPreviews.kt (Design System Material 3)
 ```
 
 ---

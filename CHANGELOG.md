@@ -7,6 +7,30 @@ y este proyecto adhiere a [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-22
+
+### Agregado
+- **Jerarquía de propiedades y duplicación rápida**: estructura edificio → piso → unidad (`parent_id`, `floor`) en backend y Android (`#92`), junto con duplicación rápida de propiedades (`#93`).
+- **Búsqueda y filtros por edificio**: búsqueda y filtro por edificio en Alquileres (`#94`) y filtro por edificio en Inquilinos (`#99`), con visualización de departamento en `RentSummary`.
+- **Design System Material 3 y navegación (`#127`)**: `DeptosShapes`, paletas verde claro/oscuro, `DeptosExtendedTheme`, numerales tabulares `.tabular()`, 9 íconos vectoriales, `EmptyStateCard` y navegación mejorada en `MainShell`.
+- **Componentes interactivos M3**: `ModalBottomSheet` para selector de período y registro de pago en Alquileres (`#129`) y para filtros en Propiedades (`#130`), más `PullToRefreshBox` en Dashboard, Recordatorios y Actividad (`#128`).
+
+### Cambiado
+- **Rediseño visual en Dashboard, Recordatorios y Actividad (`#128`)**: tarjetas KPI con barras de progreso en Dashboard, etiquetas alineadas y vista previa WhatsApp en Recordatorios, y `Exportar CSV` colapsable en Actividad Anual.
+- **Modularización de Alquileres (`#129`)**: separación de `RentsScreen.kt` en `RentsScreen.kt`, `RentsListContent.kt`, `RentDetailContent.kt` y `RentDialogs.kt`.
+- **Modularización de Inquilinos y optimización de listados (`#130`)**: separación de `TenantsScreen.kt` en `TenantsScreen.kt`, `TenantListContent.kt`, `TenantDetailContent.kt`, `TenantDialogs.kt`, `TenantFormScreen.kt` y `TenantUiHelpers.kt` (junto a `TenantDetailActions.kt`, `TenantForm.kt` y `TenantsViewModel.kt`); optimización de filtros/FAB en Propiedades y búsqueda/FAB en Contratos.
+- **Pulido de Auth, Ajustes y pantallas secundarias (`#131`)**: mejoras en `SignupScreen`, Ajustes, `PaymentMethods`, `InvoiceSeries`, `Templates`, `Documents`, `Emails`, `Access`, `Search` y `Help`, títulos sin duplicar y `imePadding()`.
+- **UX, accesibilidad y validación (backend y Android)**:
+  - Mensajes de validación `422` en español (`#98`), `extra="forbid"` en schemas de entrada (`#108`) y `duplicate_warning` en plantillas de contrato (`#109`).
+  - Formato de fechas `DD/MM/YYYY` y montos con separador de miles en Recordatorios WhatsApp (`#107`, `#123`, `#128`).
+  - `KeyboardType`/`ImeAction` y validación inline (`#104`), confirmación de borrado en series y métodos de pago (`#96`), y `BackHandler` de descarte en Organización (`#105`).
+  - Áreas táctiles `>=48dp` (`#106`, `#124`, `#127`), textos más claros en SMTP/terminología/facturación (`#101`–`#103`, `#110`), soporte para `font_scale` grande (`#111`) y documentación de `vat_ratio` en escala `0-100` (`#91`).
+
+### Corregido
+- **Backend**: exclusión de períodos futuros no vencidos en `top_debtors` (`#89`), validación de `request_hash` en `Idempotency-Key` (`#90`) y exclusión de propiedades `building` del cálculo de ocupación (`#97`).
+- **Android**: contexto de `Activity` en `LocalizedContent` (`#88`), aplicación de `currencySymbol` en `DashboardScreen` (`#95`), localización de `DuplicateWarning` (`#100`), fila de contacto vacía ignorada al validar alta de inquilino (`#99`), carga de relaciones en `observeTenants` desde Room (`#119`), `sync/pull` tras re-login (`#121`) y aviso `duplicate_warning` en `LeasesScreen` (`#122`).
+- **Ajustes finales (`#127`)**: navegación de retorno (`shouldShowBackArrow` y `backDispatcher`), scroll-to-top en `InvoiceSeriesScreen`, `rememberSaveable` en `TenantFormScreen`, banner `Primeros pasos` en escala `1.3x` y eliminación de la etiqueta `"Saldo a favor"` duplicada.
+
 ## [1.1.0] - 2026-12-18
 
 ### Agregado
@@ -53,6 +77,7 @@ y este proyecto adhiere a [Versionado Semántico](https://semver.org/lang/es/).
 - Correcciones de IME, estado de propiedades, drawer y UI en Android (`#27`), e I/O de streams y archivos en `Dispatchers.IO` (`#71`).
 - Múltiples rondas de hardening y revisión en sesión, auth, sync y arquitectura durante Fases 1 y 2.
 
-[Unreleased]: https://github.com/Mobinake/deptos-android/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/Mobinake/deptos-android/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/Mobinake/deptos-android/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/Mobinake/deptos-android/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Mobinake/deptos-android/releases/tag/v1.0.0

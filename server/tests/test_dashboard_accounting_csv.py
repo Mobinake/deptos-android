@@ -3,6 +3,7 @@ import csv
 import io
 import uuid
 from datetime import UTC, date, datetime
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy.orm import Session
@@ -549,7 +550,10 @@ def test_accounting_termination_date_outgoing_and_settlements(client) -> None:
 def test_dashboard_summary_top_debtors_cap_order_and_active_only(client) -> None:
     owner = signup_owner(client)
     headers = bearer(owner["access_token"])
-    today, year, month, _, _ = _current_month_range()
+    # why: _top_debtors compares Rent.due_date against realm_today(realm), not UTC — #89
+    realm = _get(client, headers, "/api/v1/realm")
+    today = datetime.now(ZoneInfo(realm["timezone"])).date()
+    year, month = today.year, today.month
     lease = _create_lease(client, headers)
     rents = ["100", "500", "500", "300", "700", "200", "999"]
     tenants = []

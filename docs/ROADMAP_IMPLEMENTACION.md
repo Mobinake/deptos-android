@@ -31,7 +31,7 @@ Plan incremental por fases para construir el cliente Android nativo (`app/`) y e
 - [x] **#17 — Bloque 13 (Server)**: CRUD de `templates` y `documents` (multipart + vencimiento + soft-delete), configuración SMTP cifrada en `Realm`, envío opcional de avisos/recibos e historial `EmailLog`.
 - [x] **#18 — Bloque 14 (Android)**: Gestión de documentos (Photo/Document Picker con copia a `filesDir`), generación nativa de PDFs (`PdfDocument` + `FileProvider` para Aviso de Renta, Recibo de Pago y Contrato), envío por WhatsApp (`wa.me`) y notificaciones locales (`POST_NOTIFICATIONS`).
 
-## Fase 5 — Calidad, Hardening y Release `v1.0.0` *(Completada / en cierre)*
+## Fase 5 — Calidad, Hardening y Release `v1.0.0` *(Completada)*
 - [x] **#19 — Bloque 15 (Server + Android)**: GitHub Actions CI (`ruff` + `alembic` + `pytest` contra PostgreSQL en `server/`; `lintDebug` + `testDebugUnitTest` + `assembleDebug` en `app/`), tests de migraciones Room, `ViewModel` + `Turbine` + `MockWebServer` e integración FastAPI.
 - [x] **#20 — Bloque 16 (Android)**: Hardening R8/ProGuard, firma release fuera de Git (`keystore.properties` / variables de entorno), pipeline automático de GitHub Releases (`v1.0.0`) y guía `docs/RELEASE.md`.
 - [x] **#72 — Ordenamiento del repositorio (`v1.0.0`)**: Templates de PR e Issues, `dependabot.yml`, `release.yml`, `CHANGELOG.md` y documentación actualizada.
@@ -43,3 +43,7 @@ Plan incremental por fases para construir el cliente Android nativo (`app/`) y e
 - [x] **#45** Logo y pie institucional en PDFs/organización, series de recibos correlativas, métodos de pago configurables y pagos parciales/múltiples (server + Android).
 - [x] **#46** Soporte multi-idioma Español/Portugués con selector en Ajustes.
 - [x] **#75** Reducción de consumo de minutos en GitHub Actions.
+
+## Mejoras `v1.2.0` *(Completada)*
+- [x] **#88–#124** Jerarquía de propiedades edificio → piso → unidad (`#92`), duplicación rápida (`#93`), búsqueda/filtros por edificio en Alquileres (`#94`) e Inquilinos (`#99`), mejoras de validación, accesibilidad y copy (`#96`, `#98`, `#100`–`#111`, `#123`–`#124`) y correcciones de backend y Android (`#88`–`#91`, `#95`, `#97`, `#119`, `#121`–`#122`).
+- [x] **#127–#131** Bucle de mejora UI/UX (Olas 1–5 y ajustes finales): Design System Material 3 y navegación (`#127`), rediseño de Dashboard/Recordatorios/Actividad con `PullToRefreshBox` (`#128`), modularización y `ModalBottomSheet` en Alquileres (`#129`), modularización de Inquilinos y optimización de Propiedades/Contratos (`#130`) y pulido de Auth, Ajustes y pantallas secundarias (`#131`).

@@ -17,7 +17,7 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "deptos-android-api"
-    app_version: str = "0.1.0"
+    app_version: str = "1.2.0"
     environment: str = "development"
 
     database_url: str = "sqlite:///./deptos_dev.db"
