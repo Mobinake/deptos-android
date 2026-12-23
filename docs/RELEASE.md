@@ -6,14 +6,14 @@ Este documento describe el proceso operativo completo para compilar, firmar, ver
 
 ## 1. Versionado (`vX.Y.Z`)
 
-1. Toda versión publicada sigue SemVer con prefijo `v` en el tag de Git (`vX.Y.Z`, por ejemplo `v1.0.0`) y **sin** prefijo `v` en `app/build.gradle.kts`:
+1. Toda versión publicada sigue SemVer con prefijo `v` en el tag de Git (`vX.Y.Z`, por ejemplo `v1.2.0`) y **sin** prefijo `v` en `app/build.gradle.kts`:
    ```kotlin
    defaultConfig {
        applicationId = "com.deptos.android"
        minSdk = 26
        targetSdk = 37
-       versionCode = 1
-       versionName = "1.0.0"
+       versionCode = 3
+       versionName = "1.2.0"
    }
    ```
 2. **Reglas obligatorias antes de crear un tag**:
@@ -137,7 +137,7 @@ NSC_PATH=$("$BUILD_TOOLS/aapt2" dump resources app/build/outputs/apk/release/app
 Confirmá que:
 - `cleartextTrafficPermitted` es `false` tanto en `base-config` como en `domain-config`.
 - El dominio configurado es `api-production-093469f0.up.railway.app` (sin permitir tráfico HTTP plano en release).
-- También podés inspeccionar el manifest empaquetado con `"$BUILD_TOOLS/aapt2" dump badging app/build/outputs/apk/release/app-release.apk` para confirmar `versionCode`, `versionName` (`1.0.0`) y `package: name='com.deptos.android'`.
+- También podés inspeccionar el manifest empaquetado con `"$BUILD_TOOLS/aapt2" dump badging app/build/outputs/apk/release/app-release.apk` para confirmar `versionCode` (`3`), `versionName` (`1.2.0`) y `package: name='com.deptos.android'`.
 
 ---
 
@@ -167,12 +167,12 @@ base64 -w 0 ~/.deptos-app/deptos-release.jks
 1. **Publicación automática por tag** (`push` de `v*.*.*`):
    - A partir de `main` actualizado y verde, crear y pushear el tag:
      ```bash
-     git tag -a v1.0.0 -m "Release v1.0.0"
-     git push origin v1.0.0
+     git tag -a v1.2.0 -m "Release v1.2.0"
+     git push origin v1.2.0
      ```
 2. **Ejecución manual (`workflow_dispatch`)**:
-   - `tag_name` *(opcional)*: tag a validar/publicar (ej. `v1.0.0`). En `dry_run: true`, si se omite, toma `v<versionName>` desde `app/build.gradle.kts`.
-   - `prerelease` *(boolean, default `false`)*: marca el release como pre-release (también se activa automáticamente si el tag contiene `-`, ej. `v1.0.0-rc.1`).
+   - `tag_name` *(opcional)*: tag a validar/publicar (ej. `v1.2.0`). En `dry_run: true`, si se omite, toma `v<versionName>` desde `app/build.gradle.kts`.
+   - `prerelease` *(boolean, default `false`)*: marca el release como pre-release (también se activa automáticamente si el tag contiene `-`, ej. `v1.2.0-rc.1`).
    - `dry_run` *(boolean, default `false`)*: ejecuta verificación, build release y verificación de firma, pero **no** publica un GitHub Release; en su lugar sube `release-assets/` como workflow artifact por 14 días.
 
 ### 5.3 Etapas del pipeline

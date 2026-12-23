@@ -6,7 +6,7 @@
 
 Port nativo **Android (Kotlin + Jetpack Compose)** y backend **API REST (FastAPI + PostgreSQL)** de **Gestión de Edificios (`deptos`)**, orientado al **dueño (`owner`) y su colaborador (`collaborator`)**, con arquitectura **offline-first** para operación inmobiliaria diaria y consistencia transaccional en la nube vía Railway.
 
-> **Versión actual:** `v1.1.0` (Fases 0 a 5 y mejoras `#42`–`#46` completadas). El detalle de avances y próximos hitos se sigue en [`docs/ROADMAP_IMPLEMENTACION.md`](docs/ROADMAP_IMPLEMENTACION.md) y [`CHANGELOG.md`](CHANGELOG.md).
+> **Versión actual:** `v1.2.0` (Fases 0 a 5, mejoras `#42`–`#46`, jerarquía y correcciones `#88`–`#124` y el bucle de mejora UI/UX `#127`–`#131` completados). El detalle de avances y próximos hitos se sigue en [`docs/ROADMAP_IMPLEMENTACION.md`](docs/ROADMAP_IMPLEMENTACION.md) y [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Estructura del repositorio
 
