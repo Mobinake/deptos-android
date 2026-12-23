@@ -4,10 +4,13 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsToggleable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -58,5 +61,29 @@ class OrganizationDiscardTest {
         }
         composeRule.onNodeWithText("Descartar").performClick()
         assertEquals(1, discarded)
+    }
+
+    @Test
+    fun `checkbox Es una empresa esta fusionado con etiqueta y altura minima de 48dp`() {
+        var form by mutableStateOf(OrganizationForm(isCompany = false))
+
+        composeRule.setContent {
+            OrganizationFormContent(
+                state = OrganizationUiState(
+                    loading = false,
+                    canEdit = true,
+                    form = form,
+                ),
+                onFormChange = { form = it },
+                onSubmit = {},
+                onDiscard = {},
+            )
+        }
+
+        val node = composeRule.onNodeWithText("Es una empresa")
+        node.assertIsToggleable()
+        node.assertHeightIsAtLeast(48.dp)
+        node.performClick()
+        assertEquals(true, form.isCompany)
     }
 }

@@ -45,6 +45,7 @@
     <string name="nav_dashboard">Dashboard</string>
     <string name="nav_search">Buscar</string>
     <string name="nav_open_menu">Abrir menú</string>
+    <string name="nav_back">Volver</string>
 
     <string name="placeholder_forbidden">No tenés permiso para ver esta sección.</string>
 
@@ -356,6 +357,13 @@
     <string name="dashboard_month_expected">Esperado: %1$s</string>
     <string name="dashboard_month_collected">Cobrado: %1$s</string>
     <string name="dashboard_month_pending">Pendiente: %1$s</string>
+    <string name="dashboard_month_expected_label">Esperado</string>
+    <string name="dashboard_month_collected_label">Cobrado</string>
+    <string name="dashboard_month_pending_label">Pendiente</string>
+    <string name="dashboard_properties_total_label">Propiedades</string>
+    <string name="dashboard_properties_occupied_label">Ocupadas</string>
+    <string name="dashboard_properties_vacant_label">Libres</string>
+    <string name="dashboard_reminders_short">Recordatorios</string>
     <string name="dashboard_summary_empty">Todavía no hay datos del panel. Refrescá con conexión.</string>
     <string name="dashboard_pending_ops">Cambios pendientes de sincronizar: %1$d</string>
     <string name="dashboard_todos_title">Primeros pasos</string>
@@ -366,12 +374,14 @@
     <string name="dashboard_debtors_title">Morosos principales</string>
     <string name="dashboard_debt_tenant">Debe %1$s · %2$d meses</string>
 
+    <string name="activity_title">Actividad anual</string>
     <string name="activity_prev_year">Año anterior</string>
     <string name="activity_next_year">Año siguiente</string>
     <string name="activity_year">Año: %1$d</string>
     <string name="activity_refresh">Refrescar</string>
     <string name="activity_refreshing">Actualizando…</string>
     <string name="activity_empty">No hay actividad para el año seleccionado.</string>
+    <string name="activity_empty_title">Sin actividad</string>
     <string name="activity_cancel">Cerrar</string>
     <string name="activity_month_header">Mes</string>
     <string name="activity_total_header">Total</string>
@@ -384,6 +394,8 @@
     <string name="activity_export_settlements">Liquidaciones</string>
     <string name="activity_export_accounting">Contabilidad</string>
     <string name="activity_export_downloading">Descargando…</string>
+    <string name="activity_export_expand">Mostrar opciones de exportación</string>
+    <string name="activity_export_collapse">Ocultar opciones de exportación</string>
 
     <string name="tenant_view_rents">Ver alquileres</string>
     <string name="tenant_terminate">Terminar contrato</string>
@@ -437,6 +449,11 @@
     <string name="rents_summary_total">Total a cobrar</string>
     <string name="rents_summary_paid">Cobrado</string>
     <string name="rents_summary_remaining">Pendiente</string>
+    <string name="rents_summary_credit">Saldo a favor</string>
+    <string name="rents_collection_percent">%1$d%% cobrado</string>
+    <string name="rents_building_filter_label">Edificios</string>
+    <string name="rents_view_detail">Ver detalle</string>
+    <string name="rents_empty_title">Sin alquileres</string>
     <string name="rents_summary_counts">%1$d períodos · %2$d pagados · %3$d parciales · %4$d impagos · %5$d por vencer</string>
     <string name="rents_empty">No hay alquileres para el período seleccionado.</string>
     <string name="rents_offline_banner">Sin conexión. Mostrando datos locales; registrar pagos requiere internet.</string>
@@ -856,12 +873,17 @@
     <string name="reminders_unpaid_days">Impagos (días)</string>
     <string name="reminders_contract_days">Contrato (días)</string>
     <string name="reminders_document_days">Documentos (días)</string>
+    <string name="reminders_thresholds_title">Días de anticipación</string>
+    <string name="reminders_unpaid_short">Impagos</string>
+    <string name="reminders_contract_short">Contrato</string>
+    <string name="reminders_document_short">Documentos</string>
     <string name="reminders_apply">Aplicar</string>
     <string name="reminders_refresh">Actualizar</string>
     <string name="reminders_refreshing">Actualizando…</string>
     <string name="reminders_invalid_thresholds">Ingresá días entre 0 y 3650.</string>
     <string name="reminders_error_retry">Reintentar</string>
     <string name="reminders_empty">No hay recordatorios pendientes con estos umbrales.</string>
+    <string name="reminders_empty_title">Todo al día</string>
     <string name="reminders_generated_at">Generado: %1$s</string>
     <string name="reminders_total_debt">Deuda total: %1$s</string>
     <string name="reminders_phone">Teléfono: %1$s</string>
@@ -931,4 +953,33 @@
     <string name="section_document_identity">Identidad en documentos</string>
     <string name="org_logo_url">URL del logo</string>
     <string name="org_document_footer">Pie de documento</string>
+    <string name="filters_button">Filtros</string>
+    <string name="filters_button_count">Filtros (%1$d)</string>
+    <string name="filters_sheet_title">Filtros y orden</string>
+    <string name="filters_apply">Aplicar</string>
+    <string name="filters_sort_label">Ordenar por</string>
+    <string name="filters_kind_label">Tipo</string>
+    <string name="filters_status_label">Estado</string>
+    <string name="filters_building_label">Edificio</string>
+    <string name="filters_floor_label">Piso</string>
+    <string name="search_clear_content_description">Limpiar búsqueda</string>
+    <string name="properties_empty_title">Sin propiedades</string>
+    <string name="tenants_empty_title">Sin inquilinos</string>
+    <string name="leases_empty_title">Sin planes de contrato</string>
+    <string name="leases_search">Buscar por nombre o descripción</string>
+    <string name="tenant_detail_summary_title">Resumen del contrato</string>
+    <string name="tenant_detail_financial_title">Resumen financiero</string>
+    <string name="tenant_detail_quick_actions_title">Acciones rápidas</string>
+    <string name="property_detail_general_title">Información general</string>
+    <string name="property_detail_location_price_title">Ubicación y tarifa</string>
+    <string name="property_detail_contact_title">Contacto y acceso</string>
+    <string name="property_detail_base_price_label">Precio base</string>
+    <string name="payment_methods_empty_title">Sin métodos de pago</string>
+    <string name="invoice_series_empty_title">Sin series de recibos</string>
+    <string name="templates_empty_title">Sin plantillas</string>
+    <string name="emails_empty_title">Sin correos enviados</string>
+    <string name="documents_empty_title">Sin documentos</string>
+    <string name="members_empty_title">Sin colaboradores</string>
+    <string name="search_initial_title">Búsqueda local</string>
+    <string name="search_empty_title">Sin resultados</string>
 </resources>

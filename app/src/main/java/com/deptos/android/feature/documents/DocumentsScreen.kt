@@ -5,6 +5,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -12,17 +13,24 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -56,6 +64,7 @@ import com.deptos.android.core.files.DocumentFiles
 import com.deptos.android.domain.model.Document
 import com.deptos.android.domain.model.DocumentKind
 import com.deptos.android.domain.model.EmailKind
+import com.deptos.android.ui.EmptyStateCard
 import com.deptos.android.ui.LocalAppSnackbar
 import com.deptos.android.ui.formatDisplayDate
 import com.deptos.android.ui.messageText
@@ -110,111 +119,123 @@ fun DocumentsScreen(
     }
 
     val titleTenant = state.tenantName
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .imePadding()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Text(
-            text = if (titleTenant != null) {
-                stringResource(R.string.documents_title_tenant, titleTenant)
-            } else {
-                stringResource(R.string.documents_title)
-            },
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.SemiBold,
-        )
-        OutlinedTextField(
-            value = state.query,
-            onValueChange = viewModel::onQueryChange,
-            label = { Text(stringResource(R.string.documents_search)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Row(
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .fillMaxSize()
+                .imePadding()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            FilterChip(
-                selected = state.kindFilter == null,
-                onClick = { viewModel.onKindFilterChange(null) },
-                label = { Text(stringResource(R.string.documents_filter_all)) },
-            )
-            DocumentKind.entries.forEach { kind ->
-                FilterChip(
-                    selected = state.kindFilter == kind,
-                    onClick = { viewModel.onKindFilterChange(kind) },
-                    label = { Text(kindLabel(kind)) },
-                )
-            }
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            OutlinedButton(
-                onClick = viewModel::refresh,
-                enabled = !state.refreshing,
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(stringResource(R.string.documents_refresh))
-            }
-            if (state.canWrite) {
-                Button(
-                    onClick = viewModel::openCreateForm,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(stringResource(R.string.documents_new))
-                }
-            }
-        }
-        state.error?.let { error ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            if (titleTenant != null) {
                 Text(
-                    text = error.messageText(),
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier
-                        .weight(1f)
-                        .semantics { liveRegion = LiveRegionMode.Polite },
+                    text = stringResource(R.string.documents_title_tenant, titleTenant),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                TextButton(onClick = viewModel::clearError) {
-                    Text(stringResource(R.string.documents_dismiss))
-                }
             }
-        }
-        if (state.loading || state.refreshing) {
-            val loadingDescription = stringResource(R.string.loading_content_description)
-            CircularProgressIndicator(
-                modifier = Modifier
-                    .padding(8.dp)
-                    .semantics { contentDescription = loadingDescription },
-            )
-        }
-        if (state.documents.isEmpty() && !state.loading) {
-            Text(
-                text = stringResource(R.string.documents_empty),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                items(state.documents, key = { it.id }) { document ->
-                    DocumentCard(
-                        document = document,
-                        canWrite = state.canWrite,
-                        onOpen = { viewModel.openDocument(document) },
-                        onShare = { viewModel.shareDocument(document) },
-                        onEmail = { viewModel.openEmailDialog(document) },
-                        onDelete = { viewModel.delete(document) },
+                OutlinedTextField(
+                    value = state.query,
+                    onValueChange = viewModel::onQueryChange,
+                    label = { Text(stringResource(R.string.documents_search)) },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(
+                    onClick = viewModel::refresh,
+                    enabled = !state.refreshing,
+                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Refresh,
+                        contentDescription = stringResource(R.string.documents_refresh),
                     )
                 }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(
+                    selected = state.kindFilter == null,
+                    onClick = { viewModel.onKindFilterChange(null) },
+                    label = { Text(stringResource(R.string.documents_filter_all)) },
+                )
+                DocumentKind.entries.forEach { kind ->
+                    FilterChip(
+                        selected = state.kindFilter == kind,
+                        onClick = { viewModel.onKindFilterChange(kind) },
+                        label = { Text(kindLabel(kind)) },
+                    )
+                }
+            }
+            state.error?.let { error ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = error.messageText(),
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier
+                            .weight(1f)
+                            .semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                    TextButton(onClick = viewModel::clearError) {
+                        Text(stringResource(R.string.documents_dismiss))
+                    }
+                }
+            }
+            if (state.loading || state.refreshing) {
+                val loadingDescription = stringResource(R.string.loading_content_description)
+                CircularProgressIndicator(
+                    modifier = Modifier
+                        .padding(8.dp)
+                        .semantics { contentDescription = loadingDescription },
+                )
+            }
+            if (state.documents.isEmpty() && !state.loading) {
+                EmptyStateCard(
+                    title = stringResource(R.string.documents_empty_title),
+                    description = stringResource(R.string.documents_empty),
+                    iconRes = R.drawable.ic_contract,
+                    actionLabel = if (state.canWrite) stringResource(R.string.documents_new) else null,
+                    onAction = if (state.canWrite) viewModel::openCreateForm else null,
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 88.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(state.documents, key = { it.id }) { document ->
+                        DocumentCard(
+                            document = document,
+                            canWrite = state.canWrite,
+                            onOpen = { viewModel.openDocument(document) },
+                            onShare = { viewModel.shareDocument(document) },
+                            onEmail = { viewModel.openEmailDialog(document) },
+                            onDelete = { viewModel.delete(document) },
+                        )
+                    }
+                }
+            }
+        }
+        if (state.canWrite) {
+            FloatingActionButton(
+                onClick = viewModel::openCreateForm,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(16.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Add,
+                    contentDescription = stringResource(R.string.documents_new),
+                )
             }
         }
     }
@@ -277,7 +298,10 @@ private fun DocumentCard(
         expiryText,
         document.fileSize?.let { "$it bytes" },
     ).joinToString(" · ")
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
         Column(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),

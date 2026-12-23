@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -45,6 +46,7 @@ import com.deptos.android.R
 import com.deptos.android.domain.model.Lease
 import com.deptos.android.domain.model.Property
 import com.deptos.android.domain.model.Tenant
+import com.deptos.android.ui.EmptyStateCard
 import com.deptos.android.ui.messageText
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -60,6 +62,7 @@ fun SearchScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .imePadding()
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -153,29 +156,30 @@ fun SearchScreen(
                     }
                 }
             }
-            Text(
-                text = stringResource(R.string.search_initial_hint),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            EmptyStateCard(
+                title = stringResource(R.string.search_initial_title),
+                description = stringResource(R.string.search_initial_hint),
             )
             return@Column
         }
         if (results.isEmpty) {
             val categoryEmpty = state.hasCategoryFilter && !state.results.isEmpty
-            Text(
-                text = stringResource(
+            EmptyStateCard(
+                title = stringResource(R.string.search_empty_title),
+                description = stringResource(
                     if (categoryEmpty) R.string.search_no_results_category else R.string.search_empty,
                 ),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                actionLabel = stringResource(
+                    if (categoryEmpty) R.string.search_show_all_categories else R.string.search_clear_query,
+                ),
+                onAction = {
+                    if (categoryEmpty) {
+                        viewModel.onCategoryChange(SearchCategory.ALL)
+                    } else {
+                        viewModel.clearQuery()
+                    }
+                },
             )
-            if (categoryEmpty) {
-                TextButton(onClick = { viewModel.onCategoryChange(SearchCategory.ALL) }) {
-                    Text(stringResource(R.string.search_show_all_categories))
-                }
-            } else {
-                TextButton(onClick = viewModel::clearQuery) {
-                    Text(stringResource(R.string.search_clear_query))
-                }
-            }
             return@Column
         }
         LazyColumn(
